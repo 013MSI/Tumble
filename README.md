@@ -10,6 +10,16 @@ Tumble is an  application that helps apartment buildings manage shared in-buildi
 
 The application uses a relational database to efficiently organize and store information across multiple related tables.
 
+## Tech Stack
+
+Tumble will be developed using the following technologies:
+
+- **Frontend:** React.js
+- **Backend:** Python (Flask)
+- **Database:** SQL (Relational Database)
+- **Documentation:** Markdown
+- **Containerization:** Docker (Planned for Extra Credit)
+
 ## Team & Work Distribution
 
 Our team will distribute the project work evenly among team members. Each member will contribute to the database design, implementation, testing, and documentation.
