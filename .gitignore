@@ -1,0 +1,2 @@
+# Real database credentials, never commit
+.env
