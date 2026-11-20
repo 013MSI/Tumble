@@ -7,12 +7,7 @@
 CREATE DATABASE IF NOT EXISTS tumble;
 USE tumble;
 
--- Drop in reverse dependency order so the script can be re-run
-DROP TABLE IF EXISTS payment;
-DROP TABLE IF EXISTS booking;
-DROP TABLE IF EXISTS machine;
-DROP TABLE IF EXISTS `user`;
-DROP TABLE IF EXISTS building;
+-- Run table resets separately when you intentionally want to clear local data.
 
 -- ---------------------------------------------------------
 -- BUILDING
