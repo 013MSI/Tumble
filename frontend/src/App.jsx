@@ -6,6 +6,9 @@ import Machines from './Machines'
 import Book from './Book'
 import Payment from './Payment'
 import History from './History'
+import RegisterBuilding from './RegisterBuilding'
+import ManageMachines from './ManageMachines'
+import Reports from './Reports'
 
 function App() {
   const [message, setMessage] = useState('')
@@ -33,6 +36,18 @@ function App() {
 
   if (window.location.pathname === '/history') {
   return <History />
+  }
+
+  if (window.location.pathname === '/manager/buildings') {
+  return <RegisterBuilding />
+  }
+
+  if (window.location.pathname === '/manager/machines') {
+  return <ManageMachines />
+  }
+
+  if (window.location.pathname === '/manager/reports') {
+  return <Reports />
   }
 
   return (
