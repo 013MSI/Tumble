@@ -1,121 +1,120 @@
+
 import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
 import './App.css'
+import Login from './Login'
+import Machines from './Machines'
+import Book from './Book'
+import Payment from './Payment'
+import History from './History'
 
 function App() {
-  const [count, setCount] = useState(0)
+  const [message, setMessage] = useState('')
+
+  function handleSubmit(event) {
+    event.preventDefault()
+    setMessage('Account creation will be connected to the backend in a separate task.')
+  }
+
+  if (window.location.pathname === '/login') {
+  return <Login />
+  }
+
+  if (window.location.pathname === '/machines') {
+  return <Machines />
+  }
+
+  if (window.location.pathname === '/book') {
+  return <Book />
+  }
+
+  if (window.location.pathname === '/pay') {
+  return <Payment />
+  }
+
+  if (window.location.pathname === '/history') {
+  return <History />
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <main className="signup-page">
+      <div className="phone-status" aria-hidden="true">
+        <span>9:41</span>
+        <span>5G · 100%</span>
+      </div>
+
+      <header className="signup-header">
+        <div className="brand">Tumble</div>
+        <span className="resident-label">RESIDENT</span>
+      </header>
+
+      <section className="signup-intro">
+        <h1>Laundry, sorted.</h1>
+        <p>Create an account for your building.</p>
+      </section>
+
+      <form className="signup-form" onSubmit={handleSubmit}>
+        <div className="form-field">
+          <label htmlFor="fullName">Full name</label>
+          <input
+            id="fullName"
+            type="text"
+            placeholder="Alex Morgan"
+            autoComplete="name"
+            required
+          />
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
+
+        <div className="form-field">
+          <label htmlFor="email">Email</label>
+          <input
+            id="email"
+            type="email"
+            placeholder="alex@email.com"
+            autoComplete="email"
+            required
+          />
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
+
+        <div className="form-field">
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            type="password"
+            placeholder="At least 8 characters"
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="building">Building</label>
+          <div className="select-wrapper">
+            <select id="building" defaultValue="" required>
+              <option value="" disabled>
+                Select your building
+              </option>
+              <option value="demo-building">Demo Building</option>
+            </select>
+          </div>
+        </div>
+
+        <button className="create-button" type="submit">
+          Create account
         </button>
-      </section>
+      </form>
 
-      <div className="ticks"></div>
+      <p className="login-prompt">
+        Already have an account?
+        <a href="/login">Log in</a>
+      </p>
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      {message && <p className="form-message" role="status">{message}</p>}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <footer className="signup-footer">
+        Shared machines. A little less life admin.
+      </footer>
+    </main>
   )
 }
 
