@@ -1,74 +1,84 @@
+import { useEffect, useState } from 'react'
+import { getMachines } from './api'
 
-import { useState } from 'react'
-
-const dateLabels = {
-  'Tue 17': 'TUE, 17 NOV 2026',
-  'Wed 18': 'WED, 18 NOV 2026',
-  'Thu 19': 'THU, 19 NOV 2026',
-}
-
-const washerTimes = {
-  '2:00 PM': '2:00–2:45 PM',
-  '3:00 PM': '3:00–3:45 PM',
-  '4:00 PM': '4:00–4:45 PM',
-}
-
-const dryerTimes = {
-  '2:00 PM': '2:00–2:40 PM',
-  '3:00 PM': '3:00–3:40 PM',
-  '4:00 PM': '4:00–4:40 PM',
-}
-
-const addonDryerTimes = {
-  '2:00 PM': '3:00–3:40 PM',
-  '3:00 PM': '4:00–4:40 PM',
-  '4:00 PM': '5:00–5:40 PM',
-}
+const times = ['2:00 PM', '3:00 PM', '4:00 PM']
 
 function Payment() {
   const [message, setMessage] = useState('')
+  const [machines, setMachines] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   const params = new URLSearchParams(window.location.search)
-  const isDryer = params.get('machine') === '3'
-  const date = dateLabels[params.get('date')]
-    ? params.get('date')
-    : 'Tue 17'
-  const time = washerTimes[params.get('time')]
-    ? params.get('time')
-    : '2:00 PM'
-  const addDryer = !isDryer && params.get('dryer') !== 'false'
+  const machineId = params.get('machine')
+  const dryerId = params.get('dryer')
+  const date = params.get('date')
+  const time = params.get('time')
 
-  // Frontend-only sample booking information.
-  const bookedMachines = isDryer
-    ? [
-        {
-          name: 'Dryer 02',
-          price: 2.5,
-          time: dryerTimes[time],
-          duration: '40 min',
-        },
-      ]
-    : [
-        {
-          name: 'Washer 01',
-          price: 3,
-          time: washerTimes[time],
-          duration: '45 min',
-        },
-        ...(addDryer
-          ? [
-              {
-                name: 'Dryer 02',
-                price: 2.5,
-                time: addonDryerTimes[time],
-                duration: '40 min',
-              },
-            ]
-          : []),
-      ]
+  useEffect(() => {
+    getMachines()
+      .then(setMachines)
+      .catch(() => setError('Unable to load booking details.'))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const machine = machines.find(
+    (item) => String(item.machine_id) === machineId
+  )
+
+  const addDryer = dryerId && dryerId !== 'false'
+
+  const dryer = machines.find(
+    (item) => String(item.machine_id) === dryerId
+  )
+
+  const validDryer =
+    !addDryer ||
+    (dryer &&
+      machine?.type === 'washer' &&
+      dryer.type === 'dryer' &&
+      dryer.status === 'available' &&
+      dryer.building_id === machine.building_id)
+
+  const selectedDate = new Date(date + 'T12:00:00')
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const validDate =
+    date &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(selectedDate.getTime()) &&
+    selectedDate.toLocaleDateString('en-CA') === date &&
+    selectedDate >= today
+
+  if (loading) {
+    return <p role="status">Loading booking details...</p>
+  }
+
+  if (
+    error ||
+    !machine ||
+    machine.status !== 'available' ||
+    !validDryer ||
+    !validDate ||
+    !times.includes(time)
+  ) {
+    return (
+      <main className="signup-page payment-page">
+        <p role="alert">
+          {error || 'Invalid or unavailable booking.'}
+        </p>
+        <a href="/machines">Back to machines</a>
+      </main>
+    )
+  }
+
+  const bookedMachines = addDryer
+    ? [machine, dryer]
+    : [machine]
 
   const total = bookedMachines.reduce(
-    (sum, machine) => sum + machine.price,
+    (sum, item) => sum + Number(item.cost),
     0
   )
 
@@ -89,27 +99,36 @@ function Payment() {
       <section className="signup-intro">
         <h1>Review &amp; pay</h1>
         <p>
-          One payment.{' '}
-          {bookedMachines.length === 2
-            ? 'Two machines reserved.'
-            : 'One machine reserved.'}
+          {bookedMachines.length} machine(s) selected.
+          Reservation not confirmed yet.
         </p>
       </section>
 
       <section className="payment-summary">
-        <h2 className="payment-date">{dateLabels[date]}</h2>
+        <h2 className="payment-date">
+          {selectedDate.toLocaleDateString('en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })}
+        </h2>
 
-        {bookedMachines.map((machine, index) => (
-          <div className="payment-machine" key={machine.name}>
+        {bookedMachines.map((item, index) => (
+          <div className="payment-machine" key={item.machine_id}>
             {index > 0 && <hr className="payment-separator" />}
 
             <div className="payment-machine-heading">
-              <h3>{machine.name}</h3>
-              <span>${machine.price.toFixed(2)}</span>
+              <h3>
+                {item.type === 'dryer' ? 'Dryer' : 'Washer'}{' '}
+                {item.machine_id}
+              </h3>
+              <span>${Number(item.cost).toFixed(2)}</span>
             </div>
 
             <p>
-              {machine.time} · {machine.duration}
+              {index === 0 ? time : 'After washer cycle'}
+              {' · '}{item.duration_min} min
             </p>
           </div>
         ))}
@@ -138,7 +157,7 @@ function Payment() {
           <strong>{totalFormatted}</strong>
         </div>
 
-        <p>No extra booking fees.</p>
+        <p>Estimated booking total.</p>
       </section>
 
       <button
@@ -165,7 +184,10 @@ function Payment() {
           <span>Machines</span>
         </a>
 
-        <a className="machines-nav-item active" href="/book">
+        <a
+          className="machines-nav-item active"
+          href={`/book?machine=${machineId}`}
+        >
           <span>02</span>
           <strong>Book</strong>
         </a>
@@ -174,7 +196,7 @@ function Payment() {
           type="button"
           className="machines-nav-item"
           onClick={() => {
-           window.location.href = '/history'
+            window.location.href = '/history'
           }}
         >
           <span>03</span>

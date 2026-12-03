@@ -1,46 +1,57 @@
-
-import { useState } from 'react'
-
-// Sample data 
-const machines = [
-  {
-    id: 1,
-    name: 'Washer 01',
-    type: 'Washers',
-    price: '$3.00',
-    duration: '45 min cycle',
-    status: 'Available',
-    timing: 'Next slot · 2:00 PM',
-    buttonStyle: 'primary',
-  },
-  {
-    id: 2,
-    name: 'Washer 02',
-    type: 'Washers',
-    price: '$3.00',
-    duration: '45 min cycle',
-    status: 'In use',
-    timing: 'Available at 2:30 PM',
-    buttonStyle: 'disabled',
-  },
-  {
-    id: 3,
-    name: 'Dryer 02',
-    type: 'Dryers',
-    price: '$2.50',
-    duration: '40 min cycle',
-    status: 'Available',
-    timing: 'Next slot · 3:00 PM',
-    buttonStyle: 'primary',
-  },
-]
+import { useEffect, useState } from 'react'
+import { getMachines } from './api'
 
 function Machines() {
   const [filter, setFilter] = useState('All')
+  const [machines, setMachines] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  async function loadMachines() {
+    setLoading(true)
+    setError('')
+
+    try {
+      const data = await getMachines()
+      setMachines(data)
+    } catch {
+      setError('Unable to load machines. Please try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+  let active = true
+
+  getMachines()
+    .then((data) => {
+      if (active) setMachines(data)
+    })
+    .catch(() => {
+      if (active) setError('Unable to load machines. Please try again.')
+    })
+    .finally(() => {
+      if (active) setLoading(false)
+    })
+
+  return () => {
+    active = false
+  }
+}, [])
 
   const visibleMachines = machines.filter(
-    (machine) => filter === 'All' || machine.type === filter
+    (machine) =>
+      filter === 'All' ||
+      (filter === 'Washers' && machine.type === 'washer') ||
+      (filter === 'Dryers' && machine.type === 'dryer')
   )
+
+  const statusLabels = {
+    available: 'Available',
+    in_use: 'In use',
+    out_of_order: 'Out of order',
+  }
 
   return (
     <main className="signup-page machines-page">
@@ -55,8 +66,8 @@ function Machines() {
       </header>
 
       <section className="machines-heading">
-        <h1>Maple House</h1>
-        <p>Laundry room · Ground floor</p>
+        <h1>Laundry machines</h1>
+        <p>Machine availability</p>
       </section>
 
       <div className="machine-filters" aria-label="Filter machines">
@@ -66,9 +77,7 @@ function Machines() {
             type="button"
             className={filter === option ? 'selected' : ''}
             aria-pressed={filter === option}
-            onClick={() => {
-              setFilter(option)
-            }}
+            onClick={() => setFilter(option)}
           >
             {option}
           </button>
@@ -76,28 +85,49 @@ function Machines() {
       </div>
 
       <section className="machine-list" aria-label="Laundry machines">
-        {visibleMachines.map((machine) => (
-          <article className="machine-card" key={machine.id}>
+        {loading && <p role="status">Loading machines...</p>}
+
+        {error && (
+          <div>
+            <p role="alert">{error}</p>
+            <button type="button" onClick={loadMachines}>
+              Try again
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && visibleMachines.length === 0 && (
+          <p>No machines found.</p>
+        )}
+
+        {!loading && !error && visibleMachines.map((machine) => (
+          <article className="machine-card" key={machine.machine_id}>
             <div className="machine-card-top">
-              <h2>{machine.name}</h2>
+              <h2>
+                {machine.type === 'washer' ? 'Washer' : 'Dryer'}{' '}
+                {machine.machine_id}
+              </h2>
               <span className="machine-status">
-                {machine.status}
+                {statusLabels[machine.status]}
               </span>
             </div>
 
             <p className="machine-details">
-              {machine.price} <span>/</span> {machine.duration}
+              ${Number(machine.cost).toFixed(2)} <span>/</span>{' '}
+              {machine.duration_min} min cycle
             </p>
 
             <div className="machine-card-bottom">
-              <p>{machine.timing}</p>
+              <p>Building {machine.building_id}</p>
               <button
                 type="button"
-                className={`machine-book ${machine.buttonStyle}`}
-                disabled={machine.status === 'In use'}
+                className={`machine-book ${
+                  machine.status === 'available' ? 'primary' : 'disabled'
+                }`}
+                disabled={machine.status !== 'available'}
                 onClick={() => {
-                  window.location.href = `/book?machine=${machine.id}`
-                 }}
+                  window.location.href = `/book?machine=${machine.machine_id}`
+                }}
               >
                 Book
               </button>
@@ -115,9 +145,9 @@ function Machines() {
         <button
           type="button"
           className="machines-nav-item"
-         onClick={() => {
+          onClick={() => {
             window.location.href = '/book'
-           }}
+          }}
         >
           <span>02</span>
           <span>Book</span>
