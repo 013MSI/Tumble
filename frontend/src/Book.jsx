@@ -133,6 +133,7 @@ function Book() {
         </label>
       )}
 
+      <div className="checkout-aside">
       <section className="booking-capacity">
         <h2>Booking summary</h2>
         <p>
@@ -157,6 +158,7 @@ function Book() {
       >
         Continue to payment
       </button>
+      </div>
 
       <ResidentNav active="book" />
     </main>

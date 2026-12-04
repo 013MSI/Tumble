@@ -52,20 +52,27 @@ function Signup() {
   const isManager = role === 'manager'
 
   return (
-    <main className="signup-page">
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-      </header>
+    <main className="signup-page auth-page">
+      <div className="auth-brand">
+        <header className="signup-header">
+          <div className="brand">Tumble</div>
+        </header>
 
-      <section className="signup-intro">
-        <h1>Laundry, sorted.</h1>
-        <p>
-          {isManager
-            ? 'Register your building and start managing its laundry room.'
-            : 'Create an account for your building.'}
-        </p>
-      </section>
+        <section className="signup-intro">
+          <h1>Laundry, sorted.</h1>
+          <p>
+            {isManager
+              ? 'Register your building and start managing its laundry room.'
+              : 'Create an account for your building.'}
+          </p>
+        </section>
 
+        <footer className="signup-footer">
+          Shared machines. A little less life admin.
+        </footer>
+      </div>
+
+      <div className="auth-panel">
       <form className="signup-form" onSubmit={handleSubmit}>
         <fieldset className="role-field">
           <legend>I am a</legend>
@@ -184,10 +191,7 @@ function Signup() {
       </p>
 
       {message && <p className="form-message" role="alert">{message}</p>}
-
-      <footer className="signup-footer">
-        Shared machines. A little less life admin.
-      </footer>
+      </div>
     </main>
   )
 }

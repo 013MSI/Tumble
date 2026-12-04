@@ -45,8 +45,6 @@ export function ResidentNav({ active, hrefs = {} }) {
           </a>
         )
       })}
-
-      <div className="home-indicator" aria-hidden="true" />
     </nav>
   )
 }

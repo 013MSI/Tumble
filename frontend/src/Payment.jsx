@@ -144,6 +144,7 @@ function Payment() {
         </button>
       </section>
 
+      <div className="checkout-aside">
       <section className="payment-total">
         <div className="payment-total-row">
           <span>Total amount</span>
@@ -170,6 +171,7 @@ function Payment() {
           {message}
         </p>
       )}
+      </div>
 
       <ResidentNav active="book" />
     </main>
