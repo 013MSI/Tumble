@@ -36,24 +36,11 @@ body {
   color: #23465b;
 }
 
-.phone-status {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 600;
-}
-
-.phone-status span:last-child {
-  color: #526f80;
-  font-weight: 400;
-}
-
 .signup-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 32px;
+  margin-top: 14px;
 }
 
 .brand {
@@ -61,12 +48,6 @@ body {
   font-weight: 800;
   letter-spacing: -1px;
   line-height: 30px;
-}
-
-.resident-label {
-  font-size: 10px;
-  font-weight: 700;
-  color: #526f80;
 }
 
 .signup-intro {
@@ -1056,15 +1037,10 @@ body {
   line-height: 40px;
 }
 
-.manager-workspace-label,
 .manager-nav-heading {
   font-size: 11px;
   font-weight: 700;
   color: #526f80;
-}
-
-.manager-workspace-label {
-  margin: 9px 0 0;
 }
 
 .manager-sidebar-nav {

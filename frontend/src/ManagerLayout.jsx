@@ -5,9 +5,6 @@ function ManagerLayout({ section, children }) {
       <aside className="manager-sidebar">
         <div className="manager-sidebar-top">
           <div className="manager-logo">Tumble</div>
-          <p className="manager-workspace-label">
-            MANAGER WORKSPACE
-          </p>
         </div>
 
         <nav className="manager-sidebar-nav" aria-label="Manager navigation">

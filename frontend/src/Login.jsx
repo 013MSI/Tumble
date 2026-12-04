@@ -24,14 +24,8 @@ function Login() {
 
   return (
     <main className="signup-page login-page">
-      <div className="phone-status" aria-hidden="true">
-        <span>9:41</span>
-        <span>5G · 100%</span>
-      </div>
-
       <header className="signup-header">
         <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENTS &amp; MANAGERS</span>
       </header>
 
       <section className="signup-intro">
