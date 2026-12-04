@@ -58,14 +58,8 @@ function Book() {
 
   return (
     <main className="signup-page book-page">
-      <div className="phone-status" aria-hidden="true">
-        <span>9:41</span>
-        <span>5G · 100%</span>
-      </div>
-
       <header className="signup-header">
         <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENT</span>
       </header>
 
       <section className="signup-intro">

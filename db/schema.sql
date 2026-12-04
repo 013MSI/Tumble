@@ -85,7 +85,10 @@ CREATE TABLE payment (
   CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded'))
 );
 
--- Sample data for a fresh database. The password hashes are placeholders.
+-- Sample data for a fresh database.
+-- Every sample tenant and manager logs in with the demo password: password123
+SET @demo_hash = 'scrypt:32768:8:1$tPGdcyhUQDZjbDh0$7abf1a5b35d3d0e0f260a018d3c4d5bafd5f2dcb731fc0a552c7fd06e58d02cd247e55a4ce32a7d352adb7d0f7cbf9a8a0616379a4ac4860259e40857ddae130';
+
 START TRANSACTION;
 
 INSERT INTO building (building_id, name, address) VALUES
@@ -93,13 +96,13 @@ INSERT INTO building (building_id, name, address) VALUES
   (2, 'Riverside Lofts', '500 Riverside Dr, New York, NY');
 
 INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
-  (2, 1, 'James Chen', 'james@tumble.test', 'placeholder_hash', 2),
-  (3, 1, 'Aisha Khan', 'aisha@tumble.test', 'placeholder_hash', 3),
-  (5, 2, 'Nina Patel', 'nina@tumble.test',  'placeholder_hash', 2);
+  (2, 1, 'James Chen', 'james@tumble.test', @demo_hash, 2),
+  (3, 1, 'Aisha Khan', 'aisha@tumble.test', @demo_hash, 3),
+  (5, 2, 'Nina Patel', 'nina@tumble.test',  @demo_hash, 2);
 
 INSERT INTO manager (manager_id, building_id, name, email, password_hash) VALUES
-  (1, 1, 'Maria Lopez', 'manager1@tumble.test', 'placeholder_hash'),
-  (4, 2, 'Tom Rivera',  'manager2@tumble.test', 'placeholder_hash');
+  (1, 1, 'Maria Lopez', 'manager1@tumble.test', @demo_hash),
+  (4, 2, 'Tom Rivera',  'manager2@tumble.test', @demo_hash);
 
 INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) VALUES
   (1, 1, 'washer', 2.50, 35, 'available'),
