@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { homePathFor, login } from './api'
+import AuthLink from './AuthLink'
 
-function Login({ serverError = '' }) {
+function Login({ serverError = '', onNavigate }) {
   const [message, setMessage] = useState(serverError)
   const [submitting, setSubmitting] = useState(false)
 
@@ -68,7 +69,7 @@ function Login({ serverError = '' }) {
 
       <p className="login-prompt">
         New to Tumble?
-        <a href="/">Create account</a>
+        <AuthLink to="/" onNavigate={onNavigate}>Create account</AuthLink>
       </p>
 
       {message && (

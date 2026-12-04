@@ -371,6 +371,67 @@ select {
   line-height: 16px;
 }
 
+/* Resident / Manager: one white thumb slides between the two options */
+.role-toggle {
+  position: relative;
+  isolation: isolate;
+}
+
+.role-toggle::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 6px);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 260ms var(--ease);
+}
+
+.role-toggle:has(.role-option:nth-child(2).selected)::before {
+  transform: translateX(calc(100% + 4px));
+}
+
+.role-toggle .role-option.selected {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Fields and copy that change with the role fade in when they swap */
+.role-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: tumble-fade-up 260ms var(--ease);
+}
+
+.auth-brand .signup-intro p {
+  animation: tumble-fade 260ms var(--ease);
+}
+
+/* Switching between sign up and log in: the form panel eases in */
+.auth-panel {
+  animation: tumble-fade-up 320ms var(--ease);
+}
+
+@keyframes tumble-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes tumble-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 /* =====================================================================
    Shared page pieces
    ===================================================================== */
@@ -529,9 +590,7 @@ select {
 
 .signup-footer,
 .login-benefit {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(247, 244, 237, 0.2);
+  margin-top: 12px;
   color: var(--color-blue);
   font-size: 13px;
 }
@@ -640,8 +699,7 @@ select {
 
   .auth-brand .signup-footer,
   .auth-brand .login-benefit {
-    margin-top: 40px;
-    padding-top: 20px;
+    margin-top: 32px;
     font-size: 15px;
   }
 
@@ -2384,5 +2442,6 @@ a.machines-nav-item:hover {
   *::before,
   *::after {
     transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
   }
 }
