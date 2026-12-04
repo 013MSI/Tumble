@@ -2,6 +2,20 @@
    Tumble — design tokens
    ===================================================================== */
 
+/* Chunko Bold (display face for the sign-up / log-in hero). The font file is
+   licensed separately and is not committed; put it in public/fonts/. Until it
+   is there, Titan One (Google Fonts) stands in. */
+@font-face {
+  font-family: 'Chunko';
+  src:
+    url('/fonts/ChunkoBold.woff2') format('woff2'),
+    url('/fonts/ChunkoBold.otf') format('opentype'),
+    url('/fonts/ChunkoBold.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Color */
   --color-bg: #f7f4ed;
@@ -24,6 +38,7 @@
   --color-danger-bg: #f7e8e5;
 
   /* Type */
+  --font-display: 'Chunko', 'Titan One', 'Manrope', system-ui, sans-serif;
   --font-heading: 'Manrope', 'Inter', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
@@ -447,38 +462,91 @@ select {
    Sign up and log in
    ===================================================================== */
 
-/* Phones: one column. The brand panel's closing line moves below the form. */
+/* The hero is a teal brand panel: full width on top for phones, the larger
+   column beside the form on desktop. The ring echoes a washer door. */
 .auth-page {
-  max-width: 480px;
-  padding: 16px 20px 32px;
+  max-width: none;
 }
 
-.auth-brand,
-.auth-panel {
-  display: contents;
+.auth-brand {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 20px 20px 32px;
+  background: var(--color-primary);
+  color: var(--color-bg);
+  isolation: isolate;
+}
+
+.auth-brand::before,
+.auth-brand::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.auth-brand::before {
+  top: -120px;
+  right: -140px;
+  width: 340px;
+  height: 340px;
+  border: 2px solid rgba(181, 221, 224, 0.18);
+}
+
+.auth-brand::after {
+  top: -40px;
+  right: -60px;
+  width: 180px;
+  height: 180px;
+  border: 2px solid rgba(181, 221, 224, 0.12);
+  background: rgba(181, 221, 224, 0.05);
+}
+
+.auth-brand .brand {
+  color: var(--color-bg);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.auth-brand .signup-intro {
+  margin-top: 72px;
+}
+
+.auth-brand .signup-intro h1 {
+  max-width: 9ch;
+  color: var(--color-bg);
+  font-family: var(--font-display);
+  font-size: clamp(60px, 18vw, 112px);
+  font-weight: 400;
+  line-height: 0.92;
+  letter-spacing: 0;
+  overflow-wrap: break-word;
+}
+
+.auth-brand .signup-intro p {
+  max-width: 36ch;
+  margin-top: 20px;
+  color: var(--color-blue);
+  font-size: 17px;
 }
 
 .signup-footer,
 .login-benefit {
-  order: 1;
-  margin-top: 40px;
-  padding-top: 20px;
-  border-top: 1px solid var(--color-border);
-  color: var(--color-text-2);
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(247, 244, 237, 0.2);
+  color: var(--color-blue);
   font-size: 14px;
 }
 
-.auth-page .signup-intro {
-  margin-top: 40px;
-}
-
-.auth-page .signup-intro h1 {
-  font-size: 36px;
-  line-height: 1.1;
-}
-
 .login-benefit h2 {
-  color: var(--color-text);
+  color: var(--color-bg);
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
@@ -488,10 +556,44 @@ select {
   margin-top: 4px;
 }
 
-/* Tablets: the form sits on its own surface */
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 32px 20px 40px;
+}
+
+.auth-page .signup-form {
+  margin-top: 0;
+}
+
+/* Tablets: taller hero, form on its own surface */
 @media (min-width: 640px) {
-  .auth-page {
-    max-width: 520px;
+  .auth-brand {
+    padding: 32px 40px 40px;
+  }
+
+  .auth-brand::before {
+    top: -200px;
+    right: -180px;
+    width: 560px;
+    height: 560px;
+  }
+
+  .auth-brand::after {
+    top: -60px;
+    right: -40px;
+    width: 280px;
+    height: 280px;
+  }
+
+  .auth-brand .signup-intro {
+    margin-top: 120px;
+  }
+
+  .auth-panel {
     padding-top: 40px;
   }
 
@@ -503,26 +605,34 @@ select {
   }
 }
 
-/* Desktop: teal brand panel beside the form */
+/* Desktop: the hero takes the larger column, full height */
 @media (min-width: 960px) {
   .auth-page {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(460px, 0.85fr);
-    max-width: none;
-    padding: 0;
+    grid-template-columns: minmax(0, 1.35fr) minmax(420px, 1fr);
   }
 
   .auth-brand {
-    display: flex;
-    flex-direction: column;
     min-height: 100vh;
-    padding: 40px 56px 48px;
-    background: var(--color-primary);
-    color: var(--color-bg);
+    padding: 40px 64px 48px;
+  }
+
+  .auth-brand::before {
+    top: -18vh;
+    right: -14vw;
+    width: 70vh;
+    height: 70vh;
+  }
+
+  .auth-brand::after {
+    top: 4vh;
+    right: -2vw;
+    width: 36vh;
+    height: 36vh;
   }
 
   .auth-brand .brand {
-    color: var(--color-bg);
+    font-size: 36px;
   }
 
   .auth-brand .signup-intro {
@@ -530,48 +640,34 @@ select {
   }
 
   .auth-brand .signup-intro h1 {
-    max-width: 11ch;
-    color: var(--color-bg);
-    font-size: clamp(52px, 5.6vw, 84px);
-    line-height: 1.02;
-    letter-spacing: -0.03em;
+    font-size: clamp(88px, 8.6vw, 172px);
+    line-height: 0.88;
   }
 
   .auth-brand .signup-intro p {
-    max-width: 36ch;
-    margin-top: 20px;
-    color: var(--color-blue);
-    font-size: 18px;
+    margin-top: 28px;
+    font-size: 20px;
   }
 
   .auth-brand .signup-footer,
   .auth-brand .login-benefit {
     margin-top: 56px;
-    border-top-color: rgba(247, 244, 237, 0.2);
-    color: var(--color-blue);
+    padding-top: 20px;
     font-size: 15px;
   }
 
-  .auth-brand .login-benefit h2 {
-    color: var(--color-bg);
-  }
-
   .auth-panel {
-    display: flex;
-    flex-direction: column;
     justify-content: center;
+    max-width: none;
+    margin: 0;
     padding: 48px 56px;
   }
 
   .auth-panel > * {
     width: 100%;
-    max-width: 420px;
+    max-width: 400px;
     margin-left: auto;
     margin-right: auto;
-  }
-
-  .auth-page .signup-form {
-    margin-top: 0;
   }
 }
 
@@ -777,14 +873,110 @@ a.machines-nav-item:hover {
 
 /* ---- Book ---- */
 
-.book-page > p[role='alert'] {
-  margin-top: 40px;
+/* Book with no machine chosen: pick one */
+
+.book-picker-notice {
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: var(--radius-control);
+  background: var(--color-danger-bg);
   color: var(--color-danger);
+  font-size: 14px;
 }
 
-.book-page > p[role='alert'] + a {
-  margin-top: 8px;
+.book-picker-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-card);
+  color: var(--color-text-2);
+}
+
+.book-picker-empty a {
   font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.book-picker-group {
+  margin-top: 28px;
+}
+
+.book-picker-group h2 {
+  margin-bottom: 12px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.book-picker-list {
+  display: grid;
+  gap: 8px;
+}
+
+.book-picker-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name arrow'
+    'meta arrow';
+  align-items: center;
+  column-gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-decoration: none;
+  transition:
+    border-color var(--duration) var(--ease),
+    background-color var(--duration) var(--ease);
+}
+
+.book-picker-item:hover {
+  border-color: var(--color-primary);
+}
+
+.book-picker-name {
+  grid-area: name;
+  font-family: var(--font-heading);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.book-picker-meta {
+  grid-area: meta;
+  margin-top: 2px;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.book-picker-arrow {
+  grid-area: arrow;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  color: var(--color-primary);
+  font-size: 18px;
+  transition:
+    background-color var(--duration) var(--ease),
+    color var(--duration) var(--ease);
+}
+
+.book-picker-item:hover .book-picker-arrow {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.book-picker-group:last-of-type {
+  margin-bottom: 24px;
 }
 
 .booking-summary,
@@ -1218,6 +1410,11 @@ a.machines-nav-item:hover {
   .history-tabs {
     align-self: flex-start;
     min-width: 320px;
+  }
+
+  .book-picker-list {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 12px;
   }
 
   .machine-list {
