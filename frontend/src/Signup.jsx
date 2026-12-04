@@ -16,7 +16,7 @@ function Signup() {
   useEffect(() => {
     getBuildings()
       .then(setBuildings)
-      .catch(() => setBuildingsError('Could not load buildings. Is the backend running?'))
+      .catch((error) => setBuildingsError(error.message))
   }, [])
 
   async function handleSubmit(event) {

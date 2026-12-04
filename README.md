@@ -59,6 +59,32 @@ Tumble allows:
 - View revenue and payment reports
 
 
+## Running Locally
+
+1. **Configure the database connection.** Copy `.env.example` to `.env` in the repo root and fill in the MySQL settings. The backend loads this file automatically.
+2. **Create the database** (local MySQL only; skip this if you use the shared database). In the MySQL client as root, with the password from your `.env`:
+   ```sql
+   CREATE DATABASE IF NOT EXISTS tumble;
+   CREATE USER IF NOT EXISTS 'tumble_app'@'localhost' IDENTIFIED BY 'your_password';
+   GRANT ALL PRIVILEGES ON tumble.* TO 'tumble_app'@'localhost';
+   SOURCE db/reset.sql;
+   SOURCE db/schema.sql;
+   ```
+3. **Start the backend** (http://127.0.0.1:5000):
+   ```
+   cd backend
+   pip install -r requirements.txt
+   python app.py
+   ```
+4. **Start the frontend** in a second terminal (http://localhost:5173):
+   ```
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+The sample data's demo accounts all use the password `password123`; they are listed at the top of the sample data section in `db/schema.sql`.
+
 ## Database Design / Data Model
 ### Before 
 <img width="900" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />

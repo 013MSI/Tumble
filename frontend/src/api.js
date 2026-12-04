@@ -21,9 +21,14 @@ async function postJson(path, body, fallbackError) {
 }
 
 export async function getBuildings() {
-  const response = await fetch(`${API_URL}/api/buildings`)
-  const data = await response.json()
+  let response
+  try {
+    response = await fetch(`${API_URL}/api/buildings`)
+  } catch {
+    throw new Error('Could not reach the server. Is the backend running?')
+  }
 
+  const data = await response.json().catch(() => ({}))
   if (!response.ok) {
     throw new Error(data.error || 'Failed to load buildings')
   }
