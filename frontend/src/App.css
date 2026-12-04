@@ -139,7 +139,7 @@ body {
 }
 
 .select-wrapper::after {
-  content: 'âŒ„';
+  content: '\2304';
   position: absolute;
   right: 18px;
   top: 10px;
@@ -164,6 +164,74 @@ body {
 
 .create-button:hover {
   background: #98c9e7;
+}
+
+.create-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.role-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.role-field legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: 500;
+}
+
+.role-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #c1d9e8;
+  border-radius: 13px;
+  background: #fffdf8;
+}
+
+.role-option {
+  position: relative;
+}
+
+.role-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border-radius: 10px;
+  color: #526f80;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.role-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.role-option.selected {
+  background: #a9d3ed;
+  color: #23465b;
+}
+
+.role-option:has(input:focus-visible) {
+  outline: 2px solid #23465b;
+  outline-offset: 2px;
+}
+
+.field-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #a23b3b;
 }
 
 .login-prompt {
