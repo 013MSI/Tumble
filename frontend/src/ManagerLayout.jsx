@@ -1,5 +1,24 @@
+import { logout } from './api'
+import { useUser } from './UserContext'
+
+const navItems = [
+  { section: 'Buildings', href: '/manager/buildings' },
+  { section: 'Machines', href: '/manager/machines' },
+  { section: 'Reports', href: '/manager/reports' },
+  { section: 'Account', href: '/manager/settings' },
+]
 
 function ManagerLayout({ section, children }) {
+  const { user } = useUser()
+
+  async function handleLogout() {
+    try {
+      await logout()
+    } finally {
+      window.location.assign('/login')
+    }
+  }
+
   return (
     <div className="manager-shell">
       <aside className="manager-sidebar">
@@ -12,40 +31,22 @@ function ManagerLayout({ section, children }) {
             YOUR WORKSPACE
           </p>
 
-          <a
-            href="/manager/buildings"
-            className={`manager-nav-item ${
-              section === 'Buildings' ? 'manager-nav-active' : ''
-            }`}
-            aria-current={
-              section === 'Buildings' ? 'page' : undefined
-            }
-          >
-            Buildings
-          </a>
-          <a
-          href="/manager/machines"
-            className={`manager-nav-item ${
-                section === 'Machines' ? 'manager-nav-active' : ''
-                }`}
-            aria-current={section === 'Machines' ? 'page' : undefined}
-        >
-            Machines
-            </a>
-
+          {navItems.map((item) => (
             <a
-            href="/manager/reports"
-            className={`manager-nav-item ${
-                section === 'Reports' ? 'manager-nav-active' : ''
-            }`}
-            aria-current={section === 'Reports' ? 'page' : undefined}
-        >
-                Reports
+              key={item.section}
+              href={item.href}
+              className={`manager-nav-item ${
+                section === item.section ? 'manager-nav-active' : ''
+              }`}
+              aria-current={section === item.section ? 'page' : undefined}
+            >
+              {item.section}
             </a>
+          ))}
         </nav>
 
         <div className="manager-sidebar-footer">
-          <strong>Maple House</strong>
+          <strong>{user?.building_name}</strong>
           <span>Building manager</span>
         </div>
       </aside>
@@ -54,7 +55,10 @@ function ManagerLayout({ section, children }) {
         <header className="manager-topbar">
           <span>WORKSPACE / {section.toUpperCase()}</span>
           <span className="manager-user">
-            Alex Morgan · Manager
+            <a href="/manager/settings">{user?.name} · Manager</a>
+            <button type="button" className="manager-logout" onClick={handleLogout}>
+              Log out
+            </button>
           </span>
         </header>
 

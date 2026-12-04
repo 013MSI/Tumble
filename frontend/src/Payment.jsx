@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getMachines } from './api'
+import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
 const times = ['2:00 PM', '3:00 PM', '4:00 PM']
 
@@ -86,9 +87,7 @@ function Payment() {
 
   return (
     <main className="signup-page payment-page">
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-      </header>
+      <ResidentHeader />
 
       <section className="signup-intro">
         <h1>Review &amp; pay</h1>
@@ -172,33 +171,7 @@ function Payment() {
         </p>
       )}
 
-      <nav className="machines-nav" aria-label="Resident navigation">
-        <a className="machines-nav-item" href="/machines">
-          <span>01</span>
-          <span>Machines</span>
-        </a>
-
-        <a
-          className="machines-nav-item active"
-          href={`/book?machine=${machineId}`}
-        >
-          <span>02</span>
-          <strong>Book</strong>
-        </a>
-
-        <button
-          type="button"
-          className="machines-nav-item"
-          onClick={() => {
-            window.location.href = '/history'
-          }}
-        >
-          <span>03</span>
-          <span>History</span>
-        </button>
-
-        <div className="home-indicator" aria-hidden="true" />
-      </nav>
+      <ResidentNav active="book" />
     </main>
   )
 }
