@@ -1,6 +1,6 @@
 import re
 
-from flask import Blueprint, request
+from flask import Blueprint, request, session
 from mysql.connector import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -15,6 +15,25 @@ ROLES = ("tenant", "manager")
 MIN_PASSWORD_LENGTH = 8
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
+# Table and id column per role. Only these fixed names are ever put into SQL text.
+ACCOUNT_TABLES = {"tenant": ("tenant", "tenant_id"), "manager": ("manager", "manager_id")}
+
+ACCOUNT_COLUMNS = (
+    "'{role}' AS role, a.{id_col} AS id, a.name, a.email, a.building_id,"
+    " b.name AS building_name, a.password_hash"
+    " FROM {table} a JOIN building b ON b.building_id = a.building_id"
+)
+
+
+def _account_select(role):
+    table, id_col = ACCOUNT_TABLES[role]
+    return "SELECT " + ACCOUNT_COLUMNS.format(role=role, table=table, id_col=id_col)
+
+
+def _public(account):
+    """The account fields that are safe to send to the browser."""
+    return {key: value for key, value in account.items() if key != "password_hash"}
+
 
 def _text(data, key, max_length):
     """Return a trimmed string field, or None if it is missing, blank, or too long."""
@@ -27,6 +46,13 @@ def _text(data, key, max_length):
     return value
 
 
+def _valid_email(data):
+    email = _text(data, "email", 255)
+    if email is None or not EMAIL_PATTERN.match(email):
+        return None
+    return email.lower()
+
+
 def _email_taken(cursor, email):
     # Emails are unique per table in the schema; checking both tables here keeps
     # them unique across account types, so login can find the account by email alone.
@@ -35,6 +61,27 @@ def _email_taken(cursor, email):
         (email, email),
     )
     return cursor.fetchone() is not None
+
+
+def _start_session(role, account_id):
+    session.clear()
+    session["user"] = {"role": role, "id": account_id}
+
+
+def current_account():
+    """Load the logged-in account (including password_hash), or None if nobody is logged in."""
+    identity = session.get("user")
+    if not isinstance(identity, dict) or identity.get("role") not in ROLES:
+        return None
+
+    with get_db().cursor(dictionary=True) as cursor:
+        role = identity["role"]
+        cursor.execute(_account_select(role) + f" WHERE a.{ACCOUNT_TABLES[role][1]} = %s", (identity.get("id"),))
+        account = cursor.fetchone()
+
+    if account is None:  # The account was deleted after this session started.
+        session.clear()
+    return account
 
 
 @auth.post("/signup")
@@ -46,13 +93,12 @@ def signup():
         return {"error": "role must be tenant or manager"}, 400
 
     name = _text(data, "name", 100)
-    email = _text(data, "email", 255)
+    email = _valid_email(data)
     password = data.get("password")
     if name is None:
         return {"error": "name is required (max 100 characters)"}, 400
-    if email is None or not EMAIL_PATTERN.match(email):
+    if email is None:
         return {"error": "a valid email is required"}, 400
-    email = email.lower()
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
         return {"error": f"password must be at least {MIN_PASSWORD_LENGTH} characters"}, 400
 
@@ -76,9 +122,11 @@ def signup():
                 return {"error": "an account with this email already exists"}, 409
 
             if role == "tenant":
-                cursor.execute("SELECT 1 FROM building WHERE building_id = %s", (building_id,))
-                if cursor.fetchone() is None:
+                cursor.execute("SELECT name FROM building WHERE building_id = %s", (building_id,))
+                building_row = cursor.fetchone()
+                if building_row is None:
                     return {"error": "building not found"}, 404
+                building_name = building_row["name"]
                 cursor.execute(
                     "INSERT INTO tenant (building_id, name, email, password_hash) VALUES (%s, %s, %s, %s)",
                     (building_id, name, email, password_hash),
@@ -103,7 +151,11 @@ def signup():
         connection.rollback()
         raise
 
-    user = {"role": role, "id": user_id, "name": name, "email": email, "building_id": building_id}
+    _start_session(role, user_id)
+    user = {
+        "role": role, "id": user_id, "name": name, "email": email,
+        "building_id": building_id, "building_name": building_name,
+    }
     return {"user": user}, 201
 
 
@@ -118,16 +170,93 @@ def login():
 
     with get_db().cursor(dictionary=True) as cursor:
         cursor.execute(
-            "SELECT 'tenant' AS role, tenant_id AS id, name, email, building_id, password_hash"
-            " FROM tenant WHERE email = %s"
-            " UNION ALL"
-            " SELECT 'manager' AS role, manager_id AS id, name, email, building_id, password_hash"
-            " FROM manager WHERE email = %s",
+            _account_select("tenant") + " WHERE a.email = %s"
+            " UNION ALL "
+            + _account_select("manager") + " WHERE a.email = %s",
             (email, email),
         )
         account = cursor.fetchone()
 
-    if account is None or not check_password_hash(account.pop("password_hash"), password):
+    if account is None or not check_password_hash(account["password_hash"], password):
         return {"error": "incorrect email or password"}, 401
 
-    return {"user": account}
+    _start_session(account["role"], account["id"])
+    return {"user": _public(account)}
+
+
+@auth.post("/logout")
+def logout():
+    session.clear()
+    return {"ok": True}
+
+
+@auth.get("/me")
+def me():
+    account = current_account()
+    if account is None:
+        return {"error": "not logged in"}, 401
+    return {"user": _public(account)}
+
+
+@auth.patch("/me")
+def update_me():
+    """Update the logged-in account's name, email, and/or password."""
+    account = current_account()
+    if account is None:
+        return {"error": "not logged in"}, 401
+
+    data = request.get_json(silent=True) or {}
+    changes = {}
+
+    if "name" in data:
+        name = _text(data, "name", 100)
+        if name is None:
+            return {"error": "name is required (max 100 characters)"}, 400
+        if name != account["name"]:
+            changes["name"] = name
+
+    if "email" in data:
+        email = _valid_email(data)
+        if email is None:
+            return {"error": "a valid email is required"}, 400
+        if email != account["email"]:
+            changes["email"] = email
+
+    new_password = data.get("new_password")
+    if new_password not in (None, ""):
+        if not isinstance(new_password, str) or len(new_password) < MIN_PASSWORD_LENGTH:
+            return {"error": f"new password must be at least {MIN_PASSWORD_LENGTH} characters"}, 400
+        changes["password_hash"] = generate_password_hash(new_password)
+
+    if not changes:
+        return {"user": _public(account)}
+
+    # Changing the login details requires proving you know the current password.
+    if "email" in changes or "password_hash" in changes:
+        current_password = data.get("current_password")
+        if not isinstance(current_password, str) or not check_password_hash(
+            account["password_hash"], current_password
+        ):
+            return {"error": "current password is incorrect"}, 403
+
+    table, id_col = ACCOUNT_TABLES[account["role"]]
+    connection = get_db()
+    try:
+        with connection.cursor(dictionary=True) as cursor:
+            if "email" in changes and _email_taken(cursor, changes["email"]):
+                return {"error": "an account with this email already exists"}, 409
+            assignments = ", ".join(f"{column} = %s" for column in changes)
+            cursor.execute(
+                f"UPDATE {table} SET {assignments} WHERE {id_col} = %s",
+                (*changes.values(), account["id"]),
+            )
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return {"error": "an account with this email already exists"}, 409
+    except Exception:
+        connection.rollback()
+        raise
+
+    updated = {**_public(account), **{k: v for k, v in changes.items() if k != "password_hash"}}
+    return {"user": updated}
