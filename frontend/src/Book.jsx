@@ -48,11 +48,65 @@ function Book() {
     return <p role="status">Loading machine details...</p>
   }
 
+  // No machine chosen yet (e.g. the Book tab), or the chosen one can't be
+  // booked: let the resident pick from the machines that are available.
   if (error || !machine || machine.status !== 'available') {
+    const available = machines.filter((item) => item.status === 'available')
+    const groups = [
+      { label: 'Washers', items: available.filter((item) => item.type === 'washer') },
+      { label: 'Dryers', items: available.filter((item) => item.type === 'dryer') },
+    ].filter((group) => group.items.length > 0)
+
+    let notice = ''
+    if (error) notice = error
+    else if (machineId) notice = 'That machine isn’t available to book right now. Pick another one below.'
+
     return (
-      <main className="signup-page book-page">
-        <p role="alert">{error || 'Machine is unavailable.'}</p>
-        <a href="/machines">Back to machines</a>
+      <main className="signup-page book-page book-picker-page">
+        <ResidentHeader />
+
+        <section className="signup-intro">
+          <h1>Book a machine</h1>
+          <p>Pick an available washer or dryer, then choose your time.</p>
+        </section>
+
+        {notice && (
+          <p className="book-picker-notice" role="alert">
+            {notice}
+          </p>
+        )}
+
+        {!error && groups.length === 0 && (
+          <div className="book-picker-empty">
+            <p>No machines are available right now.</p>
+            <a href="/machines">See all machines</a>
+          </div>
+        )}
+
+        {groups.map((group) => (
+          <section className="book-picker-group" key={group.label} aria-label={group.label}>
+            <h2>{group.label}</h2>
+            <div className="book-picker-list">
+              {group.items.map((item) => (
+                <a
+                  className="book-picker-item"
+                  href={`/book?machine=${item.machine_id}`}
+                  key={item.machine_id}
+                >
+                  <span className="book-picker-name">
+                    {item.type === 'washer' ? 'Washer' : 'Dryer'} {item.machine_id}
+                  </span>
+                  <span className="book-picker-meta">
+                    ${Number(item.cost).toFixed(2)} · {item.duration_min} min · Building {item.building_id}
+                  </span>
+                  <span className="book-picker-arrow" aria-hidden="true">→</span>
+                </a>
+              ))}
+            </div>
+          </section>
+        ))}
+
+        <ResidentNav active="book" />
       </main>
     )
   }
