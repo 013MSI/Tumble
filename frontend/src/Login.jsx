@@ -24,12 +24,8 @@ function Login({ serverError = '' }) {
   return (
     <main className="signup-page login-page auth-page">
       <div className="auth-brand">
-        <header className="signup-header">
-          <div className="brand">Tumble</div>
-        </header>
-
         <section className="signup-intro">
-          <h1>Welcome back.</h1>
+          <h1 className="auth-wordmark">Tumble</h1>
           <p>Your next laundry day starts here.</p>
         </section>
 

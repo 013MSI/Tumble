@@ -54,12 +54,8 @@ function Signup() {
   return (
     <main className="signup-page auth-page">
       <div className="auth-brand">
-        <header className="signup-header">
-          <div className="brand">Tumble</div>
-        </header>
-
         <section className="signup-intro">
-          <h1>Laundry, sorted.</h1>
+          <h1 className="auth-wordmark">Tumble</h1>
           <p>
             {isManager
               ? 'Register your building and start managing its laundry room.'

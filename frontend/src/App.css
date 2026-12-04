@@ -462,8 +462,10 @@ select {
    Sign up and log in
    ===================================================================== */
 
-/* The hero is a teal brand panel: full width on top for phones, the larger
-   column beside the form on desktop. The ring echoes a washer door. */
+/* The hero is a teal brand panel with the Tumble wordmark as the headline.
+   Phones and tablets: a compact band on top so the first fields show without
+   scrolling. Desktop: a full-height column beside the form. The ring echoes
+   a washer door. */
 .auth-page {
   max-width: none;
 }
@@ -473,7 +475,7 @@ select {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 20px 20px 32px;
+  padding: 20px 20px 20px;
   background: var(--color-primary);
   color: var(--color-bg);
   isolation: isolate;
@@ -489,71 +491,60 @@ select {
 }
 
 .auth-brand::before {
-  top: -120px;
-  right: -140px;
-  width: 340px;
-  height: 340px;
+  top: -110px;
+  right: -110px;
+  width: 260px;
+  height: 260px;
   border: 2px solid rgba(181, 221, 224, 0.18);
 }
 
 .auth-brand::after {
-  top: -40px;
-  right: -60px;
-  width: 180px;
-  height: 180px;
+  top: -50px;
+  right: -50px;
+  width: 140px;
+  height: 140px;
   border: 2px solid rgba(181, 221, 224, 0.12);
   background: rgba(181, 221, 224, 0.05);
 }
 
-.auth-brand .brand {
-  color: var(--color-bg);
-  font-family: var(--font-display);
-  font-size: 30px;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: 0;
-}
-
 .auth-brand .signup-intro {
-  margin-top: 72px;
+  margin-top: 0;
 }
 
-.auth-brand .signup-intro h1 {
-  max-width: 9ch;
+.auth-brand .auth-wordmark {
   color: var(--color-bg);
   font-family: var(--font-display);
-  font-size: clamp(60px, 18vw, 112px);
+  font-size: clamp(64px, 19vw, 96px);
   font-weight: 400;
-  line-height: 0.92;
+  line-height: 0.95;
   letter-spacing: 0;
-  overflow-wrap: break-word;
 }
 
 .auth-brand .signup-intro p {
-  max-width: 36ch;
-  margin-top: 20px;
+  max-width: 40ch;
+  margin-top: 8px;
   color: var(--color-blue);
-  font-size: 17px;
+  font-size: 15px;
 }
 
 .signup-footer,
 .login-benefit {
-  margin-top: 32px;
-  padding-top: 16px;
+  margin-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid rgba(247, 244, 237, 0.2);
   color: var(--color-blue);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .login-benefit h2 {
   color: var(--color-bg);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .login-benefit p {
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .auth-panel {
@@ -562,39 +553,44 @@ select {
   width: 100%;
   max-width: 520px;
   margin: 0 auto;
-  padding: 32px 20px 40px;
+  padding: 24px 20px 40px;
 }
 
 .auth-page .signup-form {
   margin-top: 0;
 }
 
-/* Tablets: taller hero, form on its own surface */
+/* Tablets: a slightly roomier band, form on its own surface */
 @media (min-width: 640px) {
   .auth-brand {
-    padding: 32px 40px 40px;
+    padding: 28px 40px;
   }
 
   .auth-brand::before {
-    top: -200px;
-    right: -180px;
-    width: 560px;
-    height: 560px;
+    top: -160px;
+    right: -120px;
+    width: 400px;
+    height: 400px;
   }
 
   .auth-brand::after {
     top: -60px;
-    right: -40px;
-    width: 280px;
-    height: 280px;
+    right: -20px;
+    width: 200px;
+    height: 200px;
   }
 
-  .auth-brand .signup-intro {
-    margin-top: 120px;
+  .auth-brand .auth-wordmark {
+    font-size: 112px;
+  }
+
+  .auth-brand .signup-intro p {
+    margin-top: 12px;
+    font-size: 17px;
   }
 
   .auth-panel {
-    padding-top: 40px;
+    padding-top: 32px;
   }
 
   .auth-page .signup-form {
@@ -605,16 +601,17 @@ select {
   }
 }
 
-/* Desktop: the hero takes the larger column, full height */
+/* Desktop: the hero becomes a full-height column beside the form */
 @media (min-width: 960px) {
   .auth-page {
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(420px, 1fr);
+    grid-template-columns: minmax(0, 1.1fr) minmax(420px, 1fr);
   }
 
   .auth-brand {
+    justify-content: center;
     min-height: 100vh;
-    padding: 40px 64px 48px;
+    padding: 48px 64px;
   }
 
   .auth-brand::before {
@@ -631,29 +628,25 @@ select {
     height: 36vh;
   }
 
-  .auth-brand .brand {
-    font-size: 36px;
-  }
-
-  .auth-brand .signup-intro {
-    margin-top: auto;
-  }
-
-  .auth-brand .signup-intro h1 {
-    font-size: clamp(88px, 8.6vw, 172px);
-    line-height: 0.88;
+  .auth-brand .auth-wordmark {
+    font-size: clamp(120px, 11vw, 210px);
+    line-height: 0.9;
   }
 
   .auth-brand .signup-intro p {
-    margin-top: 28px;
+    margin-top: 20px;
     font-size: 20px;
   }
 
   .auth-brand .signup-footer,
   .auth-brand .login-benefit {
-    margin-top: 56px;
+    margin-top: 40px;
     padding-top: 20px;
     font-size: 15px;
+  }
+
+  .auth-brand .login-benefit h2 {
+    font-size: 16px;
   }
 
   .auth-panel {
