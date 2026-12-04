@@ -24,6 +24,19 @@ def test_cors_allows_only_the_configured_frontend():
     assert "Access-Control-Allow-Origin" not in unlisted.headers
 
 
+def test_database_errors_return_json_503(monkeypatch):
+    from mysql.connector import ProgrammingError
+
+    monkeypatch.setenv("MYSQL_USER", "test_user")
+    monkeypatch.setenv("MYSQL_DATABASE", "tumble_test")
+
+    with patch("backend.db.mysql.connector.connect", side_effect=ProgrammingError("Access denied")):
+        response = app.test_client().get("/api/buildings")
+
+    assert response.status_code == 503
+    assert "database" in response.get_json()["error"]
+
+
 def test_mysql_connection_is_reused_and_closed(monkeypatch):
     monkeypatch.setenv("MYSQL_HOST", "127.0.0.1")
     monkeypatch.setenv("MYSQL_PORT", "3306")
