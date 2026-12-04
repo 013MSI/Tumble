@@ -7,11 +7,22 @@ else:
 
 health = Blueprint("health", __name__)
 machines = Blueprint("machines", __name__, url_prefix="/api")
+buildings = Blueprint("buildings", __name__, url_prefix="/api")
 
 
 @health.route("/")
 def home():
     return {"message": "Backend is running "}
+
+
+@buildings.get("/buildings")
+def list_buildings():
+    """List buildings so residents can pick theirs when signing up."""
+    with get_db().cursor(dictionary=True) as cursor:
+        cursor.execute("SELECT building_id, name, address FROM building ORDER BY name")
+        rows = cursor.fetchall()
+
+    return {"buildings": rows}
 
 
 @machines.get("/machines")
