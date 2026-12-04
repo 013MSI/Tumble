@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { homePathFor, login } from './api'
+import AuthLink from './AuthLink'
 
-function Login({ serverError = '' }) {
+function Login({ serverError = '', onNavigate }) {
   const [message, setMessage] = useState(serverError)
   const [submitting, setSubmitting] = useState(false)
 
@@ -22,16 +23,20 @@ function Login({ serverError = '' }) {
   }
 
   return (
-    <main className="signup-page login-page">
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-      </header>
+    <main className="signup-page login-page auth-page">
+      <div className="auth-brand">
+        <section className="signup-intro">
+          <h1 className="auth-wordmark">Tumble</h1>
+          <p>Your next laundry day starts here.</p>
+        </section>
 
-      <section className="signup-intro">
-        <h1>Welcome back.</h1>
-        <p>Your next laundry day starts here.</p>
-      </section>
+        <section className="login-benefit">
+          <h2>One building. One shared schedule.</h2>
+          <p>Book a slot and skip the laundry-room queue.</p>
+        </section>
+      </div>
 
+      <div className="auth-panel">
       <form className="signup-form login-form" onSubmit={handleSubmit}>
         <div className="form-field">
           <label htmlFor="login-email">Email</label>
@@ -64,7 +69,7 @@ function Login({ serverError = '' }) {
 
       <p className="login-prompt">
         New to Tumble?
-        <a href="/">Create account</a>
+        <AuthLink to="/" onNavigate={onNavigate}>Create account</AuthLink>
       </p>
 
       {message && (
@@ -72,11 +77,7 @@ function Login({ serverError = '' }) {
           {message}
         </p>
       )}
-
-      <section className="login-benefit">
-        <h2>One building. One shared schedule.</h2>
-        <p>Book a slot and skip the laundry-room queue.</p>
-      </section>
+      </div>
     </main>
   )
 }

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { getBuildings, homePathFor, signup } from './api'
+import AuthLink from './AuthLink'
 
 const ROLES = [
   { value: 'tenant', label: 'Resident' },
   { value: 'manager', label: 'Manager' },
 ]
 
-function Signup() {
+function Signup({ onNavigate }) {
   const [role, setRole] = useState('tenant')
   const [buildings, setBuildings] = useState([])
   const [buildingsError, setBuildingsError] = useState('')
@@ -52,20 +53,23 @@ function Signup() {
   const isManager = role === 'manager'
 
   return (
-    <main className="signup-page">
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-      </header>
+    <main className="signup-page auth-page">
+      <div className="auth-brand">
+        <section className="signup-intro">
+          <h1 className="auth-wordmark">Tumble</h1>
+          <p key={role}>
+            {isManager
+              ? 'Register your building and start managing its laundry room.'
+              : 'Create an account for your building.'}
+          </p>
+        </section>
 
-      <section className="signup-intro">
-        <h1>Laundry, sorted.</h1>
-        <p>
-          {isManager
-            ? 'Register your building and start managing its laundry room.'
-            : 'Create an account for your building.'}
-        </p>
-      </section>
+        <footer className="signup-footer">
+          Shared machines. A little less life admin.
+        </footer>
+      </div>
 
+      <div className="auth-panel">
       <form className="signup-form" onSubmit={handleSubmit}>
         <fieldset className="role-field">
           <legend>I am a</legend>
@@ -127,6 +131,7 @@ function Signup() {
           />
         </div>
 
+        <div className="role-fields" key={role}>
         {isManager ? (
           <>
             <div className="form-field">
@@ -172,6 +177,7 @@ function Signup() {
             {buildingsError && <p className="field-error">{buildingsError}</p>}
           </div>
         )}
+        </div>
 
         <button className="create-button" type="submit" disabled={submitting}>
           {submitting ? 'Creating account…' : 'Create account'}
@@ -180,14 +186,11 @@ function Signup() {
 
       <p className="login-prompt">
         Already have an account?
-        <a href="/login">Log in</a>
+        <AuthLink to="/login" onNavigate={onNavigate}>Log in</AuthLink>
       </p>
 
       {message && <p className="form-message" role="alert">{message}</p>}
-
-      <footer className="signup-footer">
-        Shared machines. A little less life admin.
-      </footer>
+      </div>
     </main>
   )
 }

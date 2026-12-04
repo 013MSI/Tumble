@@ -13,5 +13,9 @@ venv/
 node_modules/
 dist/
 
+# Licensed font files (Chunko Bold is personal-use only; see frontend/public/fonts/README.md)
+frontend/public/fonts/*
+!frontend/public/fonts/README.md
+
 # macOS
 .DS_Store

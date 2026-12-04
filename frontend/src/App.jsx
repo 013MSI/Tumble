@@ -45,6 +45,7 @@ function App() {
   // undefined = still checking, null = logged out, object = logged in.
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
+  const [path, setPath] = useState(window.location.pathname)
 
   useEffect(() => {
     getMe()
@@ -55,16 +56,29 @@ function App() {
       })
   }, [])
 
+  // Keep the back/forward buttons working for in-app page switches.
+  useEffect(() => {
+    const onPopState = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Switch between public pages (sign up <-> log in) without a reload.
+  function navigate(to) {
+    if (to === path) return
+    window.history.pushState(null, '', to)
+    setPath(to)
+    window.scrollTo(0, 0)
+  }
+
   if (user === undefined) {
     return null
   }
 
-  const path = window.location.pathname
-
   if (!user) {
     const Page = publicPages[path]
     if (!Page) return <Redirect to="/login" />
-    return <Page serverError={error} />
+    return <Page serverError={error} onNavigate={navigate} />
   }
 
   // Logged in: each role only sees its own pages.
