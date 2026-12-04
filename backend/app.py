@@ -1,3 +1,5 @@
+import os
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,7 +21,22 @@ else:
     from routes import buildings, health, machines
 
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:5173"])
+
+# Sessions are stored in a signed cookie, so this key must stay secret. Without one
+# in .env, a random key is used and everyone is logged out when the server restarts.
+secret_key = os.environ.get("FLASK_SECRET_KEY")
+if not secret_key:
+    secret_key = secrets.token_hex(32)
+    app.logger.warning("FLASK_SECRET_KEY is not set; using a temporary key.")
+app.config.update(
+    SECRET_KEY=secret_key,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+)
+
+# In development the Vite proxy serves /api from the frontend's own origin, so
+# CORS only matters if the frontend calls the backend URL directly.
+CORS(app, origins=["http://localhost:5173"], supports_credentials=True)
 app.register_blueprint(health)
 app.register_blueprint(machines)
 app.register_blueprint(buildings)

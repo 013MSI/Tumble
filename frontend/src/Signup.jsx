@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getBuildings, homePathFor, saveUser, signup } from './api'
+import { getBuildings, homePathFor, signup } from './api'
 
 const ROLES = [
   { value: 'tenant', label: 'Resident' },
@@ -42,7 +42,6 @@ function Signup() {
     setMessage('')
     try {
       const user = await signup(details)
-      saveUser(user)
       window.location.assign(homePathFor(user))
     } catch (error) {
       setMessage(error.message)

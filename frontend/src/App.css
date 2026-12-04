@@ -471,7 +471,7 @@ body {
 .machines-nav {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   width: calc(100% + 48px);
   height: 88px;
   flex-shrink: 0;
@@ -521,6 +521,70 @@ body {
 
 .machines-nav-item strong {
   font-weight: 700;
+}
+
+a.machines-nav-item {
+  text-decoration: none;
+}
+
+/* Account link in the resident header */
+
+.resident-account-link {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #e6eff5;
+  color: #23465b;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.resident-account-link:hover {
+  background: #c1d9e8;
+}
+
+/* Account settings (resident and manager) */
+
+.settings-message {
+  margin: 0;
+  font-size: 13px;
+  color: #2f6b4f;
+  text-align: center;
+}
+
+.settings-message.error {
+  color: #a23b3b;
+}
+
+.settings-logout-button {
+  width: 100%;
+  height: 48px;
+  margin: 18px 0 24px;
+  border: 1px solid #c1d9e8;
+  border-radius: 13px;
+  background: transparent;
+  color: #23465b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-logout-button:hover {
+  background: #e6eff5;
+}
+
+.settings-panel {
+  max-width: 560px;
+  margin-top: 32px;
+}
+
+.settings-panel .settings-form {
+  margin-top: 0;
+}
+
+.settings-panel .manager-secondary-button {
+  margin-top: 20px;
 }
 
 .home-indicator {
@@ -1108,9 +1172,39 @@ body {
 }
 
 .manager-user {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   padding-right: 0px;
   font-size: 12px;
   font-weight: 400;
+}
+
+.manager-user a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.manager-user a:hover {
+  color: #23465b;
+  text-decoration: underline;
+}
+
+.manager-logout {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #b9d8ea;
+  border-radius: 10px;
+  background: transparent;
+  color: #23465b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.manager-logout:hover {
+  background: #e4eff5;
 }
 
 .manager-content {

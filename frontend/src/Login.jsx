@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { homePathFor, login, saveUser } from './api'
+import { homePathFor, login } from './api'
 
-function Login() {
-  const [message, setMessage] = useState('')
+function Login({ serverError = '' }) {
+  const [message, setMessage] = useState(serverError)
   const [submitting, setSubmitting] = useState(false)
 
   async function handleSubmit(event) {
@@ -14,7 +14,6 @@ function Login() {
     try {
       // The backend works out from the email whether this is a resident or a manager.
       const user = await login(form.get('email'), form.get('password'))
-      saveUser(user)
       window.location.assign(homePathFor(user))
     } catch (error) {
       setMessage(error.message)

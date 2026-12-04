@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
 // Sample records
 const bookings = [
@@ -55,9 +56,7 @@ function History() {
 
   return (
     <main className="signup-page history-page">
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-      </header>
+      <ResidentHeader />
 
       <section className="signup-intro">
         <h1>Your history</h1>
@@ -132,27 +131,7 @@ function History() {
         Book a machine
       </a>
 
-      <nav className="machines-nav" aria-label="Resident navigation">
-        <a className="machines-nav-item" href="/machines">
-          <span>01</span>
-          <span>Machines</span>
-        </a>
-
-        <a className="machines-nav-item" href="/book">
-          <span>02</span>
-          <span>Book</span>
-        </a>
-
-        <span
-          className="machines-nav-item active"
-          aria-current="page"
-        >
-          <span>03</span>
-          <strong>History</strong>
-        </span>
-
-        <div className="home-indicator" aria-hidden="true" />
-      </nav>
+      <ResidentNav active="history" />
     </main>
   )
 }
