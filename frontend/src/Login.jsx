@@ -1,12 +1,25 @@
-
 import { useState } from 'react'
+import { homePathFor, login, saveUser } from './api'
 
 function Login() {
   const [message, setMessage] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault()
-    setMessage('Login will be connected to the backend in a separate task.')
+    const form = new FormData(event.currentTarget)
+
+    setSubmitting(true)
+    setMessage('')
+    try {
+      // The backend works out from the email whether this is a resident or a manager.
+      const user = await login(form.get('email'), form.get('password'))
+      saveUser(user)
+      window.location.assign(homePathFor(user))
+    } catch (error) {
+      setMessage(error.message)
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -18,7 +31,7 @@ function Login() {
 
       <header className="signup-header">
         <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENT</span>
+        <span className="resident-label">RESIDENTS &amp; MANAGERS</span>
       </header>
 
       <section className="signup-intro">
@@ -31,6 +44,7 @@ function Login() {
           <label htmlFor="login-email">Email</label>
           <input
             id="login-email"
+            name="email"
             type="email"
             placeholder="alex@email.com"
             autoComplete="email"
@@ -42,6 +56,7 @@ function Login() {
           <label htmlFor="login-password">Password</label>
           <input
             id="login-password"
+            name="password"
             type="password"
             placeholder="Enter your password"
             autoComplete="current-password"
@@ -49,8 +64,8 @@ function Login() {
           />
         </div>
 
-        <button className="create-button" type="submit">
-          Log in
+        <button className="create-button" type="submit" disabled={submitting}>
+          {submitting ? 'Logging in…' : 'Log in'}
         </button>
       </form>
 
@@ -60,7 +75,7 @@ function Login() {
       </p>
 
       {message && (
-        <p className="form-message" role="status">
+        <p className="form-message" role="alert">
           {message}
         </p>
       )}
