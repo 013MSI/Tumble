@@ -1,13 +1,80 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000'
+// In development Vite proxies /api to Flask (see vite.config.js), so requests
+// stay on the page's own origin. Set VITE_API_URL to call another server.
+const API_URL = import.meta.env.VITE_API_URL || ''
 
-export async function getMachines() {
-  const response = await fetch(`${API_URL}/api/machines`)
-  const data = await response.json()
-
-  if (!response.ok) {
-    throw new Error(data.error || 'Failed to load machines')
+async function request(path, { method = 'GET', body, fallbackError = 'Request failed' } = {}) {
+  let response
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new Error('Could not reach the server. Is the backend running?')
   }
 
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(data.error || fallbackError)
+    error.status = response.status
+    throw error
+  }
+  return data
+}
+
+export async function getBuildings() {
+  const data = await request('/api/buildings', { fallbackError: 'Failed to load buildings' })
+  return data.buildings
+}
+
+export async function signup(details) {
+  const data = await request('/api/auth/signup', {
+    method: 'POST', body: details, fallbackError: 'Could not create account',
+  })
+  return data.user
+}
+
+export async function login(email, password) {
+  const data = await request('/api/auth/login', {
+    method: 'POST', body: { email, password }, fallbackError: 'Could not log in',
+  })
+  return data.user
+}
+
+export async function logout() {
+  await request('/api/auth/logout', { method: 'POST', fallbackError: 'Could not log out' })
+}
+
+// The logged-in user, or null when nobody is logged in.
+export async function getMe() {
+  try {
+    const data = await request('/api/auth/me')
+    return data.user
+  } catch (error) {
+    if (error.status === 401) return null
+    throw error
+  }
+}
+
+export async function updateMe(changes) {
+  const data = await request('/api/auth/me', {
+    method: 'PATCH', body: changes, fallbackError: 'Could not save your changes',
+  })
+  return data.user
+}
+
+export function homePathFor(user) {
+  return user.role === 'manager' ? '/manager/machines' : '/machines'
+}
+
+export function settingsPathFor(user) {
+  return user.role === 'manager' ? '/manager/settings' : '/settings'
+}
+
+export async function getMachines() {
+  const data = await request('/api/machines', { fallbackError: 'Failed to load machines' })
   return data.machines
 }
 

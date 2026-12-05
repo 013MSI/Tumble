@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getMachines } from './api'
+import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
 const times = ['2:00 PM', '3:00 PM', '4:00 PM']
 
@@ -47,26 +48,72 @@ function Book() {
     return <p role="status">Loading machine details...</p>
   }
 
+  // No machine chosen yet (e.g. the Book tab), or the chosen one can't be
+  // booked: let the resident pick from the machines that are available.
   if (error || !machine || machine.status !== 'available') {
+    const available = machines.filter((item) => item.status === 'available')
+    const groups = [
+      { label: 'Washers', items: available.filter((item) => item.type === 'washer') },
+      { label: 'Dryers', items: available.filter((item) => item.type === 'dryer') },
+    ].filter((group) => group.items.length > 0)
+
+    let notice = ''
+    if (error) notice = error
+    else if (machineId) notice = 'That machine isn’t available to book right now. Pick another one below.'
+
     return (
-      <main className="signup-page book-page">
-        <p role="alert">{error || 'Machine is unavailable.'}</p>
-        <a href="/machines">Back to machines</a>
+      <main className="signup-page book-page book-picker-page">
+        <ResidentHeader />
+
+        <section className="signup-intro">
+          <h1>Book a machine</h1>
+          <p>Pick an available washer or dryer, then choose your time.</p>
+        </section>
+
+        {notice && (
+          <p className="book-picker-notice" role="alert">
+            {notice}
+          </p>
+        )}
+
+        {!error && groups.length === 0 && (
+          <div className="book-picker-empty">
+            <p>No machines are available right now.</p>
+            <a href="/machines">See all machines</a>
+          </div>
+        )}
+
+        {groups.map((group) => (
+          <section className="book-picker-group" key={group.label} aria-label={group.label}>
+            <h2>{group.label}</h2>
+            <div className="book-picker-list">
+              {group.items.map((item) => (
+                <a
+                  className="book-picker-item"
+                  href={`/book?machine=${item.machine_id}`}
+                  key={item.machine_id}
+                >
+                  <span className="book-picker-name">
+                    {item.type === 'washer' ? 'Washer' : 'Dryer'} {item.machine_id}
+                  </span>
+                  <span className="book-picker-meta">
+                    ${Number(item.cost).toFixed(2)} · {item.duration_min} min · Building {item.building_id}
+                  </span>
+                  <span className="book-picker-arrow" aria-hidden="true">→</span>
+                </a>
+              ))}
+            </div>
+          </section>
+        ))}
+
+        <ResidentNav active="book" />
       </main>
     )
   }
 
   return (
     <main className="signup-page book-page">
-      <div className="phone-status" aria-hidden="true">
-        <span>9:41</span>
-        <span>5G · 100%</span>
-      </div>
-
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENT</span>
-      </header>
+      <ResidentHeader />
 
       <section className="signup-intro">
         <h1>Book a machine</h1>
@@ -140,6 +187,7 @@ function Book() {
         </label>
       )}
 
+      <div className="checkout-aside">
       <section className="booking-capacity">
         <h2>Booking summary</h2>
         <p>
@@ -164,31 +212,9 @@ function Book() {
       >
         Continue to payment
       </button>
+      </div>
 
-      <nav className="machines-nav" aria-label="Resident navigation">
-        <a className="machines-nav-item" href="/machines">
-          <span>01</span>
-          <span>Machines</span>
-        </a>
-
-        <span className="machines-nav-item active" aria-current="page">
-          <span>02</span>
-          <strong>Book</strong>
-        </span>
-
-        <button
-          type="button"
-          className="machines-nav-item"
-          onClick={() => {
-            window.location.href = '/history'
-          }}
-        >
-          <span>03</span>
-          <span>History</span>
-        </button>
-
-        <div className="home-indicator" aria-hidden="true" />
-      </nav>
+      <ResidentNav active="book" />
     </main>
   )
 }

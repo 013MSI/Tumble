@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getMachines } from './api'
+import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
 function Machines() {
   const [filter, setFilter] = useState('All')
@@ -55,15 +56,7 @@ function Machines() {
 
   return (
     <main className="signup-page machines-page">
-      <div className="phone-status" aria-hidden="true">
-        <span>9:41</span>
-        <span>5G · 100%</span>
-      </div>
-
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENT</span>
-      </header>
+      <ResidentHeader />
 
       <section className="machines-heading">
         <h1>Laundry machines</h1>
@@ -136,36 +129,7 @@ function Machines() {
         ))}
       </section>
 
-      <nav className="machines-nav" aria-label="Resident navigation">
-        <span className="machines-nav-item active" aria-current="page">
-          <span>01</span>
-          <strong>Machines</strong>
-        </span>
-
-        <button
-          type="button"
-          className="machines-nav-item"
-          onClick={() => {
-            window.location.href = '/book'
-          }}
-        >
-          <span>02</span>
-          <span>Book</span>
-        </button>
-
-        <button
-          type="button"
-          className="machines-nav-item"
-          onClick={() => {
-            window.location.href = '/history'
-          }}
-        >
-          <span>03</span>
-          <span>History</span>
-        </button>
-
-        <div className="home-indicator" aria-hidden="true" />
-      </nav>
+      <ResidentNav active="machines" />
     </main>
   )
 }

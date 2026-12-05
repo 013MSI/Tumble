@@ -85,43 +85,163 @@ CREATE TABLE payment (
   CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded'))
 );
 
--- Sample data for a fresh database. The password hashes are placeholders.
+-- Sample data for a fresh database.
+--
+-- Demo logins (every account uses the password: password123)
+--   Managers:  manager1@tumble.test  (Harlem Heights)
+--              manager2@tumble.test  (Riverside Lofts)
+--              manager3@tumble.test  (Hamilton Terrace)
+--   Residents: james@tumble.test, aisha@tumble.test  (Harlem Heights)
+--              nina@tumble.test                      (Riverside Lofts)
+--              sofia@tumble.test                     (Hamilton Terrace)
+--
+-- Booking dates are relative to the day the database is created, so there is
+-- always two weeks of history plus a few upcoming bookings.
+SET @demo_hash = 'scrypt:32768:8:1$tPGdcyhUQDZjbDh0$7abf1a5b35d3d0e0f260a018d3c4d5bafd5f2dcb731fc0a552c7fd06e58d02cd247e55a4ce32a7d352adb7d0f7cbf9a8a0616379a4ac4860259e40857ddae130';
+
 START TRANSACTION;
 
 INSERT INTO building (building_id, name, address) VALUES
-  (1, 'Harlem Heights',  '160 Convent Ave, New York, NY'),
-  (2, 'Riverside Lofts', '500 Riverside Dr, New York, NY');
-
-INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
-  (2, 1, 'James Chen', 'james@tumble.test', 'placeholder_hash', 2),
-  (3, 1, 'Aisha Khan', 'aisha@tumble.test', 'placeholder_hash', 3),
-  (5, 2, 'Nina Patel', 'nina@tumble.test',  'placeholder_hash', 2);
+  (1, 'Harlem Heights',   '160 Convent Ave, New York, NY'),
+  (2, 'Riverside Lofts',  '500 Riverside Dr, New York, NY'),
+  (3, 'Hamilton Terrace', '72 Hamilton Ter, New York, NY');
 
 INSERT INTO manager (manager_id, building_id, name, email, password_hash) VALUES
-  (1, 1, 'Maria Lopez', 'manager1@tumble.test', 'placeholder_hash'),
-  (4, 2, 'Tom Rivera',  'manager2@tumble.test', 'placeholder_hash');
+  (1, 1, 'Maria Lopez',  'manager1@tumble.test', @demo_hash),
+  (2, 2, 'Tom Rivera',   'manager2@tumble.test', @demo_hash),
+  (3, 3, 'Grace Okafor', 'manager3@tumble.test', @demo_hash);
+
+INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
+  (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash, 2),
+  (2,  1, 'Aisha Khan',     'aisha@tumble.test',  @demo_hash, 3),
+  (3,  1, 'Marcus Johnson', 'marcus@tumble.test', @demo_hash, 2),
+  (4,  1, 'Elena Petrova',  'elena@tumble.test',  @demo_hash, 2),
+  (5,  1, 'David Kim',      'david@tumble.test',  @demo_hash, 1),
+  (6,  2, 'Nina Patel',     'nina@tumble.test',   @demo_hash, 2),
+  (7,  2, 'Omar Haddad',    'omar@tumble.test',   @demo_hash, 2),
+  (8,  2, 'Chloe Martin',   'chloe@tumble.test',  @demo_hash, 3),
+  (9,  3, 'Sofia Reyes',    'sofia@tumble.test',  @demo_hash, 2),
+  (10, 3, 'Kwame Mensah',   'kwame@tumble.test',  @demo_hash, 2);
 
 INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) VALUES
-  (1, 1, 'washer', 2.50, 35, 'available'),
-  (2, 1, 'washer', 2.50, 35, 'available'),
-  (3, 1, 'dryer',  2.00, 45, 'available'),
-  (4, 1, 'dryer',  2.00, 45, 'out_of_order'),
-  (5, 2, 'washer', 3.00, 30, 'available'),
-  (6, 2, 'dryer',  2.25, 50, 'available');
+  (1,  1, 'washer', 2.50, 35, 'available'),
+  (2,  1, 'washer', 2.50, 35, 'available'),
+  (3,  1, 'washer', 2.75, 35, 'available'),
+  (4,  1, 'dryer',  2.00, 45, 'available'),
+  (5,  1, 'dryer',  2.00, 45, 'available'),
+  (6,  1, 'dryer',  2.00, 45, 'out_of_order'),
+  (7,  2, 'washer', 3.00, 30, 'available'),
+  (8,  2, 'washer', 3.00, 30, 'in_use'),
+  (9,  2, 'dryer',  2.25, 50, 'available'),
+  (10, 2, 'dryer',  2.25, 50, 'available'),
+  (11, 3, 'washer', 2.00, 40, 'available'),
+  (12, 3, 'washer', 2.00, 40, 'available'),
+  (13, 3, 'dryer',  1.75, 55, 'available');
 
-INSERT INTO booking (booking_id, tenant_id, machine_id, start_at, end_at, status) VALUES
-  (1, 2, 1, '2026-11-10 09:00:00', '2026-11-10 09:35:00', 'completed'),
-  (2, 2, 3, '2026-11-10 09:40:00', '2026-11-10 10:25:00', 'completed'),
-  (3, 3, 2, '2026-11-12 18:00:00', '2026-11-12 18:35:00', 'completed'),
-  (4, 5, 5, '2026-11-13 08:00:00', '2026-11-13 08:30:00', 'completed'),
-  (5, 3, 1, '2026-11-20 10:00:00', '2026-11-20 10:35:00', 'booked');
+-- Generated rows: no two bookings on a machine overlap, and no resident has more
+-- upcoming bookings than their booking_capacity.
+INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status) VALUES
+  (3, 4, TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '07:30') + INTERVAL 45 MINUTE, 'completed'),
+  (9, 11, TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '11:00') + INTERVAL 40 MINUTE, 'completed'),
+  (6, 7, TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 14 DAY, '19:30') + INTERVAL 30 MINUTE, 'completed'),
+  (4, 4, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '07:30') + INTERVAL 45 MINUTE, 'completed'),
+  (10, 13, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '09:00') + INTERVAL 55 MINUTE, 'completed'),
+  (10, 12, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '11:00') + INTERVAL 40 MINUTE, 'completed'),
+  (6, 9, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '13:30') + INTERVAL 50 MINUTE, 'completed'),
+  (8, 8, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '18:00') + INTERVAL 30 MINUTE, 'cancelled'),
+  (7, 7, TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 13 DAY, '21:00') + INTERVAL 30 MINUTE, 'completed'),
+  (8, 10, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '09:00') + INTERVAL 50 MINUTE, 'completed'),
+  (7, 9, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '11:00') + INTERVAL 50 MINUTE, 'completed'),
+  (7, 10, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '13:30') + INTERVAL 50 MINUTE, 'completed'),
+  (8, 10, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '18:00') + INTERVAL 50 MINUTE, 'completed'),
+  (6, 9, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '19:30') + INTERVAL 50 MINUTE, 'completed'),
+  (8, 8, TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 12 DAY, '21:00') + INTERVAL 30 MINUTE, 'completed'),
+  (1, 1, TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '18:00') + INTERVAL 35 MINUTE, 'completed'),
+  (1, 2, TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00') + INTERVAL 35 MINUTE, 'completed'),
+  (7, 9, TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00') + INTERVAL 50 MINUTE, 'completed'),
+  (10, 12, TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 11 DAY, '21:00') + INTERVAL 40 MINUTE, 'completed'),
+  (4, 4, TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '16:00'), TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '16:00') + INTERVAL 45 MINUTE, 'completed'),
+  (6, 7, TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '18:00') + INTERVAL 30 MINUTE, 'completed'),
+  (8, 7, TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '19:30') + INTERVAL 30 MINUTE, 'completed'),
+  (1, 3, TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '21:00') + INTERVAL 35 MINUTE, 'completed'),
+  (5, 5, TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 10 DAY, '21:00') + INTERVAL 45 MINUTE, 'completed'),
+  (5, 4, TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '13:30') + INTERVAL 45 MINUTE, 'completed'),
+  (6, 9, TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '13:30') + INTERVAL 50 MINUTE, 'completed'),
+  (7, 8, TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '16:00'), TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '16:00') + INTERVAL 30 MINUTE, 'completed'),
+  (10, 11, TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 9 DAY, '21:00') + INTERVAL 40 MINUTE, 'completed'),
+  (5, 1, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '09:00') + INTERVAL 35 MINUTE, 'completed'),
+  (7, 10, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '09:00') + INTERVAL 50 MINUTE, 'completed'),
+  (8, 9, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '11:00') + INTERVAL 50 MINUTE, 'completed'),
+  (5, 1, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '13:30') + INTERVAL 35 MINUTE, 'completed'),
+  (5, 5, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '18:00') + INTERVAL 45 MINUTE, 'completed'),
+  (7, 8, TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 8 DAY, '19:30') + INTERVAL 30 MINUTE, 'completed'),
+  (7, 7, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '09:00') + INTERVAL 30 MINUTE, 'completed'),
+  (10, 12, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '09:00') + INTERVAL 40 MINUTE, 'completed'),
+  (2, 2, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00') + INTERVAL 35 MINUTE, 'completed'),
+  (3, 1, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00') + INTERVAL 35 MINUTE, 'cancelled'),
+  (5, 5, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '16:00') + INTERVAL 45 MINUTE, 'completed'),
+  (8, 9, TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 7 DAY, '19:30') + INTERVAL 50 MINUTE, 'completed'),
+  (10, 12, TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '09:00') + INTERVAL 40 MINUTE, 'completed'),
+  (1, 4, TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '11:00') + INTERVAL 45 MINUTE, 'cancelled'),
+  (2, 2, TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '19:30') + INTERVAL 35 MINUTE, 'cancelled'),
+  (6, 8, TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 6 DAY, '19:30') + INTERVAL 30 MINUTE, 'completed'),
+  (2, 5, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '07:30') + INTERVAL 45 MINUTE, 'completed'),
+  (5, 2, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '09:00') + INTERVAL 35 MINUTE, 'completed'),
+  (1, 1, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '13:30') + INTERVAL 35 MINUTE, 'cancelled'),
+  (5, 5, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '18:00') + INTERVAL 45 MINUTE, 'completed'),
+  (6, 9, TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 5 DAY, '21:00') + INTERVAL 50 MINUTE, 'completed'),
+  (9, 11, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '07:30') + INTERVAL 40 MINUTE, 'completed'),
+  (10, 13, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '13:30') + INTERVAL 55 MINUTE, 'completed'),
+  (2, 1, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30') + INTERVAL 35 MINUTE, 'completed'),
+  (5, 4, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30') + INTERVAL 45 MINUTE, 'completed'),
+  (9, 11, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '19:30') + INTERVAL 40 MINUTE, 'completed'),
+  (10, 11, TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 4 DAY, '21:00') + INTERVAL 40 MINUTE, 'completed'),
+  (3, 1, TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '07:30') + INTERVAL 35 MINUTE, 'cancelled'),
+  (5, 2, TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '09:00') + INTERVAL 35 MINUTE, 'completed'),
+  (4, 1, TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '11:00') + INTERVAL 35 MINUTE, 'completed'),
+  (4, 1, TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 3 DAY, '13:30') + INTERVAL 35 MINUTE, 'completed'),
+  (1, 1, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30') + INTERVAL 35 MINUTE, 'completed'),
+  (9, 13, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30') + INTERVAL 55 MINUTE, 'cancelled'),
+  (10, 12, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '07:30') + INTERVAL 40 MINUTE, 'completed'),
+  (3, 5, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '09:00'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '09:00') + INTERVAL 45 MINUTE, 'completed'),
+  (2, 1, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '11:00'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '11:00') + INTERVAL 35 MINUTE, 'completed'),
+  (9, 11, TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '13:30'), TIMESTAMP(CURDATE() - INTERVAL 2 DAY, '13:30') + INTERVAL 40 MINUTE, 'completed'),
+  (5, 3, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '07:30'), TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '07:30') + INTERVAL 35 MINUTE, 'completed'),
+  (5, 1, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '18:00'), TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '18:00') + INTERVAL 35 MINUTE, 'completed'),
+  (2, 3, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '19:30') + INTERVAL 35 MINUTE, 'completed'),
+  (3, 5, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '19:30'), TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '19:30') + INTERVAL 45 MINUTE, 'completed'),
+  (10, 11, TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '21:00'), TIMESTAMP(CURDATE() - INTERVAL 1 DAY, '21:00') + INTERVAL 40 MINUTE, 'completed'),
+  (9, 13, TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '09:00'), TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '09:00') + INTERVAL 55 MINUTE, 'booked'),
+  (6, 9, TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '13:30'), TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '13:30') + INTERVAL 50 MINUTE, 'booked'),
+  (5, 1, TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '21:00'), TIMESTAMP(CURDATE() + INTERVAL 1 DAY, '21:00') + INTERVAL 35 MINUTE, 'booked'),
+  (6, 7, TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '16:00'), TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '16:00') + INTERVAL 30 MINUTE, 'booked'),
+  (2, 1, TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '18:00'), TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '18:00') + INTERVAL 35 MINUTE, 'booked'),
+  (2, 1, TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '19:30'), TIMESTAMP(CURDATE() + INTERVAL 2 DAY, '19:30') + INTERVAL 35 MINUTE, 'booked'),
+  (8, 7, TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30'), TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30') + INTERVAL 30 MINUTE, 'booked'),
+  (8, 9, TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30'), TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30') + INTERVAL 50 MINUTE, 'booked'),
+  (3, 3, TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '11:00'), TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '11:00') + INTERVAL 35 MINUTE, 'booked');
 
-INSERT INTO payment (booking_id, amount, dev_revenue, payment_status, paid_at) VALUES
-  (1, 2.50, 0.25, 'paid',    '2026-11-10 08:55:00'),
-  (2, 2.00, 0.20, 'paid',    '2026-11-10 09:38:00'),
-  (3, 2.50, 0.25, 'paid',    '2026-11-12 17:58:00'),
-  (4, 3.00, 0.30, 'paid',    '2026-11-13 07:59:00'),
-  (5, 2.50, 0.25, 'pending', NULL);
+-- One payment per booking, priced from the machine. Tumble keeps 10% as dev_revenue.
+-- Completed bookings were paid just before the cycle, cancelled ones were refunded,
+-- and every fourth upcoming booking is still waiting on payment.
+INSERT INTO payment (booking_id, amount, dev_revenue, payment_status, paid_at)
+SELECT
+  b.booking_id,
+  m.cost,
+  ROUND(m.cost * 0.10, 2),
+  CASE
+    WHEN b.status = 'cancelled' THEN 'refunded'
+    WHEN b.status = 'booked' AND b.booking_id % 4 = 0 THEN 'pending'
+    ELSE 'paid'
+  END,
+  CASE
+    WHEN b.status = 'booked' AND b.booking_id % 4 = 0 THEN NULL
+    WHEN b.status = 'booked' THEN NOW() - INTERVAL 1 HOUR
+    ELSE b.start_at - INTERVAL 5 MINUTE
+  END
+FROM booking b
+JOIN machine m ON m.machine_id = b.machine_id
+ORDER BY b.booking_id;
 
 COMMIT;
 

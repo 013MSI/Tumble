@@ -1,135 +1,95 @@
-
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
+import { getMe, homePathFor } from './api'
+import { UserContext } from './UserContext'
+import Signup from './Signup'
 import Login from './Login'
 import Machines from './Machines'
 import Book from './Book'
 import Payment from './Payment'
 import History from './History'
+import Settings from './Settings'
 import RegisterBuilding from './RegisterBuilding'
 import ManageMachines from './ManageMachines'
 import Reports from './Reports'
 
+// Pages for people who are not logged in.
+const publicPages = {
+  '/': Signup,
+  '/login': Login,
+}
+
+const residentPages = {
+  '/machines': Machines,
+  '/book': Book,
+  '/pay': Payment,
+  '/history': History,
+  '/settings': Settings,
+}
+
+const managerPages = {
+  '/manager/buildings': RegisterBuilding,
+  '/manager/machines': ManageMachines,
+  '/manager/reports': Reports,
+  '/manager/settings': Settings,
+}
+
+function Redirect({ to }) {
+  useEffect(() => {
+    window.location.replace(to)
+  }, [to])
+  return null
+}
+
 function App() {
-  const [message, setMessage] = useState('')
+  // undefined = still checking, null = logged out, object = logged in.
+  const [user, setUser] = useState(undefined)
+  const [error, setError] = useState('')
+  const [path, setPath] = useState(window.location.pathname)
 
-  function handleSubmit(event) {
-    event.preventDefault()
-    setMessage('Account creation will be connected to the backend in a separate task.')
+  useEffect(() => {
+    getMe()
+      .then(setUser)
+      .catch((err) => {
+        setError(err.message)
+        setUser(null)
+      })
+  }, [])
+
+  // Keep the back/forward buttons working for in-app page switches.
+  useEffect(() => {
+    const onPopState = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Switch between public pages (sign up <-> log in) without a reload.
+  function navigate(to) {
+    if (to === path) return
+    window.history.pushState(null, '', to)
+    setPath(to)
+    window.scrollTo(0, 0)
   }
 
-  if (window.location.pathname === '/login') {
-  return <Login />
+  if (user === undefined) {
+    return null
   }
 
-  if (window.location.pathname === '/machines') {
-  return <Machines />
+  if (!user) {
+    const Page = publicPages[path]
+    if (!Page) return <Redirect to="/login" />
+    return <Page serverError={error} onNavigate={navigate} />
   }
 
-  if (window.location.pathname === '/book') {
-  return <Book />
-  }
-
-  if (window.location.pathname === '/pay') {
-  return <Payment />
-  }
-
-  if (window.location.pathname === '/history') {
-  return <History />
-  }
-
-  if (window.location.pathname === '/manager/buildings') {
-  return <RegisterBuilding />
-  }
-
-  if (window.location.pathname === '/manager/machines') {
-  return <ManageMachines />
-  }
-
-  if (window.location.pathname === '/manager/reports') {
-  return <Reports />
-  }
+  // Logged in: each role only sees its own pages.
+  const pages = user.role === 'manager' ? managerPages : residentPages
+  const Page = pages[path]
+  if (!Page) return <Redirect to={homePathFor(user)} />
 
   return (
-    <main className="signup-page">
-      <div className="phone-status" aria-hidden="true">
-        <span>9:41</span>
-        <span>5G · 100%</span>
-      </div>
-
-      <header className="signup-header">
-        <div className="brand">Tumble</div>
-        <span className="resident-label">RESIDENT</span>
-      </header>
-
-      <section className="signup-intro">
-        <h1>Laundry, sorted.</h1>
-        <p>Create an account for your building.</p>
-      </section>
-
-      <form className="signup-form" onSubmit={handleSubmit}>
-        <div className="form-field">
-          <label htmlFor="fullName">Full name</label>
-          <input
-            id="fullName"
-            type="text"
-            placeholder="Alex Morgan"
-            autoComplete="name"
-            required
-          />
-        </div>
-
-        <div className="form-field">
-          <label htmlFor="email">Email</label>
-          <input
-            id="email"
-            type="email"
-            placeholder="alex@email.com"
-            autoComplete="email"
-            required
-          />
-        </div>
-
-        <div className="form-field">
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            placeholder="At least 8 characters"
-            autoComplete="new-password"
-            minLength={8}
-            required
-          />
-        </div>
-
-        <div className="form-field">
-          <label htmlFor="building">Building</label>
-          <div className="select-wrapper">
-            <select id="building" defaultValue="" required>
-              <option value="" disabled>
-                Select your building
-              </option>
-              <option value="demo-building">Demo Building</option>
-            </select>
-          </div>
-        </div>
-
-        <button className="create-button" type="submit">
-          Create account
-        </button>
-      </form>
-
-      <p className="login-prompt">
-        Already have an account?
-        <a href="/login">Log in</a>
-      </p>
-
-      {message && <p className="form-message" role="status">{message}</p>}
-
-      <footer className="signup-footer">
-        Shared machines. A little less life admin.
-      </footer>
-    </main>
+    <UserContext.Provider value={{ user, setUser }}>
+      <Page />
+    </UserContext.Provider>
   )
 }
 

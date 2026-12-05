@@ -82,16 +82,32 @@ def test_database():
     }
     database = "tumble_booking_test_" + uuid4().hex
     schema_path = Path(__file__).resolve().parents[2] / "db" / "schema.sql"
-    schema = schema_path.read_text(encoding="utf-8").split("USE tumble;", 1)[1]
+    schema_and_seed = schema_path.read_text(encoding="utf-8").split("USE tumble;", 1)[1]
+    schema, seed_marker, _ = schema_and_seed.partition("\n-- Sample data")
+    assert seed_marker, "Could not separate the table definitions from the demo data"
+
+    fixture_data = """
+    INSERT INTO building (building_id, name, address) VALUES
+      (1, 'Booking Test Building', '100 Test Street'),
+      (2, 'Other Test Building', '200 Test Street');
+    INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
+      (2, 1, 'Test Resident', 'resident@booking.test', 'unused', 2),
+      (3, 1, 'Other Test Resident', 'other@booking.test', 'unused', 3);
+    INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) VALUES
+      (1, 1, 'washer', 2.50, 35, 'available'),
+      (2, 1, 'washer', 2.50, 35, 'available'),
+      (3, 1, 'dryer', 2.00, 45, 'available'),
+      (4, 1, 'dryer', 2.00, 45, 'out_of_order'),
+      (5, 2, 'washer', 3.00, 30, 'available');
+    """
 
     with mysql.connector.connect(**settings) as admin, admin.cursor() as cursor:
         cursor.execute(f"CREATE DATABASE `{database}`")
         try:
             with mysql.connector.connect(**settings, database=database) as connection, connection.cursor() as setup:
-                setup.execute(schema)
+                setup.execute(schema + fixture_data)
                 while setup.nextset():
                     pass
-                setup.execute("DELETE FROM booking")
             yield settings, database
         finally:
             cursor.execute(f"DROP DATABASE `{database}`")
