@@ -34,7 +34,15 @@ CREATE TABLE manager (
   CONSTRAINT fk_manager_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE
 );
-
+CREATE TABLE manager_building (
+  manager_id INT NOT NULL,
+  building_id INT NOT NULL,
+  PRIMARY KEY (manager_id, building_id),
+  FOREIGN KEY (manager_id)
+    REFERENCES manager(manager_id) ON DELETE CASCADE,
+  FOREIGN KEY (building_id)
+    REFERENCES building(building_id) ON DELETE CASCADE
+);
 CREATE TABLE machine (
   machine_id    INT AUTO_INCREMENT PRIMARY KEY,
   building_id   INT NOT NULL,
@@ -110,6 +118,8 @@ INSERT INTO manager (manager_id, building_id, name, email, password_hash) VALUES
   (1, 1, 'Maria Lopez',  'manager1@tumble.test', @demo_hash),
   (2, 2, 'Tom Rivera',   'manager2@tumble.test', @demo_hash),
   (3, 3, 'Grace Okafor', 'manager3@tumble.test', @demo_hash);
+INSERT INTO manager_building (manager_id, building_id)
+SELECT manager_id, building_id FROM manager;
 
 INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
   (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash, 2),

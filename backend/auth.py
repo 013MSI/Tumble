@@ -1,3 +1,4 @@
+
 import re
 
 from flask import Blueprint, request, session
@@ -76,10 +77,13 @@ def current_account():
 
     with get_db().cursor(dictionary=True) as cursor:
         role = identity["role"]
-        cursor.execute(_account_select(role) + f" WHERE a.{ACCOUNT_TABLES[role][1]} = %s", (identity.get("id"),))
+        cursor.execute(
+            _account_select(role) + f" WHERE a.{ACCOUNT_TABLES[role][1]} = %s",
+            (identity.get("id"),),
+        )
         account = cursor.fetchone()
 
-    if account is None:  # The account was deleted after this session started.
+    if account is None:
         session.clear()
     return account
 
@@ -95,6 +99,7 @@ def signup():
     name = _text(data, "name", 100)
     email = _valid_email(data)
     password = data.get("password")
+
     if name is None:
         return {"error": "name is required (max 100 characters)"}, 400
     if email is None:
@@ -122,10 +127,14 @@ def signup():
                 return {"error": "an account with this email already exists"}, 409
 
             if role == "tenant":
-                cursor.execute("SELECT name FROM building WHERE building_id = %s", (building_id,))
+                cursor.execute(
+                    "SELECT name FROM building WHERE building_id = %s",
+                    (building_id,),
+                )
                 building_row = cursor.fetchone()
                 if building_row is None:
                     return {"error": "building not found"}, 404
+
                 building_name = building_row["name"]
                 cursor.execute(
                     "INSERT INTO tenant (building_id, name, email, password_hash) VALUES (%s, %s, %s, %s)",
@@ -138,12 +147,22 @@ def signup():
                     (building_name, building_address),
                 )
                 building_id = cursor.lastrowid
+
                 cursor.execute(
                     "INSERT INTO manager (building_id, name, email, password_hash) VALUES (%s, %s, %s, %s)",
                     (building_id, name, email, password_hash),
                 )
+
             user_id = cursor.lastrowid
+
+            if role == "manager":
+                cursor.execute(
+                    "INSERT INTO manager_building (manager_id, building_id) VALUES (%s, %s)",
+                    (user_id, building_id),
+                )
+
         connection.commit()
+
     except IntegrityError:
         connection.rollback()
         return {"error": "an account with this email already exists"}, 409
@@ -153,8 +172,12 @@ def signup():
 
     _start_session(role, user_id)
     user = {
-        "role": role, "id": user_id, "name": name, "email": email,
-        "building_id": building_id, "building_name": building_name,
+        "role": role,
+        "id": user_id,
+        "name": name,
+        "email": email,
+        "building_id": building_id,
+        "building_name": building_name,
     }
     return {"user": user}, 201
 
@@ -162,10 +185,13 @@ def signup():
 @auth.post("/login")
 def login():
     data = request.get_json(silent=True) or {}
+
     email = _text(data, "email", 255)
     password = data.get("password")
+
     if email is None or not isinstance(password, str) or not password:
         return {"error": "email and password are required"}, 400
+
     email = email.lower()
 
     with get_db().cursor(dictionary=True) as cursor:
@@ -195,6 +221,7 @@ def me():
     account = current_account()
     if account is None:
         return {"error": "not logged in"}, 401
+
     return {"user": _public(account)}
 
 
@@ -226,6 +253,7 @@ def update_me():
     if new_password not in (None, ""):
         if not isinstance(new_password, str) or len(new_password) < MIN_PASSWORD_LENGTH:
             return {"error": f"new password must be at least {MIN_PASSWORD_LENGTH} characters"}, 400
+
         changes["password_hash"] = generate_password_hash(new_password)
 
     if not changes:
@@ -241,16 +269,20 @@ def update_me():
 
     table, id_col = ACCOUNT_TABLES[account["role"]]
     connection = get_db()
+
     try:
         with connection.cursor(dictionary=True) as cursor:
             if "email" in changes and _email_taken(cursor, changes["email"]):
                 return {"error": "an account with this email already exists"}, 409
+
             assignments = ", ".join(f"{column} = %s" for column in changes)
             cursor.execute(
                 f"UPDATE {table} SET {assignments} WHERE {id_col} = %s",
                 (*changes.values(), account["id"]),
             )
+
         connection.commit()
+
     except IntegrityError:
         connection.rollback()
         return {"error": "an account with this email already exists"}, 409
@@ -258,5 +290,8 @@ def update_me():
         connection.rollback()
         raise
 
-    updated = {**_public(account), **{k: v for k, v in changes.items() if k != "password_hash"}}
+    updated = {
+        **_public(account),
+        **{k: v for k, v in changes.items() if k != "password_hash"},
+    }
     return {"user": updated}

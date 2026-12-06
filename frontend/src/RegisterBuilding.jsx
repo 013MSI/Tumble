@@ -1,25 +1,175 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
+import { useUser } from './UserContext'
+import {
+  getManagerBuildings,
+  registerBuilding,
+  switchBuilding,
+  removeBuilding,
+  getMe,
+} from './api'
 
 function RegisterBuilding() {
+  const { user, setUser } = useUser()
+  const [buildings, setBuildings] = useState([])
   const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
 
-  function handleSubmit(event) {
+  useEffect(() => {
+    getManagerBuildings()
+      .then(setBuildings)
+      .catch((error) => setError(error.message))
+      .finally(() => setLoading(false))
+  }, [])
+
+  async function refreshBuildings() {
+    const updated = await getManagerBuildings()
+    setBuildings(updated)
+    setUser(await getMe())
+  }
+
+  async function handleSubmit(event) {
     event.preventDefault()
 
-    // Registration will be connected to the backend later.
-    setMessage(
-      'Frontend preview only. Building registration is not connected to the backend yet.'
-    )
+    const form = event.currentTarget
+    const data = new FormData(form)
+
+    const name = data.get('buildingName')
+    const address = [
+      data.get('streetAddress'),
+      data.get('city'),
+      data.get('state'),
+      data.get('postalCode'),
+    ].join(', ')
+
+    setMessage('')
+    setError('')
+    setBusy(true)
+
+    try {
+      await registerBuilding({ name, address })
+      await refreshBuildings()
+      form.reset()
+      setMessage('Building registered successfully.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSwitch(buildingId) {
+    setMessage('')
+    setError('')
+    setBusy(true)
+
+    try {
+      await switchBuilding(buildingId)
+      await refreshBuildings()
+      setMessage('Building switched successfully.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRemove(buildingId) {
+    if (!window.confirm('Remove this building from your account?')) {
+      return
+    }
+
+    setMessage('')
+    setError('')
+    setBusy(true)
+
+    try {
+      await removeBuilding(buildingId)
+      await refreshBuildings()
+      setMessage('Building removed successfully.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   function handleReset() {
     setMessage('')
+    setError('')
   }
 
   return (
     <ManagerLayout section="Buildings">
+      <section className="manager-page-heading">
+        <h1>Manage buildings</h1>
+        <p>
+          Register and manage the buildings associated with your account.
+        </p>
+      </section>
+
+      <section className="manager-form-panel">
+        <h2>Your buildings</h2>
+
+        {loading && <p>Loading buildings...</p>}
+
+        {!loading && !error && buildings.length === 0 && (
+          <p>No buildings registered.</p>
+        )}
+
+        {buildings.map((building) => (
+          <div
+            key={building.building_id}
+            className="manager-setup-step"
+          >
+            <div>
+              <h3>
+                {building.name}
+                {building.building_id === user?.building_id && ' (Active)'}
+              </h3>
+              <p>{building.address}</p>
+
+              <div className="manager-form-actions">
+                <button
+                  type="button"
+                  className="manager-primary-button"
+                  disabled={
+                    busy || building.building_id === user?.building_id
+                  }
+                  onClick={() => handleSwitch(building.building_id)}
+                >
+                  Select building
+                </button>
+
+                <button
+                  type="button"
+                  className="manager-secondary-button"
+                  disabled={busy || buildings.length === 1}
+                  onClick={() => handleRemove(building.building_id)}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      {message && (
+        <p className="manager-form-message" role="status">
+          {message}
+        </p>
+      )}
+
+      {error && (
+        <p className="manager-form-message" role="alert">
+          {error}
+        </p>
+      )}
+
       <section className="manager-page-heading">
         <h1>Register a building</h1>
         <p>
@@ -48,6 +198,7 @@ function RegisterBuilding() {
                 name="buildingName"
                 type="text"
                 placeholder="Maple House"
+                maxLength={100}
                 required
               />
             </div>
@@ -112,26 +263,19 @@ function RegisterBuilding() {
               <button
                 type="submit"
                 className="manager-primary-button"
+                disabled={busy}
               >
-                Register building
+                {busy ? 'Please wait...' : 'Register building'}
               </button>
 
               <button
                 type="reset"
                 className="manager-secondary-button"
+                disabled={busy}
               >
                 Cancel
               </button>
             </div>
-
-            {message && (
-              <p
-                className="manager-form-message"
-                role="status"
-              >
-                {message}
-              </p>
-            )}
           </form>
         </section>
 
