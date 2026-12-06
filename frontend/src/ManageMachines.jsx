@@ -225,19 +225,11 @@ function ManageMachines() {
         </table>
       </div>
 
-      <p className="manager-machine-note">
-        Prices are per cycle. Existing bookings keep the price paid.
-      </p>
-
       {notice && (
         <p className="manager-machine-notice" role="status">
           {notice}
         </p>
       )}
-
-      <p className="manager-machine-count">
-        Showing all {machines.length} machines
-      </p>
 
       {editor && (
         <div className="manager-machine-overlay">

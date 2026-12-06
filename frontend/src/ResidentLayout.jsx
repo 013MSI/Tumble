@@ -1,16 +1,10 @@
-import { useUser } from './UserContext'
+import LogoutButton from './LogoutButton'
 
 export function ResidentHeader() {
-  const { user } = useUser()
-
   return (
     <header className="signup-header">
       <div className="brand">Tumble</div>
-      {user && (
-        <a className="resident-account-link" href="/settings">
-          {user.name.split(' ')[0]}
-        </a>
-      )}
+      <LogoutButton className="resident-account-link" />
     </header>
   )
 }

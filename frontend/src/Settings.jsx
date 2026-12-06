@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { logout, updateMe } from './api'
+import { updateMe } from './api'
 import ManagerLayout from './ManagerLayout'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { useUser } from './UserContext'
+import RegisterBuilding from './RegisterBuilding'
 
 // Class names differ between the resident (phone) and manager (desktop) styles.
 const styles = {
@@ -48,14 +49,6 @@ function AccountForm() {
       setMessage({ text: error.message, error: true })
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function handleLogout() {
-    try {
-      await logout()
-    } finally {
-      window.location.assign('/login')
     }
   }
 
@@ -124,39 +117,36 @@ function AccountForm() {
           </p>
         )}
       </form>
-
-      <button type="button" className={css.logout} onClick={handleLogout}>
-        Log out
-      </button>
     </>
   )
 }
 
 function Settings() {
   const { user } = useUser()
-
+  
   if (user.role === 'manager') {
-    return (
-      <ManagerLayout section="Account">
-        <section className="manager-page-heading">
-          <h1>Account</h1>
-          <p>Manager of {user.building_name}</p>
-        </section>
+  return (
+  <ManagerLayout section="Account">
+   <section className="manager-page-heading">
+     <h1>Account</h1>
+   </section>
 
-        <section className="manager-form-panel settings-panel">
-          <AccountForm />
-        </section>
-      </ManagerLayout>
-    )
-  }
+    <section className="manager-form-panel settings-panel">
+      <h2>Personal Information</h2>
+      <AccountForm />
+    </section>
+
+    <RegisterBuilding embedded />
+  </ManagerLayout>
+  )
+}
 
   return (
     <main className="signup-page settings-page">
       <ResidentHeader />
 
       <section className="signup-intro">
-        <h1>Account</h1>
-        <p>Resident of {user.building_name}</p>
+       <h1>Account</h1>
       </section>
 
       <AccountForm />
