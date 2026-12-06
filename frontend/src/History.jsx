@@ -59,8 +59,7 @@ function History() {
       <ResidentHeader />
 
       <section className="signup-intro">
-        <h1>Your history</h1>
-        <p>Bookings and payments, all in one place.</p>
+       <h1>Your history</h1>
       </section>
 
       <div className="history-tabs" aria-label="History type">
@@ -127,9 +126,6 @@ function History() {
         </div>
       </section>
 
-      <a className="history-book-button" href="/book">
-        Book a machine
-      </a>
 
       <ResidentNav active="history" />
     </main>

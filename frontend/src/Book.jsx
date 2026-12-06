@@ -67,7 +67,6 @@ function Book() {
 
         <section className="signup-intro">
           <h1>Book a machine</h1>
-          <p>Pick an available washer or dryer, then choose your time.</p>
         </section>
 
         {notice && (
@@ -117,7 +116,6 @@ function Book() {
 
       <section className="signup-intro">
         <h1>Book a machine</h1>
-        <p>Choose a slot that works for you.</p>
       </section>
 
       <section className="booking-summary">
@@ -188,13 +186,42 @@ function Book() {
       )}
 
       <div className="checkout-aside">
+
       <section className="booking-capacity">
         <h2>Booking summary</h2>
-        <p>
-          {bookingsUsed} {bookingsUsed === 2 ? 'machines' : 'machine'} selected
-        </p>
-        <p>Time-slot availability is not confirmed yet.</p>
-      </section>
+
+      <p>
+        <strong>Machines: </strong>
+        {isDryer ? 'Dryer' : 'Washer'} {machine.machine_id}
+        {bookingsUsed === 2 && ` + Dryer ${dryer.machine_id}`}
+      </p>
+
+      <p>
+        <strong>Date: </strong>
+        {new Date(date + 'T12:00:00').toLocaleDateString(
+          'en-US',
+          { weekday: 'short', month: 'short', day: 'numeric' }
+       )}
+      </p>
+
+      <p>
+        <strong>Preferred start: </strong>
+        {time}
+      </p>
+
+      <p>
+        <strong>Machine subtotal: </strong>
+        ${(
+          Number(machine.cost) +
+          (bookingsUsed === 2 ? Number(dryer.cost) : 0)
+        ).toFixed(2)}
+      </p>
+
+      <p className="booking-summary-note">
+        Not reserved yet. Availability is not verified on this screen.
+     </p>
+    </section>
+
 
       <button
         className="booking-continue"

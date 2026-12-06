@@ -9,7 +9,7 @@ import Book from './Book'
 import Payment from './Payment'
 import History from './History'
 import Settings from './Settings'
-import RegisterBuilding from './RegisterBuilding'
+import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
 import Reports from './Reports'
 
@@ -28,7 +28,7 @@ const residentPages = {
 }
 
 const managerPages = {
-  '/manager/buildings': RegisterBuilding,
+  '/manager/buildings': Buildings,
   '/manager/machines': ManageMachines,
   '/manager/reports': Reports,
   '/manager/settings': Settings,
