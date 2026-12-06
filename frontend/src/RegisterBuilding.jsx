@@ -1,126 +1,139 @@
 
 import { useState } from 'react'
 import ManagerLayout from './ManagerLayout'
+import { registerBuilding } from './api'
 
 function RegisterBuilding({ embedded = false }) {
   const [message, setMessage] = useState('')
 
-  function handleSubmit(event) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function handleSubmit(event) {
     event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const address = [
+      data.get('streetAddress'),
+      data.get('city'),
+      [data.get('state'), data.get('postalCode')].join(' '),
+    ].join(', ')
 
-    // Registration will be connected to the backend later.
-    setMessage(
-      'Frontend preview only. Building registration is not connected to the backend yet.'
-    )
+    setMessage('')
+    setError('')
+    setBusy(true)
+
+    try {
+      await registerBuilding({ name: data.get('buildingName'), address })
+      form.reset()
+      setMessage('Building registered successfully.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-const buildingForm = (
-          <section
-  className={
-    embedded
-      ? 'manager-form-panel manager-account-register'
-      : 'manager-form-panel'
-  }
->
-  <h2>{embedded ? 'Register a Building' : 'Building details'}</h2>
+  const buildingForm = (
+    <section className={embedded ? 'manager-form-panel manager-account-register' : 'manager-form-panel'}>
+      <h2>{embedded ? 'Register a Building' : 'Building details'}</h2>
+      <form
+        className="manager-building-form"
+        onSubmit={handleSubmit}
+      >
+        <div className="manager-field">
+          <label htmlFor="building-name">
+            Building name
+          </label>
+          <input
+            id="building-name"
+            name="buildingName"
+            type="text"
+            placeholder="Maple House"
+            maxLength={100}
+            required
+          />
+        </div>
 
-          <form
-            className="manager-building-form"
-            onSubmit={handleSubmit}
+        <div className="manager-field">
+          <label htmlFor="building-address">
+            Street address
+          </label>
+          <input
+            id="building-address"
+            name="streetAddress"
+            type="text"
+            placeholder="24 Maple Street"
+            required
+          />
+        </div>
+
+        <div className="manager-form-row">
+          <div className="manager-field">
+            <label htmlFor="building-city">
+              City
+            </label>
+            <input
+              id="building-city"
+              name="city"
+              type="text"
+              placeholder="Portland"
+              required
+            />
+          </div>
+
+          <div className="manager-field">
+            <label htmlFor="building-state">
+              State / region
+            </label>
+            <input
+              id="building-state"
+              name="state"
+              type="text"
+              placeholder="Oregon"
+              required
+            />
+          </div>
+        </div>
+
+        <div className="manager-form-row">
+          <div className="manager-field">
+            <label htmlFor="building-postal">
+              Postal code
+            </label>
+            <input
+              id="building-postal"
+              name="postalCode"
+              type="text"
+              placeholder="97205"
+              required
+            />
+          </div>
+        </div>
+
+        <div className="manager-form-actions">
+          <button
+            type="submit"
+            className="manager-primary-button"
+            disabled={busy}
           >
-            <div className="manager-field">
-              <label htmlFor="building-name">
-                Building name
-              </label>
-              <input
-                id="building-name"
-                name="buildingName"
-                type="text"
-                placeholder="Maple House"
-                required
-              />
-            </div>
+            {busy ? 'Please wait...' : 'Register building'}
+          </button>
+        </div>
 
-            <div className="manager-field">
-              <label htmlFor="building-address">
-                Street address
-              </label>
-              <input
-                id="building-address"
-                name="streetAddress"
-                type="text"
-                placeholder="24 Maple Street"
-                required
-              />
-            </div>
+        {message && (
+          <p className="manager-form-message" role="status">{message}</p>
+        )}
+        {error && (
+          <p className="manager-form-message" role="alert">{error}</p>
+        )}
+      </form>
+    </section>
+  )
 
-            <div className="manager-form-row">
-              <div className="manager-field">
-                <label htmlFor="building-city">
-                  City
-                </label>
-                <input
-                  id="building-city"
-                  name="city"
-                  type="text"
-                  placeholder="Portland"
-                  required
-                />
-              </div>
-
-              <div className="manager-field">
-                <label htmlFor="building-state">
-                  State / region
-                </label>
-                <input
-                  id="building-state"
-                  name="state"
-                  type="text"
-                  placeholder="Oregon"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="manager-form-row">
-              <div className="manager-field">
-                <label htmlFor="building-postal">
-                  Postal code
-                </label>
-                <input
-                  id="building-postal"
-                  name="postalCode"
-                  type="text"
-                  placeholder="97205"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="manager-form-actions">
-             <button
-               type="submit"
-               className="manager-primary-button"
-             >
-               Register building
-            </button>
-            </div>
-
-            {message && (
-              <p
-                className="manager-form-message"
-                role="status"
-              >
-                {message}
-              </p>
-            )}
-          </form>
-        </section>
-)
-
-if (embedded) {
-  return buildingForm
-}
+  if (embedded) {
+    return buildingForm
+  }
 
   return (
     <ManagerLayout section="Buildings">

@@ -1,46 +1,46 @@
-
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
-
-const initialMachines = [
-  {
-    id: 1,
-    name: 'Washer 01',
-    type: 'Washer',
-    price: 3.00,
-    cycleLength: 45,
-    status: 'Available',
-  },
-  {
-    id: 2,
-    name: 'Washer 02',
-    type: 'Washer',
-    price: 3.00,
-    cycleLength: 45,
-    status: 'In use',
-  },
-  {
-    id: 3,
-    name: 'Dryer 01',
-    type: 'Dryer',
-    price: 2.50,
-    cycleLength: 40,
-    status: 'Available',
-  },
-  {
-    id: 4,
-    name: 'Dryer 02',
-    type: 'Dryer',
-    price: 2.50,
-    cycleLength: 40,
-    status: 'Available',
-  },
-]
+import { useUser } from './UserContext'
+import { getMachines } from './api'
 
 function ManageMachines() {
-  const [machines, setMachines] = useState(initialMachines)
+  const { user } = useUser()
+  const [machines, setMachines] = useState([])
   const [editor, setEditor] = useState(null)
   const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+
+    getMachines()
+      .then((data) => {
+        if (cancelled) return
+
+        setMachines(data.map((machine) => ({
+          id: machine.machine_id,
+          name: `${machine.type === 'washer' ? 'Washer' : 'Dryer'} ${machine.machine_id}`,
+          type: machine.type === 'washer' ? 'Washer' : 'Dryer',
+          price: Number(machine.cost),
+          cycleLength: machine.duration_min,
+          status: {
+            available: 'Available',
+            in_use: 'In use',
+            out_of_order: 'Unavailable',
+          }[machine.status],
+        })))
+      })
+      .catch((error) => {
+        if (!cancelled) setNotice(error.message)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [user?.building_id])
 
   const availableCount = machines.filter(
     (machine) => machine.status === 'Available'
@@ -136,7 +136,8 @@ function ManageMachines() {
       <div className="manager-machines-heading">
         <section className="manager-page-heading">
           <h1>Manage machines</h1>
-          <p>Maple House · Ground-floor laundry room</p>
+          <p>{user?.building_name}</p>
+          {loading && <p>Loading machines...</p>}
         </section>
 
         <button

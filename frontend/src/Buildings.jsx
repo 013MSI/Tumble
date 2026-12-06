@@ -1,33 +1,24 @@
 
 import { useEffect, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
-import { getBuildings } from './api'
+import { getManagerBuildings, getMe, removeBuilding, switchBuilding } from './api'
 import { useUser } from './UserContext'
 
 function Buildings() {
-  const { user } = useUser()
+  const { user, setUser } = useUser()
   const [buildings, setBuildings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
 
-    getBuildings()
-      .then((allBuildings) => {
-        if (cancelled) return
-
-        // Only show buildings associated with this manager.
-        // Multiple-building support will be added in Issue #46.
-        const registered = allBuildings.filter(
-          (building) =>
-            String(building.building_id) ===
-            String(user.building_id)
-        )
-
-        setBuildings(registered)
+    getManagerBuildings()
+      .then((registered) => {
+        if (!cancelled) setBuildings(registered)
       })
       .catch((err) => {
         if (!cancelled) {
@@ -41,7 +32,7 @@ function Buildings() {
     return () => {
       cancelled = true
     }
-  }, [user.building_id])
+  }, [])
 
 
 function startEdit(building) {
@@ -98,23 +89,28 @@ function saveEdit(event) {
   setNotice('Changes applied to this preview only.')
 }
 
-function removeBuilding(building) {
-  const confirmed = window.confirm(
-    `Remove ${building.name} from this preview? This will not delete it from the database.`
-  )
+  async function updateBuilding(building, action, message) {
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      await action(building.building_id)
+      const [registered, account] = await Promise.all([getManagerBuildings(), getMe()])
+      setBuildings(registered)
+      setUser(account)
+      setNotice(message)
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  if (!confirmed) return
-
-  setBuildings((current) =>
-    current.filter(
-      (item) => item.building_id !== building.building_id
-    )
-  )
-
-  setEditing(null)
-  setNotice('Building removed from this preview only.')
-}
-
+  function handleRemove(building) {
+    if (window.confirm(`Remove ${building.name} from your account?`)) {
+      updateBuilding(building, removeBuilding, 'Building removed successfully.')
+    }
+  }
 
   return (
     <ManagerLayout section="Buildings">
@@ -128,52 +124,51 @@ function removeBuilding(building) {
         {error && <p role="alert">{error}</p>}
 
         {!loading && !error && buildings.length === 0 && (
-     <p>No registered buildings found for this account.</p>
-    )}
+          <p>No registered buildings found for this account.</p>
+        )}
+        {notice && (
+          <p className="manager-preview-note" role="status">{notice}</p>
+        )}
 
-    {/* Display a message after editing or removing a building */}
-     {notice && (
-        <p className="manager-preview-note" role="status">
-           {notice}
-      </p>
-       )}
-
-{buildings.map((building) => (
-  <article
-    className="manager-building-card"
-    key={building.building_id}
-  >
-
-    <div className="manager-building-summary">
-        <div className="manager-building-info">
-        <h2>{building.name}</h2>
-        <p>{building.address}</p>
-     </div>
-
-    <div className="manager-building-actions">
-        <button
-        type="button"
-        className="manager-building-edit"
-        onClick={() => startEdit(building)}
-        >
-        Edit
-        </button>
-
-        <button
-        type="button"
-        className="manager-building-remove"
-        onClick={() => removeBuilding(building)}
-     >
-          Remove
-        </button>
-    </div>
-    </div>
-
-
-
-  </article>
-))}
-
+        {buildings.map((building) => {
+          const isActive = building.building_id === user.building_id
+          return (
+            <article className="manager-building-card" key={building.building_id}>
+              <div className="manager-building-summary">
+                <div className="manager-building-info">
+                  <h2>{building.name}{isActive ? ' (Active)' : ''}</h2>
+                  <p>{building.address}</p>
+                </div>
+                <div className="manager-building-actions">
+                  <button
+                    type="button"
+                    className="manager-building-edit"
+                    disabled={busy || isActive}
+                    onClick={() => updateBuilding(building, switchBuilding, 'Active building updated.')}
+                  >
+                    {isActive ? 'Active' : 'Select'}
+                  </button>
+                  <button
+                    type="button"
+                    className="manager-building-edit"
+                    disabled={busy}
+                    onClick={() => startEdit(building)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="manager-building-remove"
+                    disabled={busy || buildings.length === 1}
+                    onClick={() => handleRemove(building)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            </article>
+          )
+        })}
       </section>
 
 {editing && (

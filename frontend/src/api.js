@@ -1,3 +1,4 @@
+
 // In development Vite proxies /api to Flask (see vite.config.js), so requests
 // stay on the page's own origin. Set VITE_API_URL to call another server.
 const API_URL = import.meta.env.VITE_API_URL || ''
@@ -94,4 +95,33 @@ export async function getMachine(machineId) {
   }
 
   return machine
+}
+
+export async function getManagerBuildings() {
+  const data = await request('/api/manager/buildings', {
+    fallbackError: 'Failed to load your buildings',
+  })
+  return data.buildings
+}
+
+export async function registerBuilding(details) {
+  return request('/api/manager/buildings', {
+    method: 'POST',
+    body: details,
+    fallbackError: 'Could not register building',
+  })
+}
+
+export async function switchBuilding(buildingId) {
+  return request(`/api/manager/buildings/${buildingId}`, {
+    method: 'PATCH',
+    fallbackError: 'Could not switch building',
+  })
+}
+
+export async function removeBuilding(buildingId) {
+  return request(`/api/manager/buildings/${buildingId}`, {
+    method: 'DELETE',
+    fallbackError: 'Could not remove building',
+  })
 }

@@ -9,6 +9,7 @@ DROP TABLE IF EXISTS payment;
 DROP TABLE IF EXISTS booking;
 DROP TABLE IF EXISTS machine;
 DROP TABLE IF EXISTS tenant;
+DROP TABLE IF EXISTS manager_building;
 DROP TABLE IF EXISTS manager;
-DROP TABLE IF EXISTS `user`; -- Legacy table from the previous schema.
+DROP TABLE IF EXISTS `user`;
 DROP TABLE IF EXISTS building;
