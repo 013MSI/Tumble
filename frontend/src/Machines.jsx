@@ -59,8 +59,7 @@ function Machines() {
       <ResidentHeader />
 
       <section className="machines-heading">
-        <h1>Laundry machines</h1>
-        <p>Machine availability</p>
+       <h1>Laundry machines</h1>
       </section>
 
       <div className="machine-filters" aria-label="Filter machines">

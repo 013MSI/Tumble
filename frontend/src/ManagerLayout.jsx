@@ -1,5 +1,4 @@
-import { logout } from './api'
-import { useUser } from './UserContext'
+import LogoutButton from './LogoutButton'
 
 const navItems = [
   { section: 'Buildings', href: '/manager/buildings' },
@@ -9,15 +8,6 @@ const navItems = [
 ]
 
 function ManagerLayout({ section, children }) {
-  const { user } = useUser()
-
-  async function handleLogout() {
-    try {
-      await logout()
-    } finally {
-      window.location.assign('/login')
-    }
-  }
 
   return (
     <div className="manager-shell">
@@ -27,9 +17,6 @@ function ManagerLayout({ section, children }) {
         </div>
 
         <nav className="manager-sidebar-nav" aria-label="Manager navigation">
-          <p className="manager-nav-heading">
-            YOUR WORKSPACE
-          </p>
 
           {navItems.map((item) => (
             <a
@@ -45,21 +32,11 @@ function ManagerLayout({ section, children }) {
           ))}
         </nav>
 
-        <div className="manager-sidebar-footer">
-          <strong>{user?.building_name}</strong>
-          <span>Building manager</span>
-        </div>
       </aside>
 
       <div className="manager-main">
         <header className="manager-topbar">
-          <span>WORKSPACE / {section.toUpperCase()}</span>
-          <span className="manager-user">
-            <a href="/manager/settings">{user?.name} · Manager</a>
-            <button type="button" className="manager-logout" onClick={handleLogout}>
-              Log out
-            </button>
-          </span>
+          <LogoutButton className="manager-logout" />
         </header>
 
         <main className="manager-content">

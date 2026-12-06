@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import ManagerLayout from './ManagerLayout'
 
-function RegisterBuilding() {
+function RegisterBuilding({ embedded = false }) {
   const [message, setMessage] = useState('')
 
   function handleSubmit(event) {
@@ -14,30 +14,19 @@ function RegisterBuilding() {
     )
   }
 
-  function handleReset() {
-    setMessage('')
+const buildingForm = (
+          <section
+  className={
+    embedded
+      ? 'manager-form-panel manager-account-register'
+      : 'manager-form-panel'
   }
-
-  return (
-    <ManagerLayout section="Buildings">
-      <section className="manager-page-heading">
-        <h1>Register a building</h1>
-        <p>
-          Set up the address residents will use to find their laundry room.
-        </p>
-      </section>
-
-      <div className="manager-registration-grid">
-        <section className="manager-form-panel">
-          <h2>Building details</h2>
-          <p className="manager-form-description">
-            Start with the basics. You can add machines next.
-          </p>
+>
+  <h2>{embedded ? 'Register a Building' : 'Building details'}</h2>
 
           <form
             className="manager-building-form"
             onSubmit={handleSubmit}
-            onReset={handleReset}
           >
             <div className="manager-field">
               <label htmlFor="building-name">
@@ -109,19 +98,12 @@ function RegisterBuilding() {
             </div>
 
             <div className="manager-form-actions">
-              <button
-                type="submit"
-                className="manager-primary-button"
-              >
-                Register building
-              </button>
-
-              <button
-                type="reset"
-                className="manager-secondary-button"
-              >
-                Cancel
-              </button>
+             <button
+               type="submit"
+               className="manager-primary-button"
+             >
+               Register building
+            </button>
             </div>
 
             {message && (
@@ -134,6 +116,20 @@ function RegisterBuilding() {
             )}
           </form>
         </section>
+)
+
+if (embedded) {
+  return buildingForm
+}
+
+  return (
+    <ManagerLayout section="Buildings">
+      <section className="manager-page-heading">
+        <h1>Register a building</h1>
+      </section>
+
+      <div className="manager-registration-grid">
+        {buildingForm}
 
         <aside className="manager-setup-panel">
           <h2>A simple setup</h2>

@@ -27,12 +27,6 @@ function Login({ serverError = '', onNavigate }) {
       <div className="auth-brand">
         <section className="signup-intro">
           <h1 className="auth-wordmark">Tumble</h1>
-          <p>Your next laundry day starts here.</p>
-        </section>
-
-        <section className="login-benefit">
-          <h2>One building. One shared schedule.</h2>
-          <p>Book a slot and skip the laundry-room queue.</p>
         </section>
       </div>
 
