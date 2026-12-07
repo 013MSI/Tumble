@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancelResidentBooking, getResidentHistory } from './api'
+import {
+  cancelResidentBooking,
+  getCancellationQuote,
+  getResidentHistory,
+} from './api'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
@@ -16,6 +20,7 @@ const statusLabels = {
   paid: 'Paid',
   pending: 'Pending',
   refunded: 'Refunded',
+  no_refund: 'No refund',
 }
 
 function machineLabel(booking) {
@@ -40,7 +45,9 @@ function cancellationGroups(bookings, now) {
     if (group.every((booking) => booking.status === 'booked' && new Date(booking.start_at) > now)) {
       group.sort((first, second) => first.start_at.localeCompare(second.start_at)
         || first.booking_id - second.booking_id)
-      actions.set(group[0].booking_id, group)
+        for (const booking of group) {
+  actions.set(booking.booking_id, group)
+}
     }
   }
   return actions
@@ -62,6 +69,11 @@ function bookingSections(bookings) {
       title: machineLabel(booking),
       status: booking.status,
       paymentStatus: listedPayment(booking)?.status,
+      refundSummary: booking.cancellation && booking.payment?.paid_at
+        ? Number(booking.cancellation.refund_amount) > 0
+          ? 'Refunded ' + amountFormat.format(Number(booking.cancellation.refund_amount))
+          : 'No refund'
+        : null,
       cancellation: actions.get(booking.booking_id),
       date: start,
       detail: timeFormat.formatRange(start, end),
@@ -80,29 +92,58 @@ function bookingSections(bookings) {
 function paymentRecords(bookings) {
   const groups = new Map()
 
-  for (const booking of bookings) {
-    const payment = listedPayment(booking)
-    if (!payment) continue
-
-    const key = booking.checkout_id
-      ? 'checkout-' + booking.checkout_id + '-' + payment.status
-      : 'payment-' + payment.payment_id
-    const date = new Date(payment.paid_at ?? booking.start_at)
+  function addRecord(booking, kind, date, status, datePrefix, cents) {
+    const id = booking.checkout_id
+      ? 'checkout-' + booking.checkout_id
+      : 'payment-' + booking.payment.payment_id
+    const key = id + '-' + kind + '-' + status
     const group = groups.get(key) ?? {
       key,
       date,
-      status: payment.status,
-      datePrefix: payment.paid_at ? 'Paid ' : 'Scheduled for ',
+      status,
+      datePrefix,
       totalCents: 0,
       bookings: [],
     }
     if (date > group.date) {
       group.date = date
-      group.datePrefix = payment.paid_at ? 'Paid ' : 'Scheduled for '
+      group.datePrefix = datePrefix
     }
-    group.totalCents += Math.round(Number(payment.amount) * 100)
+    group.totalCents += cents
     group.bookings.push(booking)
     groups.set(key, group)
+  }
+
+  for (const booking of bookings) {
+    const payment = listedPayment(booking)
+    if (!payment) continue
+
+    // Keep the original charge as a separate payment-history entry.
+    // Older seed records can be refunded without a cancellation detail row.
+    const legacyRefund = payment.status === 'refunded' && !booking.cancellation
+    const date = new Date(payment.paid_at ?? booking.start_at)
+    addRecord(
+      booking,
+      'charge',
+      date,
+      legacyRefund ? 'refunded' : payment.paid_at ? 'paid' : 'pending',
+      legacyRefund ? 'Refunded ' : payment.paid_at ? 'Paid ' : 'Scheduled for ',
+      Math.round(Number(payment.amount) * 100)
+    )
+
+    if (booking.cancellation && payment.paid_at) {
+      const refundCents = Math.round(
+        Number(booking.cancellation.refund_amount) * 100
+      )
+      addRecord(
+        booking,
+        'refund',
+        new Date(booking.cancellation.cancelled_at),
+        refundCents > 0 ? 'refunded' : 'no_refund',
+        refundCents > 0 ? 'Refunded ' : 'Cancelled ',
+        refundCents
+      )
+    }
   }
 
   return [...groups.values()]
@@ -154,9 +195,44 @@ function HistoryRecords({ sections, showPayments, linkedBookingId, onCancel }) {
                 >
                   <div className="history-card-heading">
                     <h3 className={showPayments ? 'history-amount' : undefined}>{record.title}</h3>
-                    <span className="history-status" data-status={record.status}>
-                      {statusLabels[record.status]}
-                    </span>
+
+                <div className="history-card-controls">
+                  <span
+                    className="history-status"
+                    data-status={record.status}
+                  >
+                    {statusLabels[record.status]}
+                  </span>
+
+                  {record.cancellation && (
+                    <details className="history-card-menu">
+                      <summary
+                        aria-label={`Booking options for ${record.title}`}
+                        title="Booking options"
+                      >
+                        ⋯
+                      </summary>
+
+                      <div className="history-card-menu-popover">
+                        <button
+                           type="button"
+                           onClick={(event) => {
+                              const menu = event.currentTarget.closest('details')
+                              const trigger = menu.querySelector('summary')
+
+                              menu.open = false
+                              onCancel(record.cancellation, trigger)
+                            }}
+                          >
+                            {record.cancellation.length === 1
+                              ? 'Cancel booking'
+                              : 'Cancel both bookings'}
+                          </button>
+                        </div>
+                      </details>
+                    )}
+                  </div> 
+
                   </div>
                   <p className="history-date">
                     {record.datePrefix}{dateFormat.format(record.date)}
@@ -165,16 +241,9 @@ function HistoryRecords({ sections, showPayments, linkedBookingId, onCancel }) {
                   <p className="history-detail">
                     <span>{record.reference}</span>
                     {record.paymentStatus && ' · ' + statusLabels[record.paymentStatus]}
+                    {record.refundSummary && ' · ' + record.refundSummary}
                   </p>
-                  {record.cancellation && (
-                    <button
-                      type="button"
-                      className="manager-secondary-button history-cancel-button"
-                      onClick={(event) => onCancel(record.cancellation, event.currentTarget)}
-                    >
-                      {record.cancellation.length === 1 ? 'Cancel booking' : 'Cancel both bookings'}
-                    </button>
-                  )}
+
                 </article>
               )
             })}
@@ -185,37 +254,95 @@ function HistoryRecords({ sections, showPayments, linkedBookingId, onCancel }) {
   )
 }
 
+
 function CancelBookingDialog({ bookings, onConfirm, onClose }) {
   const dialog = useRef(null)
   const keepButton = useRef(null)
   const inFlight = useRef(false)
+
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [quoteAttempt, setQuoteAttempt] = useState(0)
+  const [quoteState, setQuoteState] = useState({
+    status: 'loading',
+    data: null,
+    error: '',
+  })
+
+  const bookingId = bookings[0].booking_id
   const paired = bookings.length > 1
-  const paid = bookings.filter((booking) => booking.payment?.status === 'paid')
-  const refundCents = paid.reduce((total, booking) =>
-    total + Math.round(Number(booking.payment.amount) * 100), 0)
   const heading = paired ? 'Cancel both bookings' : 'Cancel booking'
+  const quote = quoteState.data
 
   useEffect(() => {
-    if (!dialog.current.open) {
-      dialog.current.showModal()
-      keepButton.current.focus()
+    const element = dialog.current
+
+    if (element && !element.open) {
+      element.showModal()
+      keepButton.current?.focus()
     }
   }, [])
 
+  useEffect(() => {
+    let active = true
+
+    getCancellationQuote(bookingId)
+      .then((data) => {
+        if (active) {
+          setQuoteState({
+            status: 'ready',
+            data,
+            error: '',
+          })
+        }
+      })
+      .catch((requestError) => {
+        if (active) {
+          setQuoteState({
+            status: 'error',
+            data: null,
+            error: requestError.message || 'Could not load refund quote.',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [bookingId, quoteAttempt])
+
+  function refreshQuote() {
+    setQuoteState({
+      status: 'loading',
+      data: null,
+      error: '',
+    })
+    setQuoteAttempt((attempt) => attempt + 1)
+  }
+
   async function confirm(event) {
     event.preventDefault()
-    if (inFlight.current) return
+
+    if (inFlight.current || !quote) return
 
     inFlight.current = true
     setSubmitting(true)
     setError('')
+
     try {
-      await onConfirm(bookings[0].booking_id)
+      await onConfirm(bookingId, quote.refund_total)
       dialog.current?.close()
-    } catch (error) {
-      setError(error.message || 'Could not cancel your booking.')
+    } catch (requestError) {
+      if (requestError.code === 'refund_quote_changed') {
+        setError(
+          'Your refund amount changed. Review the updated quote before confirming.'
+        )
+        refreshQuote()
+      } else {
+        setError(
+          requestError.message || 'Could not cancel your booking.'
+        )
+      }
     } finally {
       inFlight.current = false
       setSubmitting(false)
@@ -235,42 +362,106 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
     >
       <form onSubmit={confirm} aria-busy={submitting}>
         <h2 id="booking-cancel-heading">{heading}?</h2>
+
         <p id="booking-cancel-description">
-          {paired ? 'Both reservations will be cancelled.' : 'This time slot will become available.'}
+          {paired
+            ? 'Both reservations will be cancelled and their time slots released.'
+            : 'This reservation will be cancelled and its time slot released.'}
         </p>
+
         <ul className="booking-cancel-items">
           {bookings.map((booking) => {
             const start = new Date(booking.start_at)
             const end = new Date(booking.end_at)
+
             return (
               <li key={booking.booking_id}>
                 <strong>{machineLabel(booking)}</strong>
-                <span>{dateFormat.format(start)} · {timeFormat.formatRange(start, end)}</span>
+                <span>
+                  {dateFormat.format(start)}
+                  {' · '}
+                  {timeFormat.formatRange(start, end)}
+                </span>
               </li>
             )
           })}
         </ul>
 
-        {paid.length > 0 && (
-          <p className="booking-cancel-refund">
-            A simulated refund of {amountFormat.format(refundCents / 100)} will be recorded.
+        {quoteState.status === 'loading' && (
+          <p className="booking-cancel-note" role="status">
+            Calculating your refund…
           </p>
         )}
 
-        {error && <p className="booking-cancel-refund logout-error" role="alert">{error}</p>}
+        {quoteState.status === 'error' && (
+          <div className="booking-quote-error" role="alert">
+            <p>{quoteState.error}</p>
+            <button
+              type="button"
+              className="manager-secondary-button"
+              onClick={refreshQuote}
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {quoteState.status === 'ready' && quote && (
+          <>
+            <div className="booking-cancel-breakdown">
+              <div>
+                <span>Amount paid</span>
+                <strong>
+                  {amountFormat.format(Number(quote.paid_total))}
+                </strong>
+              </div>
+
+              <div>
+                <span>Refund rate</span>
+                <strong>{quote.refund_percent}%</strong>
+              </div>
+
+              <div className="booking-cancel-total">
+                <span>Refund amount</span>
+                <strong>
+                  {amountFormat.format(Number(quote.refund_total))}
+                </strong>
+              </div>
+            </div>
+
+            <p className="booking-cancel-note">
+              {Number(quote.paid_total) === 0
+                ? 'No payment was collected, so no refund is due.'
+                : Number(quote.refund_total) === 0
+                  ? 'No refund applies this close to your booking time.'
+                  : 'This simulated refund will be recorded in your payment history.'}
+            </p>
+          </>
+        )}
+
+        {error && (
+          <p className="booking-cancel-refund logout-error" role="alert">
+            {error}
+          </p>
+        )}
 
         <div className="logout-actions">
           <button
             ref={keepButton}
             type="button"
             className="manager-secondary-button"
-            onClick={() => dialog.current.close()}
+            onClick={() => dialog.current?.close()}
             disabled={submitting}
           >
-            {paired ? 'Keep bookings' : 'Keep booking'}
+            Keep booking
           </button>
-          <button type="submit" className="manager-primary-button" disabled={submitting}>
-            {submitting ? 'Cancelling…' : heading}
+
+          <button
+            type="submit"
+            className="manager-primary-button"
+            disabled={submitting || quoteState.status !== 'ready'}
+          >
+            {submitting ? 'Cancelling…' : 'Confirm cancellation'}
           </button>
         </div>
       </form>
@@ -349,16 +540,37 @@ function History() {
     cancellationTrigger.current?.focus()
   }
 
-  async function confirmCancellation(bookingId) {
-    const { bookings: updated } = await cancelResidentBooking(bookingId)
-    // A history fetch started before cancellation may still return the old booking state.
-    historyRequestId.current += 1
-    setHistory((previous) => ({ bookings: mergeHistory(previous?.bookings ?? [], updated) }))
-    const cancelled = updated.length === 1 ? 'Booking cancelled.' : 'Bookings cancelled.'
-    const refunded = updated.some((booking) => booking.payment?.status === 'refunded')
-    setCancellationNotice(cancelled + (refunded ? ' Simulated refund recorded.' : ''))
-    notifyBookingUpdate()
-  }
+
+async function confirmCancellation(bookingId, expectedRefundTotal) {
+  const { bookings: updated } = await cancelResidentBooking(
+    bookingId,
+    expectedRefundTotal
+  )
+
+  historyRequestId.current += 1
+
+  setHistory((previous) => ({
+    bookings: mergeHistory(previous?.bookings ?? [], updated),
+  }))
+
+  const refundCents = updated.reduce(
+    (total, booking) =>
+      total +
+      Math.round(Number(booking.cancellation?.refund_amount ?? 0) * 100),
+    0
+  )
+
+  const cancelled = updated.length === 1
+    ? 'Booking cancelled.'
+    : 'Bookings cancelled.'
+
+  const refundMessage = refundCents > 0
+    ? ` ${amountFormat.format(refundCents / 100)} simulated refund recorded.`
+    : ' No refund issued.'
+
+  setCancellationNotice(cancelled + refundMessage)
+  notifyBookingUpdate()
+}
 
   const bookings = history?.bookings ?? []
   const sections = showPayments ? groupByMonth(paymentRecords(bookings)) : bookingSections(bookings)

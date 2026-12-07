@@ -1500,13 +1500,101 @@ a.machines-nav-item:hover {
   font-size: 14px;
 }
 
-.history-cancel-button {
-  margin-top: 12px;
+
+/* Booking card actions */
+
+.history-card-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.history-card-menu {
+  position: relative;
+}
+
+.history-card-menu > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 23px;
+  line-height: 1;
+  list-style: none;
+  cursor: pointer;
+  transition:
+    background-color var(--duration) var(--ease),
+    border-color var(--duration) var(--ease);
+}
+
+.history-card-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.history-card-menu > summary::marker {
+  content: '';
+}
+
+.history-card-menu > summary:hover,
+.history-card-menu[open] > summary {
+  background: var(--color-surface-2);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.history-card-menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-dialog);
+}
+
+.history-card-menu-popover button {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-danger);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-card-menu-popover button:hover,
+.history-card-menu-popover button:focus-visible {
+  background: var(--color-danger-bg);
+}
+
+/* Cancellation confirmation dialog */
+
+.logout-dialog.booking-cancel-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: 90vh;
+  overflow-y: auto;
+  text-align: left;
 }
 
 .booking-cancel-dialog #booking-cancel-description {
-  margin: 14px 0 16px;
+  margin: 12px 0 18px;
+  color: var(--color-text-2);
+  font-size: 14px;
 }
 
 .booking-cancel-items {
@@ -1517,10 +1605,74 @@ a.machines-nav-item:hover {
   list-style: none;
 }
 
+.booking-cancel-items li {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+}
+
 .booking-cancel-items span {
   display: block;
+  margin-top: 3px;
   color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.booking-cancel-breakdown {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.booking-cancel-breakdown > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
   font-size: 14px;
+}
+
+.booking-cancel-breakdown span {
+  color: var(--color-text-2);
+}
+
+.booking-cancel-breakdown strong {
+  font-weight: 600;
+}
+
+.booking-cancel-breakdown .booking-cancel-total {
+  margin-top: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 17px;
+}
+
+.booking-cancel-total strong {
+  color: var(--color-primary);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.booking-cancel-note {
+  margin-top: 12px;
+  color: var(--color-text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.booking-quote-error {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  color: var(--color-danger);
+  font-size: 14px;
+}
+
+.booking-quote-error button {
+  justify-self: start;
 }
 
 .booking-cancel-refund {
@@ -1529,7 +1681,12 @@ a.machines-nav-item:hover {
 
 .booking-cancel-dialog .logout-actions {
   flex-wrap: wrap;
-  margin-top: 20px;
+  margin-top: 24px;
+}
+
+.booking-cancel-dialog .logout-actions button {
+  flex: 1;
+  min-width: 155px;
 }
 
 .booking-cancel-dialog .logout-actions button:disabled {

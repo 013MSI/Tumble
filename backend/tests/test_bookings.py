@@ -937,7 +937,9 @@ def test_resident_cancels_standalone_booking_and_refunds_demo_payment(database, 
         "status": "cancelled",
         "payment": {**original["payment"], "status": "refunded"},
     }
-    assert result.json == {"bookings": [expected]}
+    assert {k: v for k, v in result.json["bookings"][0].items() if k != "cancellation"} == expected
+    assert result.json["bookings"][0]["cancellation"]["refund_percent"] == 100
+    assert result.json["bookings"][0]["cancellation"]["refund_amount"] == total
     assert resident.get("/api/resident/history").json == result.json
     assert read_availability(other, machine_id, future_start).json["slots"][0]["available"] is True
     repeated = cancel_resident_booking(resident, original["booking_id"])
@@ -1071,7 +1073,10 @@ def test_resident_cancel_preserves_legacy_pending_and_missing_payments(demo_clie
 
     second = cancel_resident_booking(resident, without_payment_id)
     assert second.status_code == 200
-    assert second.json == {"bookings": [{**other, "status": "cancelled", "payment": None}]}
+    assert {k: v for k, v in second.json["bookings"][0].items() if k != "cancellation"} == (
+        {**other, "status": "cancelled", "payment": None}
+    )
+    assert second.json["bookings"][0]["cancellation"]["refund_amount"] == "0.00"
 
 
 def test_resident_cancellation_rolls_back_pair_if_a_refund_update_fails(database, future_start):
@@ -1096,3 +1101,209 @@ def test_resident_cancellation_rolls_back_pair_if_a_refund_update_fails(database
         database.execute("DROP TRIGGER reject_test_dryer_refund")
 
     assert cancel_resident_booking(resident, booking_id).status_code == 200
+
+
+# Issue #45: refund policy, persisted refunds and quote validation.
+@pytest.mark.parametrize(
+    ("minutes", "percentage"),
+    [(181, 100), (180, 100), (179, 50), (61, 50),
+     (60, 50), (59, 0), (0, 0)],
+)
+def test_refund_policy_boundaries(minutes, percentage):
+    from backend.bookings import refund_percentage
+
+    now = datetime(2026, 12, 7, 12, 0)
+    assert refund_percentage(now + timedelta(minutes=minutes), now) == percentage
+
+
+def test_refund_rounds_half_up_to_cents():
+    from decimal import Decimal
+    from backend.bookings import calculate_refund
+
+    now = datetime(2026, 12, 7, 12, 0)
+    assert calculate_refund(Decimal("2.55"), now + timedelta(hours=2), now) == Decimal("1.28")
+
+
+@pytest.mark.parametrize(
+    ("minutes", "percentage", "refund", "payment_status"),
+    [(240, 100, "2.50", "refunded"),
+     (120, 50, "1.25", "refunded"),
+     (30, 0, "0.00", "paid")],
+    ids=["full", "half", "none"],
+)
+def test_time_based_refund_quote_and_persistence(
+    database, future_start, minutes, percentage, refund, payment_status,
+):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert checkout.status_code == 201
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=minutes)
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+
+    quote = resident.get(f"/api/resident/bookings/{booking_id}/cancellation-quote")
+    assert quote.status_code == 200
+    assert quote.json["refund_percent"] == percentage
+    assert quote.json["paid_total"] == "2.50"
+    assert quote.json["refund_total"] == refund
+
+    cancelled = resident.post(
+        f"/api/resident/bookings/{booking_id}/cancel",
+        json={"expected_refund_total": quote.json["refund_total"]},
+    )
+    assert cancelled.status_code == 200
+    booking, = cancelled.json["bookings"]
+    assert booking["status"] == "cancelled"
+    assert booking["payment"]["amount"] == "2.50"
+    assert booking["payment"]["status"] == payment_status
+    assert booking["cancellation"]["refund_percent"] == percentage
+    assert booking["cancellation"]["refund_amount"] == refund
+    assert booking["cancellation"]["cancelled_at"].endswith("Z")
+    assert resident.get("/api/resident/history").json["bookings"][0] == booking
+
+    database.execute(
+        "SELECT refund_percent, refund_amount FROM booking_cancellation WHERE booking_id = %s",
+        (booking_id,),
+    )
+    row = database.fetchone()
+    assert row["refund_percent"] == percentage
+    assert format(row["refund_amount"], ".2f") == refund
+
+    # A retry returns the original cancellation and does not create a new refund.
+    again = resident.post(f"/api/resident/bookings/{booking_id}/cancel", json={})
+    assert again.status_code == 200
+    assert again.json == cancelled.json
+    database.execute("SELECT COUNT(*) AS total FROM booking_cancellation WHERE booking_id = %s", (booking_id,))
+    assert database.fetchone()["total"] == 1
+    assert read_availability(
+        signed_in_client(account_id=3), 1, start.replace(tzinfo=timezone.utc)
+    ).json["slots"][0]["available"] is True
+
+
+def test_stale_refund_quote_does_not_cancel(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert checkout.status_code == 201
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+    url = f"/api/resident/bookings/{booking_id}"
+
+    quote = resident.get(url + "/cancellation-quote")
+    assert quote.status_code == 200
+    assert quote.json["refund_total"] == "2.50"
+
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    rejected = resident.post(url + "/cancel", json={"expected_refund_total": "2.50"})
+    assert rejected.status_code == 409
+    assert rejected.json["code"] == "refund_quote_changed"
+
+    database.execute("SELECT status FROM booking WHERE booking_id = %s", (booking_id,))
+    assert database.fetchone()["status"] == "booked"
+    database.execute("SELECT COUNT(*) AS total FROM booking_cancellation WHERE booking_id = %s", (booking_id,))
+    assert database.fetchone()["total"] == 0
+    refreshed = resident.get(url + "/cancellation-quote")
+    assert refreshed.json["refund_total"] == "1.25"
+    assert resident.post(url + "/cancel", json={"expected_refund_total": "1.25"}).status_code == 200
+
+
+def test_pair_refund_uses_washer_start_and_releases_both_slots(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post(
+        "/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50")
+    )
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (start, start + timedelta(minutes=35), washer["booking_id"]),
+    )
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (start + timedelta(minutes=35), start + timedelta(minutes=80), dryer["booking_id"]),
+    )
+
+    quote = resident.get(
+        f"/api/resident/bookings/{dryer['booking_id']}/cancellation-quote"
+    )
+    assert quote.status_code == 200
+    assert quote.json["refund_percent"] == 50
+    assert quote.json["refund_total"] == "2.25"
+    cancelled = resident.post(
+        f"/api/resident/bookings/{dryer['booking_id']}/cancel",
+        json={"expected_refund_total": "2.25"},
+    )
+    assert cancelled.status_code == 200
+    rows = cancelled.json["bookings"]
+    assert len(rows) == 2
+    assert [row["cancellation"]["refund_amount"] for row in rows] == ["1.25", "1.00"]
+    assert all(row["status"] == "cancelled" for row in rows)
+    assert read_availability(
+        signed_in_client(account_id=3), 1, start.replace(tzinfo=timezone.utc)
+    ).json["slots"][0]["available"] is True
+    assert read_availability(
+        signed_in_client(account_id=3), 3,
+        (start + timedelta(minutes=35)).replace(tzinfo=timezone.utc)
+    ).json["slots"][0]["available"] is True
+
+
+def test_report_retains_partial_and_zero_refund_revenue(database, future_start):
+    database.execute(
+        """
+        INSERT INTO manager (building_id, name, email, password_hash)
+        VALUES (1, 'Refund Manager', 'refund@report.test', 'unused')
+        """
+    )
+    manager_id = database.lastrowid
+    database.execute(
+        "INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)",
+        (manager_id,),
+    )
+    resident = signed_in_client()
+    manager = signed_in_client(role="manager", account_id=manager_id)
+    paid = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert paid.status_code == 201
+    booking_id = paid.json["bookings"][0]["booking_id"]
+
+    # Cancel 2h before: retain $1.25 of a $2.50 payment.
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    assert resident.post(
+        f"/api/resident/bookings/{booking_id}/cancel",
+        json={"expected_refund_total": "1.25"},
+    ).status_code == 200
+    report = manager.get("/api/manager/reports")
+    assert report.status_code == 200
+    assert report.json["total_bookings"] == 0
+    assert report.json["net_revenue"] == "1.25"
+
+    # Cancel a different, paid $2.50 booking only 30m before: retain all $2.50.
+    later = future_start + timedelta(days=1)
+    second = resident.post(
+        "/api/checkout", json=checkout_body(later, machine_id=2, total="2.50")
+    )
+    assert second.status_code == 201
+    second_id = second.json["bookings"][0]["booking_id"]
+    second_start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=30)
+    database.execute(
+        "UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s",
+        (second_start, second_start + timedelta(minutes=35), second_id),
+    )
+    assert resident.post(
+        f"/api/resident/bookings/{second_id}/cancel",
+        json={"expected_refund_total": "0.00"},
+    ).status_code == 200
+    updated_report = manager.get("/api/manager/reports")
+    assert updated_report.status_code == 200
+    assert updated_report.json["total_bookings"] == 0
+    assert updated_report.json["net_revenue"] == "3.75"

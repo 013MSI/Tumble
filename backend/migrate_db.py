@@ -62,6 +62,7 @@ def current_bookings_upgrade_needed(cursor):
         raise RuntimeError("booking must have both checked_in_at and cycle_ends_at, or neither.")
     return False
 
+
 def manager_links_missing(cursor):
     cursor.execute(
         """
@@ -90,6 +91,10 @@ def pending_migrations(cursor):
         migrations.append("migrate_manager_buildings.sql")
     if checkout_upgrade_needed(cursor):
         migrations.append("migrate_booking_checkout.sql")
+    if "booking_cancellation" not in tables:
+        migrations.append("migrate_booking_cancellation.sql")
+    elif tables["booking_cancellation"] != "BASE TABLE":
+        raise RuntimeError("booking_cancellation must be a base table.")
     if current_bookings_upgrade_needed(cursor):
         migrations.append("migrate_current_bookings.sql")
     return migrations
