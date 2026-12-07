@@ -47,6 +47,21 @@ def checkout_upgrade_needed(cursor):
     return False
 
 
+def current_bookings_upgrade_needed(cursor):
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking'
+        AND COLUMN_NAME IN ('checked_in_at', 'cycle_ends_at')
+        """
+    )
+    found = {name.lower() for (name,) in cursor.fetchall()}
+    if not found:
+        return True
+    if found != {"checked_in_at", "cycle_ends_at"}:
+        raise RuntimeError("booking must have both checked_in_at and cycle_ends_at, or neither.")
+    return False
+
 def manager_links_missing(cursor):
     cursor.execute(
         """
@@ -75,6 +90,8 @@ def pending_migrations(cursor):
         migrations.append("migrate_manager_buildings.sql")
     if checkout_upgrade_needed(cursor):
         migrations.append("migrate_booking_checkout.sql")
+    if current_bookings_upgrade_needed(cursor):
+        migrations.append("migrate_current_bookings.sql")
     return migrations
 
 

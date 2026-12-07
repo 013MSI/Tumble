@@ -12,6 +12,7 @@ const statusLabels = {
   booked: 'Booked',
   completed: 'Completed',
   cancelled: 'Cancelled',
+  forfeited: 'Forfeited',
   paid: 'Paid',
   pending: 'Pending',
   refunded: 'Refunded',

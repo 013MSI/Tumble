@@ -5,6 +5,7 @@ import { bookingDates, bookingStarts, bookingStartAt, bookingTimes } from './boo
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
+import CurrentBookings from './CurrentBookings'
 import { useUser } from './UserContext'
 
 const bookingLimitMessage = 'You’ve reached your booking limit.'
@@ -213,6 +214,8 @@ function Book() {
             <p>{remainingCapacity} {remainingCapacity === 1 ? 'booking' : 'bookings'} remaining</p>
           )}
         </section>
+
+        <CurrentBookings />
 
         {notice && (
           <p className="book-picker-notice" role="alert">

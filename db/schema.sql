@@ -66,15 +66,22 @@ CREATE TABLE booking (
   start_at      DATETIME NOT NULL,
   end_at        DATETIME NOT NULL,
   status        VARCHAR(16) NOT NULL DEFAULT 'booked',
+  checked_in_at DATETIME NULL,
+  cycle_ends_at DATETIME NULL,
   checkout_id   CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
   CONSTRAINT fk_booking_tenant FOREIGN KEY (tenant_id)
     REFERENCES tenant(tenant_id) ON DELETE CASCADE,
   CONSTRAINT fk_booking_machine FOREIGN KEY (machine_id)
     REFERENCES machine(machine_id) ON DELETE CASCADE,
   CONSTRAINT chk_booking_interval CHECK (end_at > start_at),
-  CONSTRAINT chk_booking_status CHECK (status IN ('booked', 'completed', 'cancelled')),
+  CONSTRAINT chk_booking_status CHECK (status IN ('booked', 'completed', 'cancelled', 'forfeited')),
+  CONSTRAINT chk_booking_cycle CHECK (
+      (checked_in_at IS NULL AND cycle_ends_at IS NULL)
+      OR (checked_in_at IS NOT NULL AND cycle_ends_at IS NOT NULL AND cycle_ends_at > checked_in_at)
+  ),
   UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id),
-  INDEX idx_booking_machine_start (machine_id, start_at)
+  INDEX idx_booking_machine_start (machine_id, start_at),
+  INDEX idx_booking_tenant_status (tenant_id, status)
 );
 
 -- The unique booking_id allows at most one payment per booking.

@@ -1,0 +1,61 @@
+// Run with: node --test frontend/src/bookingPhase.test.js   (no extra dependencies)
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { formatDuration, getPhase } from './bookingPhase.js'
+
+const MIN = 60 * 1000
+const start = Date.parse('2026-12-07T19:00:00Z')
+
+function booking(overrides = {}) {
+  return {
+    status: 'booked',
+    start_at: '2026-12-07T19:00:00Z',
+    check_in_opens_at: '2026-12-07T19:00:00Z',
+    check_in_closes_at: '2026-12-07T19:05:00Z',
+    checked_in_at: null,
+    cycle_ends_at: null,
+    ...overrides,
+  }
+}
+
+test('before the window opens the booking is upcoming', () => {
+  const result = getPhase(booking(), start - MIN)
+  assert.equal(result.phase, 'upcoming')
+  assert.equal(result.opensInMs, MIN)
+})
+
+test('check-in is open from the start time until 5 minutes after it', () => {
+  assert.equal(getPhase(booking(), start - 1).phase, 'upcoming')
+  assert.equal(getPhase(booking(), start).phase, 'check_in_open')
+  const last = getPhase(booking(), start + 5 * MIN)
+  assert.equal(last.phase, 'check_in_open')
+  assert.equal(last.closesInMs, 0)
+})
+
+test('without a check-in the booking is forfeited once the window closes', () => {
+  assert.equal(getPhase(booking(), start + 5 * MIN + 1).phase, 'forfeited')
+  assert.equal(getPhase(booking({ status: 'forfeited' }), start - 60 * MIN).phase, 'forfeited')
+})
+
+test('after check-in the cycle counts down, then completes', () => {
+  const checkedIn = booking({
+    checked_in_at: '2026-12-07T19:01:00Z',
+    cycle_ends_at: '2026-12-07T19:36:00Z',
+  })
+  const running = getPhase(checkedIn, start + 11 * MIN)
+  assert.equal(running.phase, 'in_progress')
+  assert.equal(running.remainingMs, 25 * MIN)
+  // A checked-in booking is never forfeited, however late it gets.
+  assert.equal(getPhase(checkedIn, start + 30 * MIN).phase, 'in_progress')
+  assert.equal(getPhase(checkedIn, start + 36 * MIN).phase, 'completed')
+  assert.equal(getPhase(booking({ status: 'completed' }), start).phase, 'completed')
+})
+
+test('formatDuration', () => {
+  assert.equal(formatDuration(35 * MIN), '35:00')
+  assert.equal(formatDuration(35 * MIN + 12 * 1000), '35:12')
+  assert.equal(formatDuration(1), '0:01')
+  assert.equal(formatDuration(0), '0:00')
+  assert.equal(formatDuration(-5000), '0:00')
+  assert.equal(formatDuration(62 * MIN + 5000), '1:02:05')
+})
