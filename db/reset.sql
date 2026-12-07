@@ -5,6 +5,7 @@
 USE tumble;
 
 -- Drop in reverse dependency order.
+DROP TABLE IF EXISTS booking_cancellation;
 DROP TABLE IF EXISTS payment;
 DROP TABLE IF EXISTS booking;
 DROP TABLE IF EXISTS machine;

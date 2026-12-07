@@ -75,6 +75,12 @@ def pending_migrations(cursor):
         migrations.append("migrate_manager_buildings.sql")
     if checkout_upgrade_needed(cursor):
         migrations.append("migrate_booking_checkout.sql")
+    if "booking_cancellation" not in tables:
+        migrations.append("migrate_booking_cancellation.sql")
+    elif tables["booking_cancellation"] != "BASE TABLE":
+        raise RuntimeError(
+        "booking_cancellation must be a base table."
+        )
     return migrations
 
 

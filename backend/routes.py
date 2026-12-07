@@ -317,12 +317,27 @@ def building_report_rows(cursor, building_id, start_date, end_date):
     cursor.execute(
         """
         SELECT m.machine_id, m.type AS machine_type, DATE(p.paid_at) AS paid_date,
-               COUNT(p.payment_id) AS booking_count,
-               SUM(p.amount - p.dev_revenue) AS net_revenue
+               COUNT(CASE
+                   WHEN p.payment_id IS NOT NULL AND b.status <> 'cancelled'
+                        AND p.payment_status = 'paid' THEN p.payment_id
+                   ELSE NULL END) AS booking_count,
+               COALESCE(SUM(CASE
+                   WHEN p.payment_id IS NULL THEN 0
+                   WHEN b.status <> 'cancelled' AND p.payment_status = 'paid'
+                       THEN p.amount - p.dev_revenue
+                   WHEN b.status = 'cancelled' AND c.booking_id IS NOT NULL
+                        AND p.payment_status IN ('paid', 'refunded')
+                       THEN CASE WHEN p.amount > 0 THEN
+                           (p.amount - c.refund_amount)
+                           - ROUND(p.dev_revenue *
+                               (p.amount - c.refund_amount) / p.amount, 2)
+                           ELSE 0 END
+                   ELSE 0 END), 0) AS net_revenue
         FROM machine AS m
-        LEFT JOIN booking AS b ON b.machine_id = m.machine_id AND b.status <> 'cancelled'
-        LEFT JOIN payment AS p ON p.booking_id = b.booking_id AND p.payment_status = 'paid'
+        LEFT JOIN booking AS b ON b.machine_id = m.machine_id
+        LEFT JOIN payment AS p ON p.booking_id = b.booking_id
                AND p.paid_at >= %s AND p.paid_at < %s
+        LEFT JOIN booking_cancellation AS c ON c.booking_id = b.booking_id
         WHERE m.building_id = %s
         GROUP BY m.machine_id, m.type, DATE(p.paid_at)
         ORDER BY m.machine_id, DATE(p.paid_at)
@@ -330,7 +345,6 @@ def building_report_rows(cursor, building_id, start_date, end_date):
         (start_date, end_date + timedelta(days=1), building_id),
     )
     return cursor.fetchall()
-
 
 @buildings.get("/manager/reports")
 def manager_reports():
