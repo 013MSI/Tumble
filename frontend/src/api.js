@@ -1,4 +1,6 @@
 
+import { notifyBookingUpdate } from './bookingUpdates'
+
 // In development Vite proxies /api to Flask (see vite.config.js), so requests
 // stay on the page's own origin. Set VITE_API_URL to call another server.
 const API_URL = import.meta.env.VITE_API_URL || ''
@@ -20,6 +22,7 @@ async function request(path, { method = 'GET', body, fallbackError = 'Request fa
   if (!response.ok) {
     const error = new Error(data.error || fallbackError)
     error.status = response.status
+    error.code = data.code
     throw error
   }
   return data
@@ -74,9 +77,49 @@ export function settingsPathFor(user) {
   return user.role === 'manager' ? '/manager/settings' : '/settings'
 }
 
+export function getMachineCatalog(starts = []) {
+  const query = new URLSearchParams()
+  for (const start of starts) query.append('start_at', start)
+  const path = query.size ? '/api/machines?' + query : '/api/machines'
+  return request(path, { fallbackError: 'Failed to load machines' })
+}
+
 export async function getMachines() {
-  const data = await request('/api/machines', { fallbackError: 'Failed to load machines' })
-  return data.machines
+  const { machines } = await getMachineCatalog()
+  return machines
+}
+
+export async function submitCheckout(details) {
+  const receipt = await request('/api/checkout', {
+    method: 'POST', body: details, fallbackError: 'Could not complete checkout',
+  })
+  if (receipt.bookings?.length) notifyBookingUpdate()
+  return receipt
+}
+
+export function getManagerReport() {
+  return request('/api/manager/reports', { fallbackError: 'Could not load the report' })
+}
+
+export async function getSlotAvailability({ machineId, dryerId, starts }) {
+  const query = new URLSearchParams({ machine_id: String(machineId) })
+  if (dryerId != null) query.set('dryer_id', String(dryerId))
+  for (const start of starts) query.append('start_at', start)
+
+  const data = await request('/api/resident/availability?' + query, {
+    fallbackError: 'Could not check time-slot availability',
+  })
+  return data.slots
+}
+
+export function getResidentHistory() {
+  return request('/api/resident/history', { fallbackError: 'Could not load your history' })
+}
+
+export function cancelResidentBooking(bookingId) {
+  return request(`/api/resident/bookings/${bookingId}/cancel`, {
+    method: 'POST', body: {}, fallbackError: 'Could not cancel your booking',
+  })
 }
 
 export async function getMachine(machineId) {

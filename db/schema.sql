@@ -66,17 +66,19 @@ CREATE TABLE booking (
   start_at      DATETIME NOT NULL,
   end_at        DATETIME NOT NULL,
   status        VARCHAR(16) NOT NULL DEFAULT 'booked',
+  checkout_id   CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
   CONSTRAINT fk_booking_tenant FOREIGN KEY (tenant_id)
     REFERENCES tenant(tenant_id) ON DELETE CASCADE,
   CONSTRAINT fk_booking_machine FOREIGN KEY (machine_id)
     REFERENCES machine(machine_id) ON DELETE CASCADE,
   CONSTRAINT chk_booking_interval CHECK (end_at > start_at),
   CONSTRAINT chk_booking_status CHECK (status IN ('booked', 'completed', 'cancelled')),
+  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id),
   INDEX idx_booking_machine_start (machine_id, start_at)
 );
 
 -- The unique booking_id allows at most one payment per booking.
--- Create each booking and its pending payment in the same transaction.
+-- A booking and its payment are created in one transaction.
 -- The building receives amount minus dev_revenue.
 CREATE TABLE payment (
   payment_id      INT AUTO_INCREMENT PRIMARY KEY,

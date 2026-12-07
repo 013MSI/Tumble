@@ -1,178 +1,241 @@
-import { useEffect, useState } from 'react'
-import { getMachines } from './api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getMachineCatalog, getSlotAvailability, submitCheckout } from './api'
+import BookingReceipt, { BookingSummary } from './BookingReceipt'
+import { bookingStartAt } from './bookingTimes'
+import { checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import PaymentCard from './PaymentCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
+import { prefilledTestCard, validateTestCard } from './testCard'
+import { useUser } from './UserContext'
 
-const times = ['2:00 PM', '3:00 PM', '4:00 PM']
+const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const rejectedStatuses = [400, 403, 404, 409, 422]
 
-function Payment() {
-  const [message, setMessage] = useState('')
-  const [machines, setMachines] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  const params = new URLSearchParams(window.location.search)
-  const machineId = params.get('machine')
-  const dryerId = params.get('dryer')
-  const date = params.get('date')
-  const time = params.get('time')
-
-  useEffect(() => {
-    getMachines()
-      .then(setMachines)
-      .catch(() => setError('Unable to load booking details.'))
-      .finally(() => setLoading(false))
-  }, [])
-
-  const machine = machines.find(
-    (item) => String(item.machine_id) === machineId
-  )
-
-  const addDryer = dryerId && dryerId !== 'false'
-
-  const dryer = machines.find(
-    (item) => String(item.machine_id) === dryerId
-  )
-
-  const validDryer =
-    !addDryer ||
-    (dryer &&
-      machine?.type === 'washer' &&
-      dryer.type === 'dryer' &&
-      dryer.status === 'available' &&
-      dryer.building_id === machine.building_id)
-
-  const selectedDate = new Date(date + 'T12:00:00')
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const validDate =
-    date &&
-    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    !Number.isNaN(selectedDate.getTime()) &&
-    selectedDate.toLocaleDateString('en-CA') === date &&
-    selectedDate >= today
-
-  if (loading) {
-    return <p role="status">Loading booking details...</p>
+async function loadReview(machineId, dryerId, startAt) {
+  const [catalog, slots] = await Promise.all([
+    getMachineCatalog(),
+    getSlotAvailability({ machineId, dryerId, starts: [startAt] }),
+  ])
+  if (slots?.[0]?.available !== true) {
+    throw new Error('This time is no longer available. Choose another time.')
   }
 
-  if (
-    error ||
-    !machine ||
-    machine.status !== 'available' ||
-    !validDryer ||
-    !validDate ||
-    !times.includes(time)
-  ) {
+  const machineIds = dryerId === null ? [machineId] : [machineId, dryerId]
+  const machines = machineIds.map((id) => catalog.machines.find((machine) => machine.machine_id === id))
+  if (machines.some((machine) => !machine)) {
+    throw new Error('This machine selection is unavailable. Choose a different machine.')
+  }
+
+  let start = new Date(startAt).getTime()
+  let totalCents = 0
+  const bookings = machines.map((machine) => {
+    const end = start + machine.duration_min * 60000
+    const cents = Math.round(Number(machine.cost) * 100)
+    const cycle = {
+      machine_id: machine.machine_id,
+      machine_type: machine.type,
+      start_at: new Date(start).toISOString(),
+      end_at: new Date(end).toISOString(),
+      amount: (cents / 100).toFixed(2),
+    }
+    start = end
+    totalCents += cents
+    return cycle
+  })
+  return { bookings, total: (totalCents / 100).toFixed(2) }
+}
+
+function Payment() {
+  const { user } = useUser()
+  const search = window.location.search
+  const params = new URLSearchParams(search)
+  const machineId = Number(params.get('machine'))
+  const dryerParam = params.get('dryer')
+  const dryerId = !dryerParam || dryerParam === 'false' ? null : Number(dryerParam)
+  const date = params.get('date')
+  const time = params.get('time')
+  const startAt = bookingStartAt(date, time)
+  const validSelection = Number.isSafeInteger(machineId) && machineId > 0 && startAt !== null &&
+    (dryerId === null || (Number.isSafeInteger(dryerId) && dryerId > 0))
+  const storageKey = checkoutStorageKey(user.id, machineId, dryerId, date, time)
+  const bookingPath = '/book' + search
+  const [checkout, setCheckout] = useState(() => validSelection ? readCheckout(storageKey) : null)
+  const [quote, setQuote] = useState(null)
+  const [quoteError, setQuoteError] = useState(null)
+  const [requestVersion, setRequestVersion] = useState(0)
+  const [card, setCard] = useState(prefilledTestCard)
+  const [cardErrors, setCardErrors] = useState({})
+  const [paymentError, setPaymentError] = useState(null)
+  const [paying, setPaying] = useState(false)
+  const inFlight = useRef(false)
+  const hasAttempt = Boolean(checkout?.request)
+  const review = checkout?.review ?? quote
+
+  const returnToBooking = useCallback(() => {
+    saveCheckout(storageKey, null)
+    window.location.replace(bookingPath)
+  }, [storageKey, bookingPath])
+
+  useEffect(() => {
+    if (!validSelection || hasAttempt || checkout?.receipt) return
+
+    let active = true
+    loadReview(machineId, dryerId, startAt)
+      .then((next) => { if (active) setQuote(next) })
+      .catch((error) => { if (active) setQuoteError(error) })
+    return () => { active = false }
+  }, [validSelection, hasAttempt, checkout?.receipt, machineId, dryerId, startAt, requestVersion])
+
+  const rejected = rejectedStatuses.includes(paymentError?.status)
+  const expired = paymentError?.status === 401
+
+  function updateCard(field, value) {
+    setCard((previous) => ({ ...previous, [field]: value }))
+    setCardErrors((previous) => {
+      if (!previous[field] && (field !== 'number' || !previous.cvc)) return previous
+      const errors = { ...previous }
+      delete errors[field]
+      if (field === 'number') delete errors.cvc
+      return errors
+    })
+  }
+
+  async function pay(event) {
+    event.preventDefault()
+    if (inFlight.current || !review || rejected || expired) return
+
+    const errors = validateTestCard(card)
+    const firstError = Object.keys(errors)[0]
+    setCardErrors(errors)
+    if (firstError) {
+      const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
+      window.requestAnimationFrame(() => field?.focus())
+      return
+    }
+
+    inFlight.current = true
+    setPaying(true)
+    setPaymentError(null)
+    try {
+      const attempt = checkout ?? {
+        request: {
+          checkout_id: crypto.randomUUID(),
+          machine_id: machineId,
+          dryer_id: dryerId,
+          start_at: startAt,
+          expected_total: review.total,
+        },
+        review,
+      }
+      setCheckout(attempt)
+      saveCheckout(storageKey, attempt)
+      const receipt = await submitCheckout(attempt.request)
+      if (!receipt.bookings?.length) throw new Error('The booking confirmation could not be read.')
+      const confirmed = { ...attempt, receipt }
+      saveCheckout(storageKey, confirmed)
+      setCheckout(confirmed)
+    } catch (error) {
+      if (rejectedStatuses.includes(error.status)) saveCheckout(storageKey, null)
+      setPaymentError(error)
+    } finally {
+      inFlight.current = false
+      setPaying(false)
+    }
+  }
+
+  if (checkout?.receipt?.bookings?.length) {
+    return <BookingReceipt receipt={checkout.receipt} onUnavailable={returnToBooking} />
+  }
+
+  if (!review) {
     return (
       <main className="signup-page payment-page">
-        <p role="alert">
-          {error || 'Invalid or unavailable booking.'}
-        </p>
-        <a href="/machines">Back to machines</a>
+        <ResidentHeader />
+        <section className="signup-intro">
+          <h1>Review &amp; pay</h1>
+          {!validSelection ? (
+            <p>Select a machine and time to continue.</p>
+          ) : quoteError ? (
+            <>
+              <p className="form-message" role="alert">{quoteError.message}</p>
+              {quoteError.status === 401 ? <a href="/login">Log in again</a> : (
+                <button
+                  className="history-book-button"
+                  type="button"
+                  onClick={() => {
+                    setQuoteError(null)
+                    setRequestVersion((version) => version + 1)
+                  }}
+                >
+                  Check again
+                </button>
+              )}
+            </>
+          ) : <p role="status">Checking your booking details…</p>}
+        </section>
+        <a className="payment-history-link" href={bookingPath}>Back to booking</a>
+        <ResidentNav active="book" />
       </main>
     )
   }
 
-  const bookedMachines = addDryer
-    ? [machine, dryer]
-    : [machine]
-
-  const total = bookedMachines.reduce(
-    (sum, item) => sum + Number(item.cost),
-    0
-  )
-
-  const totalFormatted = `$${total.toFixed(2)}`
+  const formattedTotal = amountFormat.format(review.total)
+  const canChangeBooking = !hasAttempt || rejected
+  const invalidFields = Object.keys(cardErrors).length
+  let buttonLabel = 'Pay ' + formattedTotal
+  if (paying) buttonLabel = 'Processing payment…'
+  else if (hasAttempt && !rejected && !expired) buttonLabel = 'Retry payment'
 
   return (
     <main className="signup-page payment-page">
       <ResidentHeader />
-
       <section className="signup-intro">
         <h1>Review &amp; pay</h1>
-        <p>
-          {bookedMachines.length} machine(s) selected.
-          Reservation not confirmed yet.
-        </p>
+        <p>{hasAttempt && !paying && !rejected && !expired
+          ? 'Retry payment to check the result of your booking.'
+          : 'Your reservation is confirmed when payment completes.'}</p>
       </section>
 
-      <section className="payment-summary">
-        <h2 className="payment-date">
-          {selectedDate.toLocaleDateString('en-US', {
-            weekday: 'short',
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-        </h2>
-
-        {bookedMachines.map((item, index) => (
-          <div className="payment-machine" key={item.machine_id}>
-            {index > 0 && <hr className="payment-separator" />}
-
-            <div className="payment-machine-heading">
-              <h3>
-                {item.type === 'dryer' ? 'Dryer' : 'Washer'}{' '}
-                {item.machine_id}
-              </h3>
-              <span>${Number(item.cost).toFixed(2)}</span>
-            </div>
-
-            <p>
-              {index === 0 ? time : 'After washer cycle'}
-              {' · '}{item.duration_min} min
-            </p>
-          </div>
-        ))}
-      </section>
-
-      <section className="payment-method">
-        <h2>Payment method</h2>
-
-        <button
-          type="button"
-          className="payment-method-button"
-          onClick={() =>
-            setMessage(
-              'Card entry will be connected during payment integration.'
-            )
-          }
-        >
-          <span>Add a debit or credit card</span>
-          <span className="payment-plus" aria-hidden="true">+</span>
-        </button>
-      </section>
+      <BookingSummary bookings={review.bookings} />
+      <PaymentCard
+        card={card}
+        errors={cardErrors}
+        onChange={updateCard}
+        onSubmit={pay}
+        disabled={paying || rejected || expired}
+      />
 
       <div className="checkout-aside">
-      <section className="payment-total">
-        <div className="payment-total-row">
-          <span>Total amount</span>
-          <strong>{totalFormatted}</strong>
-        </div>
-
-        <p>Estimated booking total.</p>
-      </section>
-
-      <button
-        type="button"
-        className="payment-submit"
-        onClick={() =>
-          setMessage(
-            'Payment processing is not connected yet. This is a frontend preview.'
-          )
-        }
-      >
-        Pay {totalFormatted}
-      </button>
-
-      {message && (
-        <p className="payment-notice" role="status">
-          {message}
-        </p>
-      )}
+        <section className="payment-total">
+          <div className="payment-total-row">
+            <span>Total amount</span>
+            <strong>{formattedTotal}</strong>
+          </div>
+        </section>
+        <button
+          className="payment-submit"
+          type="submit"
+          form="checkout-card-form"
+          aria-busy={paying}
+          disabled={paying || rejected || expired}
+        >
+          {buttonLabel}
+        </button>
+        {invalidFields > 0 && (
+          <p className="payment-notice" role="status">
+            Check {invalidFields === 1 ? 'the highlighted card field' : 'the ' + invalidFields + ' highlighted card fields'}.
+          </p>
+        )}
+        {paymentError && (
+          <p className="payment-notice" role="alert">
+            {paymentError.code === 'price_changed'
+              ? 'The total changed. Return to booking to review the new price.'
+              : paymentError.message}
+            {expired && <> <a href="/login">Log in again</a></>}
+          </p>
+        )}
+        {canChangeBooking && <a className="payment-history-link" href={bookingPath}>Back to booking</a>}
       </div>
-
       <ResidentNav active="book" />
     </main>
   )

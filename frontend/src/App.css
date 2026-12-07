@@ -173,8 +173,8 @@ select {
 }
 
 .create-button:hover,
-.booking-continue:hover,
-.payment-submit:hover,
+.booking-continue:hover:not(:disabled),
+.payment-submit:hover:not(:disabled),
 .history-book-button:hover,
 .manager-primary-button:hover,
 .machine-book.primary:hover {
@@ -212,6 +212,11 @@ select {
 .create-button:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+
+.booking-continue:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* =====================================================================
@@ -830,10 +835,21 @@ a.machines-nav-item:hover {
   background: currentColor;
 }
 
-.machine-card:has(.machine-book.primary) .machine-status,
-.history-status {
+.machine-status[data-status="available"],
+.history-status[data-status="booked"],
+.history-status[data-status="paid"],
+.history-status[data-status="completed"] {
   background: var(--color-success-bg);
   color: var(--color-success);
+}
+
+.history-status[data-status="pending"] {
+  color: var(--color-warning);
+}
+
+.history-status[data-status="cancelled"] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 /* ---- Machines ---- */
@@ -1057,7 +1073,6 @@ a.machines-nav-item:hover {
 
 .booking-date h2,
 .booking-times h2,
-.payment-method h2,
 .booking-capacity h2 {
   margin-bottom: 12px;
   font-family: var(--font-body);
@@ -1087,15 +1102,52 @@ a.machines-nav-item:hover {
     color var(--duration) var(--ease);
 }
 
-.booking-options button:hover {
+.booking-options button:hover:not(:disabled) {
   border-color: var(--color-primary);
 }
 
-.booking-options button.selected {
+.booking-options button:disabled {
+  background: var(--color-bg);
+  color: var(--color-text-2);
+  cursor: not-allowed;
+}
+
+.booking-options button.selected:not(:disabled) {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-on-primary);
   font-weight: 600;
+}
+
+.booking-slot-label {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.booking-slot-status {
+  margin-top: 8px;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.booking-availability-retry,
+.payment-history-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.booking-availability-retry:hover,
+.payment-history-link:hover {
+  background: var(--color-surface-2);
 }
 
 .booking-addon {
@@ -1250,38 +1302,81 @@ a.machines-nav-item:hover {
   border-top: 1px solid var(--color-border);
 }
 
-.payment-method {
+.payment-card-section {
   margin-top: 24px;
 }
 
-.payment-method-button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 56px;
-  padding: 0 16px;
-  border: 1px dashed var(--color-border-strong);
+.payment-card-section h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.payment-card-note {
+  margin-top: 4px;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.payment-card-form {
+  margin-top: 16px;
+  padding: 20px;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-card);
   background: var(--color-surface);
-  color: var(--color-text-2);
+}
+
+.payment-card-method {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.payment-card-method h3 {
   font-size: 15px;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--duration) var(--ease),
-    color var(--duration) var(--ease);
+  font-weight: 600;
 }
 
-.payment-method-button:hover {
-  border-color: var(--color-primary);
-  color: var(--color-text);
+.payment-card-brands {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.payment-plus {
-  color: var(--color-primary);
-  font-size: 22px;
-  line-height: 1;
+.payment-card-brands img {
+  display: block;
+  object-fit: contain;
+}
+
+.payment-card-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.payment-card-field-wide {
+  grid-column: 1 / -1;
+}
+
+.payment-card-fields label {
+  font-size: 14px;
+}
+
+.payment-card-fields input {
+  height: 48px;
+  font-size: 16px;
+}
+
+.payment-card-fields input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+@media (max-width: 359px) {
+  .payment-card-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .payment-total {
@@ -1318,6 +1413,15 @@ a.machines-nav-item:hover {
 
 .payment-submit {
   margin-bottom: 12px;
+}
+
+.payment-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.payment-submit[aria-busy="true"] {
+  cursor: progress;
 }
 
 .payment-notice {
@@ -1360,6 +1464,12 @@ a.machines-nav-item:hover {
   background: var(--color-surface);
 }
 
+.history-card[data-highlighted="true"] {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+  scroll-margin-block: 24px 96px;
+}
+
 .history-card-heading {
   display: flex;
   align-items: flex-start;
@@ -1388,6 +1498,43 @@ a.machines-nav-item:hover {
 .history-detail {
   margin-top: 2px;
   font-size: 14px;
+}
+
+.history-cancel-button {
+  margin-top: 12px;
+  color: var(--color-danger);
+}
+
+.booking-cancel-dialog #booking-cancel-description {
+  margin: 14px 0 16px;
+}
+
+.booking-cancel-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.booking-cancel-items span {
+  display: block;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.booking-cancel-refund {
+  margin-top: 12px;
+}
+
+.booking-cancel-dialog .logout-actions {
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+
+.booking-cancel-dialog .logout-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .history-book-button {

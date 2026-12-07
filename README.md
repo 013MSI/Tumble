@@ -18,14 +18,11 @@ Tumble will be developed using the following technologies:
 - **Backend:** Python (Flask)
 - **Database:** SQL (Relational Database)
 - **Documentation:** Markdown
-- **Containerization:** Docker (Planned for Extra Credit)
+- **Containerization:** Docker Compose
 
 ## Team & Work Distribution
 
 Our team will distribute the project work evenly among team members. Each member will contribute to the database design, implementation, testing, and documentation.
-
-We also plan to complete the **Docker extra credit** by containerizing the application and database environment.
-
 
 ## Problem
 
@@ -59,17 +56,35 @@ Tumble allows:
 - View revenue and payment reports
 
 
-## Running Locally
+## Run the demo with Docker
+
+1. Install Docker with Compose v2. If you do not have a `.env` file, copy `.env.example` to `.env` in the repo root.
+2. Set `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, and `FLASK_SECRET_KEY` in `.env`. Use the original MySQL credentials if reusing a database volume. Docker publishes MySQL on `MYSQL_PORT` by default. Set `TUMBLE_MYSQL_PORT` in the same file to give Docker a separate port, or set `TUMBLE_HTTP_PORT` if port 8080 is taken.
+3. From the repo root, build the app and start the stack.
+
+   ```sh
+   docker compose up --build --detach --wait
+   ```
+
+4. Open [Tumble](http://localhost:8080). For a fresh database, sign in as `james@tumble.test` or `manager1@tumble.test` with the demo password `password123`. The checkout accepts simulated payments.
+
+Compose starts MySQL, runs the database upgrades, and serves the built frontend with Flask behind the same `/api` URL. For an existing database, run from the same Compose project so it uses the existing `tumble_db_data` volume. The upgrade adds the missing booking and manager-building schema while preserving stored data.
+
+Use `docker compose ps` to check service health, `docker compose logs migrate api web` to troubleshoot startup, and `docker compose down` to stop the stack and keep the database volume.
+
+The default web binding is localhost. For a hosted demo, put the web service behind an HTTPS reverse proxy and set `TUMBLE_SECURE_COOKIES=1`. Use private access for a deployment that contains the seeded demo accounts.
+
+## Run without Docker
 
 1. **Configure the database connection.** Copy `.env.example` to `.env` in the repo root and fill in the MySQL settings. The backend loads this file automatically.
-2. **Create the database** (local MySQL only; skip this if you use the shared database). In the MySQL client as root, with the password from your `.env`:
+2. **Initialize a fresh local database.** In the MySQL client as root, with the password from your `.env`:
    ```sql
    CREATE DATABASE IF NOT EXISTS tumble;
    CREATE USER IF NOT EXISTS 'tumble_app'@'localhost' IDENTIFIED BY 'your_password';
    GRANT ALL PRIVILEGES ON tumble.* TO 'tumble_app'@'localhost';
-   SOURCE db/reset.sql;
    SOURCE db/schema.sql;
    ```
+   For an existing database, apply each missing upgrade from `db/migrate_manager_buildings.sql` and `db/migrate_booking_checkout.sql`.
 3. **Start the backend** (http://127.0.0.1:5000):
    ```
    cd backend
@@ -87,7 +102,8 @@ The sample data's demo accounts all use the password `password123`; they are lis
 
 ## Database Design / Data Model
 ### Before 
-<img width="900" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
+<img width="500" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
 
 ### After
-<img width="900" alt="Tumble Booking Payment Data Model - Copy-2026-11-15-012353" src="https://github.com/user-attachments/assets/f8ede614-8dda-4120-af62-84bba861a609" />
+<img width="8191" height="2779" alt="Tumble Booking Payment Data Model-2026-12-07-005103" src="https://github.com/user-attachments/assets/cda78d16-bbfe-4b59-b2c4-2156042f3155" />
+

@@ -1,8 +1,9 @@
 import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
-from flask import Blueprint, current_app, g, request
+from flask import Blueprint, current_app, g, request, session
 from mysql.connector import Error as MySQLError
 
 if __package__:
@@ -12,34 +13,56 @@ else:
 
 
 bookings = Blueprint("bookings", __name__, url_prefix="/api/bookings")
+checkout = Blueprint("checkout", __name__, url_prefix="/api/checkout")
+resident = Blueprint("resident", __name__, url_prefix="/api/resident")
 MYSQL_INT_MAX = 2_147_483_647
+MAX_AVAILABILITY_STARTS = 50
 START_TIMESTAMP = re.compile(
     r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?"
     r"(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
     re.ASCII,
 )
+CHECKOUT_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+    re.ASCII | re.IGNORECASE,
+)
+EXPECTED_TOTAL = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,2})?", re.ASCII)
 
 
 class BookingError(Exception):
-    def __init__(self, message, status):
+    def __init__(self, message, status, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
+@resident.errorhandler(BookingError)
+@checkout.errorhandler(BookingError)
 @bookings.errorhandler(BookingError)
 def booking_error(error):
-    return {"error": str(error)}, error.status
+    body = {"error": str(error)}
+    if error.code:
+        body["code"] = error.code
+    return body, error.status
 
 
+@resident.errorhandler(MySQLError)
+@checkout.errorhandler(MySQLError)
 @bookings.errorhandler(MySQLError)
 def booking_database_error(error):
     current_app.logger.error("Booking database operation failed", exc_info=error)
     return {"error": "Booking database operation failed"}, 500
 
 
+@resident.after_request
+def prevent_resident_response_caching(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @bookings.before_request
 def identify_demo_tenant():
-    # The demo header is only for local testing until login supplies the tenant.
+    # Keep this testing route opt-in. Resident checkout uses the signed session.
     if not current_app.config["TUMBLE_BOOKING_DEMO"] or request.remote_addr not in ("127.0.0.1", "::1"):
         raise BookingError("Not found", 404)
     if request.method == "OPTIONS":
@@ -51,6 +74,19 @@ def identify_demo_tenant():
     if not re.fullmatch(r"[0-9]{1,10}", tenant_id) or not 1 <= int(tenant_id) <= MYSQL_INT_MAX:
         raise BookingError("X-Tenant-ID must be a positive MySQL INT", 400)
     g.booking_tenant_id = int(tenant_id)
+
+
+def booking_input():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise BookingError("Expected a JSON object", 400)
+    return data
+
+
+def parse_machine_id(value, field):
+    if type(value) is not int or not 1 <= value <= MYSQL_INT_MAX:
+        raise BookingError(f"{field} must be a positive MySQL INT", 400)
+    return value
 
 
 def parse_start_at(value):
@@ -66,6 +102,12 @@ def parse_start_at(value):
     raise BookingError("start_at must be an ISO 8601 timestamp with a timezone", 400)
 
 
+def parse_availability_starts(values):
+    if not 1 <= len(values) <= MAX_AVAILABILITY_STARTS:
+        raise BookingError(f"Provide between 1 and {MAX_AVAILABILITY_STARTS} start_at values", 400)
+    return [parse_start_at(value) for value in values]
+
+
 @contextmanager
 def booking_transaction():
     connection = get_db()
@@ -79,22 +121,18 @@ def booking_transaction():
         raise
 
 
-def lock_tenant(cursor, tenant_id):
-    cursor.execute(
-        "SELECT building_id, booking_capacity FROM tenant WHERE tenant_id = %s FOR UPDATE",
-        (tenant_id,),
-    )
+def get_booking_tenant(cursor, tenant_id, *, lock=False, missing_status=404):
+    query = "SELECT building_id, booking_capacity FROM tenant WHERE tenant_id = %s"
+    cursor.execute(query + (" FOR UPDATE" if lock else ""), (tenant_id,))
     tenant = cursor.fetchone()
     if tenant is None:
-        raise BookingError("Tenant not found", 404)
+        raise BookingError("Tenant not found", missing_status)
     return tenant
 
 
-def lock_machine(cursor, machine_id):
-    cursor.execute(
-        "SELECT building_id, duration_min, cost, status FROM machine WHERE machine_id = %s FOR UPDATE",
-        (machine_id,),
-    )
+def get_booking_machine(cursor, machine_id, *, lock=False):
+    query = "SELECT building_id, type, duration_min, cost, status FROM machine WHERE machine_id = %s"
+    cursor.execute(query + (" FOR UPDATE" if lock else ""), (machine_id,))
     machine = cursor.fetchone()
     if machine is None:
         raise BookingError("Machine not found", 404)
@@ -106,62 +144,104 @@ def database_now(cursor):
     return cursor.fetchone()["now_utc"]
 
 
+def utc_iso(timestamp):
+    return timestamp.isoformat(timespec="seconds") + "Z"
+
+
 def booking_response(booking):
     return {
         **booking,
-        "start_at": booking["start_at"].isoformat(timespec="seconds") + "Z",
-        "end_at": booking["end_at"].isoformat(timespec="seconds") + "Z",
+        "start_at": utc_iso(booking["start_at"]),
+        "end_at": utc_iso(booking["end_at"]),
     }
+
+
+def check_machine_building(tenant, machine):
+    if tenant["building_id"] != machine["building_id"]:
+        raise BookingError("Machine belongs to another building", 403)
+
+
+def check_machine_operational(machine):
+    if machine["status"] == "out_of_order":
+        raise BookingError("Machine is out of order", 409)
+
+
+def check_machine_pair(machine_ids, machines):
+    if len(machine_ids) == 2 and [machines[machine_id]["type"] for machine_id in machine_ids] != ["washer", "dryer"]:
+        raise BookingError("An add-on dryer requires a washer and a dryer", 400)
+
+
+def booking_end_at(start_at, machine):
+    try:
+        return start_at + timedelta(minutes=machine["duration_min"])
+    except OverflowError:
+        raise BookingError("The booking end time is outside the supported range", 400) from None
+
+
+def remaining_capacity(cursor, tenant_id, capacity, now):
+    if current_app.config.get("TUMBLE_UNLIMITED_BOOKINGS"):
+        return None
+
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS active_bookings FROM booking
+        WHERE tenant_id = %s AND status = 'booked' AND end_at > %s
+        """,
+        (tenant_id, now),
+    )
+    return max(0, capacity - cursor.fetchone()["active_bookings"])
+
+
+def check_capacity(cursor, tenant_id, capacity, now, requested_count):
+    remaining = remaining_capacity(cursor, tenant_id, capacity, now)
+    if remaining is not None and requested_count > remaining:
+        raise BookingError("Tenant has reached booking capacity", 409, code="booking_capacity")
+
+
+def machine_slot_taken(cursor, machine_id, start_at, end_at):
+    cursor.execute(
+        """
+        SELECT booking_id FROM booking
+        WHERE machine_id = %s AND status = 'booked' AND start_at < %s AND end_at > %s
+        LIMIT 1
+        """,
+        (machine_id, end_at, start_at),
+    )
+    return cursor.fetchone() is not None
+
+
+def check_machine_slot(cursor, machine_id, start_at, end_at):
+    if machine_slot_taken(cursor, machine_id, start_at, end_at):
+        raise BookingError("Machine is already booked during this time", 409)
+
+
+def reservation_intervals(machine_ids, machines, start_at):
+    for machine_id in machine_ids:
+        end_at = booking_end_at(start_at, machines[machine_id])
+        yield machine_id, start_at, end_at
+        start_at = end_at
 
 
 @bookings.post("")
 def create_booking():
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise BookingError("Expected a JSON object", 400)
-    machine_id = data.get("machine_id")
-    if type(machine_id) is not int or not 1 <= machine_id <= MYSQL_INT_MAX:
-        raise BookingError("machine_id must be a positive MySQL INT", 400)
+    data = booking_input()
+    machine_id = parse_machine_id(data.get("machine_id"), "machine_id")
     start_at = parse_start_at(data.get("start_at"))
     tenant_id = g.booking_tenant_id
 
     with booking_transaction() as cursor:
         # Every booking write takes the tenant lock before the machine lock.
-        tenant = lock_tenant(cursor, tenant_id)
-        machine = lock_machine(cursor, machine_id)
-        if tenant["building_id"] != machine["building_id"]:
-            raise BookingError("Machine belongs to another building", 403)
-        if machine["status"] == "out_of_order":
-            raise BookingError("Machine is out of order", 409)
+        tenant = get_booking_tenant(cursor, tenant_id, lock=True)
+        machine = get_booking_machine(cursor, machine_id, lock=True)
+        check_machine_building(tenant, machine)
 
         now = database_now(cursor)
+        check_machine_operational(machine)
         if start_at <= now:
             raise BookingError("start_at must be in the future", 400)
-        try:
-            end_at = start_at + timedelta(minutes=machine["duration_min"])
-        except OverflowError:
-            raise BookingError("The booking end time is outside the supported range", 400) from None
-
-        cursor.execute(
-            """
-            SELECT COUNT(*) AS active_bookings FROM booking
-            WHERE tenant_id = %s AND status = 'booked' AND end_at > %s
-            """,
-            (tenant_id, now),
-        )
-        if cursor.fetchone()["active_bookings"] >= tenant["booking_capacity"]:
-            raise BookingError("Tenant has reached booking capacity", 409)
-
-        cursor.execute(
-            """
-            SELECT booking_id FROM booking
-            WHERE machine_id = %s AND status = 'booked' AND start_at < %s AND end_at > %s
-            LIMIT 1
-            """,
-            (machine_id, end_at, start_at),
-        )
-        if cursor.fetchone() is not None:
-            raise BookingError("Machine is already booked during this time", 409)
+        end_at = booking_end_at(start_at, machine)
+        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
+        check_machine_slot(cursor, machine_id, start_at, end_at)
 
         cursor.execute(
             "INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES (%s, %s, %s, %s)",
@@ -185,6 +265,146 @@ def create_booking():
     return booking_response(booking), 201
 
 
+def existing_checkout(cursor, tenant_id, checkout_id):
+    cursor.execute(
+        """
+        SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at,
+               b.status AS booking_status, p.payment_id, p.amount, p.payment_status
+        FROM booking AS b
+        JOIN machine AS m ON m.machine_id = b.machine_id
+        LEFT JOIN payment AS p ON p.booking_id = b.booking_id
+        WHERE b.tenant_id = %s AND b.checkout_id = %s
+        ORDER BY b.start_at, b.booking_id
+        """,
+        (tenant_id, checkout_id),
+    )
+    return cursor.fetchall()
+
+
+def checkout_receipt(checkout_id, rows):
+    return {
+        "checkout_id": checkout_id,
+        "total": format(sum(booking["amount"] for booking in rows), ".2f"),
+        "bookings": [
+            booking_response({**booking, "amount": format(booking["amount"], ".2f")})
+            for booking in rows
+        ],
+    }
+
+
+def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at):
+    cursor.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, checkout_id)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (tenant_id, reservation["machine_id"], reservation["start_at"], reservation["end_at"], checkout_id),
+    )
+    booking_id = cursor.lastrowid
+    cursor.execute(
+        "INSERT INTO payment (booking_id, amount, payment_status, paid_at) VALUES (%s, %s, 'paid', %s)",
+        (booking_id, reservation["amount"], paid_at),
+    )
+    return {
+        **reservation,
+        "booking_id": booking_id,
+        "payment_id": cursor.lastrowid,
+        "payment_status": "paid",
+    }
+
+
+def read_checkout_selection():
+    data = booking_input()
+    checkout_id = data.get("checkout_id")
+    if not isinstance(checkout_id, str) or CHECKOUT_ID.fullmatch(checkout_id) is None:
+        raise BookingError("checkout_id must be a version 4 UUID", 400)
+    checkout_id = checkout_id.lower()
+    machine_id = parse_machine_id(data.get("machine_id"), "machine_id")
+    dryer_id = data.get("dryer_id")
+    machine_ids = [machine_id]
+    if dryer_id is not None:
+        machine_ids.append(parse_machine_id(dryer_id, "dryer_id"))
+        if dryer_id == machine_id:
+            raise BookingError("dryer_id must identify a different machine", 400)
+
+    start_at = parse_start_at(data.get("start_at"))
+    quoted_total = data.get("expected_total")
+    if not isinstance(quoted_total, str) or EXPECTED_TOTAL.fullmatch(quoted_total) is None:
+        raise BookingError("expected_total must be a nonnegative decimal string with at most two places", 400)
+    expected_total = Decimal(quoted_total)
+    return checkout_id, machine_ids, start_at, expected_total
+
+
+def require_resident_id():
+    identity = session.get("user")
+    tenant_id = identity.get("id") if isinstance(identity, dict) else None
+    if type(tenant_id) is not int or not 1 <= tenant_id <= MYSQL_INT_MAX:
+        raise BookingError("Login required", 401)
+    if identity.get("role") != "tenant":
+        raise BookingError("Resident access required", 403)
+    return tenant_id
+
+
+@checkout.post("")
+def create_checkout():
+    tenant_id = require_resident_id()
+    checkout_id, machine_ids, start_at, expected_total = read_checkout_selection()
+
+    with booking_transaction() as cursor:
+        # Requests from the same resident serialize before checking the checkout ID.
+        tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
+        existing = existing_checkout(cursor, tenant_id, checkout_id)
+        if existing:
+            if any(booking["booking_status"] == "cancelled" for booking in existing):
+                raise BookingError("This checkout was cancelled", 409, code="checkout_cancelled")
+            if any(booking["payment_id"] is None for booking in existing):
+                raise BookingError("This checkout has an incomplete payment record", 409)
+            if (
+                [booking["machine_id"] for booking in existing] != machine_ids
+                or existing[0]["start_at"] != start_at
+                or sum(booking["amount"] for booking in existing) != expected_total
+            ):
+                raise BookingError("This checkout ID was already used for a different selection", 409)
+            for booking in existing:
+                del booking["booking_status"]
+            return checkout_receipt(checkout_id, existing), 200
+
+        # Lock shared machines in ID order, even if the dryer runs after the washer.
+        machines = {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in sorted(machine_ids)}
+        for machine in machines.values():
+            check_machine_building(tenant, machine)
+        check_machine_pair(machine_ids, machines)
+
+        now = database_now(cursor)
+        for machine in machines.values():
+            check_machine_operational(machine)
+        if start_at <= now:
+            raise BookingError("start_at must be in the future", 400)
+        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
+
+        total = sum(machine["cost"] for machine in machines.values())
+        if total != expected_total:
+            raise BookingError("The total changed. Review the current prices before paying.", 409, code="price_changed")
+
+        reservations = []
+        for machine_id, cycle_start, cycle_end in reservation_intervals(machine_ids, machines, start_at):
+            machine = machines[machine_id]
+            check_machine_slot(cursor, machine_id, cycle_start, cycle_end)
+            reservations.append({
+                "machine_id": machine_id,
+                "machine_type": machine["type"],
+                "start_at": cycle_start,
+                "end_at": cycle_end,
+                "amount": machine["cost"],
+            })
+
+        paid = [
+            record_paid_booking(cursor, tenant_id, checkout_id, reservation, now)
+            for reservation in reservations
+        ]
+    return checkout_receipt(checkout_id, paid), 201
+
+
 @bookings.post("/<int:booking_id>/cancel")
 def cancel_booking(booking_id):
     if not 1 <= booking_id <= MYSQL_INT_MAX:
@@ -192,7 +412,7 @@ def cancel_booking(booking_id):
     tenant_id = g.booking_tenant_id
 
     with booking_transaction() as cursor:
-        lock_tenant(cursor, tenant_id)
+        get_booking_tenant(cursor, tenant_id, lock=True)
         cursor.execute(
             "SELECT machine_id FROM booking WHERE booking_id = %s AND tenant_id = %s",
             (booking_id, tenant_id),
@@ -201,7 +421,7 @@ def cancel_booking(booking_id):
         if reservation is None:
             raise BookingError("Booking not found", 404)
 
-        lock_machine(cursor, reservation["machine_id"])
+        get_booking_machine(cursor, reservation["machine_id"], lock=True)
         cursor.execute(
             """
             SELECT booking_id, machine_id, start_at, end_at, status FROM booking
@@ -231,3 +451,146 @@ def cancel_booking(booking_id):
         booking["status"] = "cancelled"
 
     return booking_response(booking)
+
+
+def query_machine_id(field, *, optional=False):
+    values = request.args.getlist(field)
+    if optional and not values:
+        return None
+    if len(values) != 1 or re.fullmatch(r"[0-9]{1,10}", values[0]) is None:
+        raise BookingError(f"{field} must be a positive MySQL INT", 400)
+    return parse_machine_id(int(values[0]), field)
+
+
+def slot_available(cursor, machine_ids, machines, start_at, now):
+    if start_at <= now or any(machine["status"] == "out_of_order" for machine in machines.values()):
+        return False
+    return not any(
+        machine_slot_taken(cursor, machine_id, cycle_start, cycle_end)
+        for machine_id, cycle_start, cycle_end in reservation_intervals(machine_ids, machines, start_at)
+    )
+
+
+@resident.get("/availability")
+def resident_availability():
+    tenant_id = require_resident_id()
+    machine_id = query_machine_id("machine_id")
+    dryer_id = query_machine_id("dryer_id", optional=True)
+    machine_ids = [machine_id]
+    if dryer_id is not None:
+        if dryer_id == machine_id:
+            raise BookingError("dryer_id must identify a different machine", 400)
+        machine_ids.append(dryer_id)
+
+    starts = parse_availability_starts(request.args.getlist("start_at"))
+
+    with get_db().cursor(dictionary=True) as cursor:
+        tenant = get_booking_tenant(cursor, tenant_id, missing_status=401)
+        machines = {selected_id: get_booking_machine(cursor, selected_id) for selected_id in machine_ids}
+        for machine in machines.values():
+            check_machine_building(tenant, machine)
+        check_machine_pair(machine_ids, machines)
+        now = database_now(cursor)
+        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
+        slots = [
+            {"start_at": utc_iso(start_at), "available": slot_available(cursor, machine_ids, machines, start_at, now)}
+            for start_at in starts
+        ]
+    return {"slots": slots}
+
+
+BOOKING_HISTORY_QUERY = """
+    SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at, b.status,
+           b.checkout_id, p.payment_id, p.amount, p.payment_status, p.paid_at
+    FROM booking AS b
+    JOIN machine AS m ON m.machine_id = b.machine_id
+    LEFT JOIN payment AS p ON p.booking_id = b.booking_id
+"""
+
+
+def history_entry(booking):
+    payment_id = booking.pop("payment_id")
+    amount = booking.pop("amount")
+    payment_status = booking.pop("payment_status")
+    paid_at = booking.pop("paid_at")
+    payment = None
+    if payment_id is not None:
+        payment = {
+            "payment_id": payment_id,
+            "amount": format(amount, ".2f"),
+            "status": payment_status,
+            "paid_at": utc_iso(paid_at) if paid_at is not None else None,
+        }
+    return booking_response({**booking, "payment": payment})
+
+
+@resident.post("/bookings/<int:booking_id>/cancel")
+def cancel_resident_booking(booking_id):
+    tenant_id = require_resident_id()
+    if not 1 <= booking_id <= MYSQL_INT_MAX:
+        raise BookingError("booking_id must be a positive MySQL INT", 400)
+    booking_input()
+    with booking_transaction() as cursor:
+        get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
+        cursor.execute(
+            "SELECT checkout_id FROM booking WHERE tenant_id = %s AND booking_id = %s",
+            (tenant_id, booking_id),
+        )
+        selected = cursor.fetchone()
+        if selected is None:
+            raise BookingError("Booking not found", 404)
+
+        checkout_id = selected["checkout_id"]
+        if checkout_id is None:
+            scope = "WHERE b.tenant_id = %s AND b.booking_id = %s"
+            params = (tenant_id, booking_id)
+        else:
+            scope = "WHERE b.tenant_id = %s AND b.checkout_id = %s"
+            params = (tenant_id, checkout_id)
+
+        # Match checkout's lock order before changing slot availability.
+        cursor.execute(f"SELECT b.machine_id FROM booking AS b {scope} ORDER BY b.machine_id", params)
+        for reservation in cursor.fetchall():
+            get_booking_machine(cursor, reservation["machine_id"], lock=True)
+
+        reservation_query = BOOKING_HISTORY_QUERY + f"{scope} ORDER BY b.start_at, b.booking_id FOR UPDATE"
+        cursor.execute(reservation_query, params)
+        rows = cursor.fetchall()
+        if not rows:
+            raise BookingError("Booking not found", 404)
+        if all(row["status"] == "cancelled" for row in rows):
+            return {"bookings": [history_entry(row) for row in rows]}
+        if any(row["status"] not in ("booked", "cancelled") for row in rows):
+            raise BookingError("Only booked reservations can be cancelled", 409, code="booking_not_cancellable")
+        if rows[0]["start_at"] <= database_now(cursor):
+            raise BookingError("This booking has already started", 409, code="booking_started")
+
+        cursor.execute(f"UPDATE booking AS b SET status = 'cancelled' {scope} AND b.status = 'booked'", params)
+        cursor.execute(
+            f"""
+            UPDATE payment AS p
+            JOIN booking AS b ON b.booking_id = p.booking_id
+            SET p.payment_status = 'refunded'
+            {scope} AND p.payment_status = 'paid'
+            """,
+            params,
+        )
+        cursor.execute(reservation_query, params)
+        rows = cursor.fetchall()
+    return {"bookings": [history_entry(row) for row in rows]}
+
+
+@resident.get("/history")
+def resident_history():
+    tenant_id = require_resident_id()
+    with get_db().cursor(dictionary=True) as cursor:
+        get_booking_tenant(cursor, tenant_id, missing_status=401)
+        cursor.execute(
+            BOOKING_HISTORY_QUERY + """
+            WHERE b.tenant_id = %s
+            ORDER BY b.start_at DESC, b.booking_id DESC
+            """,
+            (tenant_id,),
+        )
+        rows = cursor.fetchall()
+    return {"bookings": [history_entry(booking) for booking in rows]}
