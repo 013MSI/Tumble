@@ -1257,13 +1257,17 @@ def test_pair_refund_uses_washer_start_and_releases_both_slots(database, future_
 def test_report_retains_partial_and_zero_refund_revenue(database, future_start):
     database.execute(
         """
-        INSERT INTO manager (manager_id, building_id, name, email, password_hash)
-        VALUES (101, 1, 'Refund Manager', 'refund@report.test', 'unused')
+        INSERT INTO manager (building_id, name, email, password_hash)
+        VALUES (1, 'Refund Manager', 'refund@report.test', 'unused')
         """
     )
-    database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (101, 1)")
+    manager_id = database.lastrowid
+    database.execute(
+        "INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)",
+        (manager_id,),
+    )
     resident = signed_in_client()
-    manager = signed_in_client(role="manager", account_id=101)
+    manager = signed_in_client(role="manager", account_id=manager_id)
     paid = resident.post("/api/checkout", json=checkout_body(future_start))
     assert paid.status_code == 201
     booking_id = paid.json["bookings"][0]["booking_id"]
