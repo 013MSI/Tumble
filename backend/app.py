@@ -34,6 +34,7 @@ app.config.update(
     SECRET_KEY=secret_key,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("TUMBLE_SECURE_COOKIES") == "1",
     TUMBLE_BOOKING_DEMO=os.environ.get("TUMBLE_BOOKING_DEMO") == "1",
     TUMBLE_UNLIMITED_BOOKINGS=os.environ.get("TUMBLE_UNLIMITED_BOOKINGS") == "1",
 )

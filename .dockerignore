@@ -1,0 +1,9 @@
+**
+!backend/
+!backend/Dockerfile
+!backend/requirements.txt
+!backend/requirements-docker.txt
+!backend/*.py
+!db/
+!db/migrate_manager_buildings.sql
+!db/migrate_booking_checkout.sql

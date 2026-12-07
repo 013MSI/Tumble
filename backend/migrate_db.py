@@ -1,0 +1,113 @@
+"""Apply pending Tumble migrations to an initialized MySQL schema."""
+
+import sys
+from hashlib import sha256
+from pathlib import Path
+
+from dotenv import load_dotenv
+from mysql.connector import Error as MySQLError
+
+from .db import connect_db
+
+
+SQL_DIR = Path(__file__).resolve().parents[1] / "db"
+BASE_TABLES = {"building", "tenant", "manager", "machine", "booking", "payment"}
+CHECKOUT_INDEX = "uk_booking_checkout_machine"
+
+
+def checkout_upgrade_needed(cursor):
+    cursor.execute(
+        """
+        SELECT COLUMN_TYPE, IS_NULLABLE, COLLATION_NAME, COLUMN_DEFAULT, EXTRA
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking' AND COLUMN_NAME = 'checkout_id'
+        """
+    )
+    column = cursor.fetchone()
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME, NON_UNIQUE, SUB_PART
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking' AND INDEX_NAME = %s
+        ORDER BY SEQ_IN_INDEX
+        """,
+        (CHECKOUT_INDEX,),
+    )
+    index = cursor.fetchall()
+    if column is None and not index:
+        return True
+    if column is None:
+        raise RuntimeError(f"booking.checkout_id is missing while booking.{CHECKOUT_INDEX} exists.")
+    if column != ("char(36)", "YES", "ascii_bin", None, ""):
+        raise RuntimeError("booking.checkout_id must be a nullable CHAR(36) with ascii_bin collation and a NULL default.")
+    if not index:
+        raise RuntimeError(f"booking.checkout_id exists while booking.{CHECKOUT_INDEX} is missing.")
+    if index != [(name, 0, None) for name in ("tenant_id", "checkout_id", "machine_id")]:
+        raise RuntimeError(f"booking.{CHECKOUT_INDEX} must be a unique index on (tenant_id, checkout_id, machine_id).")
+    return False
+
+
+def manager_links_missing(cursor):
+    cursor.execute(
+        """
+        SELECT 1 FROM manager AS m
+        WHERE NOT EXISTS (
+            SELECT 1 FROM manager_building AS mb
+            WHERE mb.manager_id = m.manager_id AND mb.building_id = m.building_id
+        )
+        LIMIT 1
+        """
+    )
+    return cursor.fetchone() is not None
+
+
+def pending_migrations(cursor):
+    cursor.execute("SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()")
+    tables = dict(cursor.fetchall())
+    missing = sorted(name for name in BASE_TABLES if tables.get(name) != "BASE TABLE")
+    if missing:
+        raise RuntimeError("Initialize the Tumble schema first. Missing base tables " + ", ".join(missing) + ".")
+    if "manager_building" in tables and tables["manager_building"] != "BASE TABLE":
+        raise RuntimeError("manager_building exists and must be a base table.")
+
+    migrations = []
+    if "manager_building" not in tables or manager_links_missing(cursor):
+        migrations.append("migrate_manager_buildings.sql")
+    if checkout_upgrade_needed(cursor):
+        migrations.append("migrate_booking_checkout.sql")
+    return migrations
+
+
+def migrate_database():
+    with connect_db() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT DATABASE()")
+            (schema,) = cursor.fetchone()
+            # Closing this connection releases the schema's upgrade lock.
+            digest = sha256(schema.encode("utf-8")).hexdigest()[:48]
+            cursor.execute("SELECT GET_LOCK(%s, 30)", ("tumble:migrate:" + digest,))
+            if cursor.fetchone() != (1,):
+                raise RuntimeError(f"Could not acquire the database upgrade lock for {schema!r}.")
+
+            migrations = pending_migrations(cursor)
+            for name in migrations:
+                cursor.execute((SQL_DIR / name).read_text(encoding="utf-8"))
+                while cursor.nextset():
+                    pass
+        connection.commit()
+    return migrations
+
+
+def main():
+    load_dotenv(SQL_DIR.parent / ".env")
+    try:
+        migrations = migrate_database()
+    except (OSError, RuntimeError, MySQLError) as error:
+        print(f"Database upgrade failed. {error}", file=sys.stderr)
+        return 1
+    print("Applied database migrations " + ", ".join(migrations) + "." if migrations else "Database schema is current.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

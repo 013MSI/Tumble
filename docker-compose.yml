@@ -1,18 +1,80 @@
+x-database-environment: &database-environment
+  MYSQL_DATABASE: tumble
+  MYSQL_USER: ${MYSQL_USER:-tumble_user}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+
+x-api-image: &api-image ${COMPOSE_PROJECT_NAME:-tumble}-api
+
 services:
   db:
     image: mysql:8.0
-    container_name: tumble-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      <<: *database-environment
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${TUMBLE_MYSQL_PORT:-${MYSQL_PORT:-3306}}:3306"
     volumes:
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - tumble_db_data:/var/lib/mysql
+    healthcheck:
+      test: >-
+        MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=tcp --host=127.0.0.1
+        --user="$$MYSQL_USER" --database="$$MYSQL_DATABASE" --execute="SELECT 1"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  migrate:
+    image: *api-image
+    pull_policy: never
+    command: ["python", "-m", "backend.migrate_db"]
+    environment: &api-database-environment
+      <<: *database-environment
+      MYSQL_HOST: db
+      MYSQL_PORT: "3306"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: *api-image
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *api-database-environment
+      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?Set FLASK_SECRET_KEY in .env}
+      TUMBLE_SECURE_COOKIES: ${TUMBLE_SECURE_COOKIES:-0}
+      TUMBLE_UNLIMITED_BOOKINGS: ${TUMBLE_UNLIMITED_BOOKINGS:-0}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:5000/api/buildings", timeout=3).close()
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${TUMBLE_HTTP_BIND:-127.0.0.1}:${TUMBLE_HTTP_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/buildings"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   tumble_db_data:
