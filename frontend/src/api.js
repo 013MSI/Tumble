@@ -188,3 +188,18 @@ export async function removeBuilding(buildingId) {
     fallbackError: 'Could not remove building',
   })
 }
+
+// Current bookings for the logged-in resident: { server_time, check_in_window_minutes, bookings }.
+export async function getCurrentBookings() {
+  return request('/api/resident/bookings/current', {
+    fallbackError: 'Unable to load your bookings.',
+  })
+}
+
+export async function checkInBooking(bookingId) {
+  const data = await request(`/api/resident/bookings/${bookingId}/check-in`, {
+    method: 'POST',
+    fallbackError: 'Could not check in',
+  })
+  return data.booking
+}

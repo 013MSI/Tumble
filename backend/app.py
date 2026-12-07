@@ -14,11 +14,13 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 if __package__:
     from .auth import auth
     from .bookings import bookings, checkout, resident
+    from .current_bookings import current_bookings
     from .db import close_db
     from .routes import buildings, health, machines
 else:
     from auth import auth
     from bookings import bookings, checkout, resident
+    from current_bookings import current_bookings
     from db import close_db
     from routes import buildings, health, machines
 
@@ -49,6 +51,7 @@ app.register_blueprint(auth)
 app.register_blueprint(bookings)
 app.register_blueprint(checkout)
 app.register_blueprint(resident)
+app.register_blueprint(current_bookings)
 app.teardown_appcontext(close_db)
 
 
