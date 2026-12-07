@@ -9,7 +9,7 @@ RUN python -m pip install --no-cache-dir -r backend/requirements-docker.txt \
     && useradd --uid 10001 --no-create-home tumble
 
 COPY backend/*.py ./backend/
-COPY db/migrate_manager_buildings.sql db/migrate_booking_checkout.sql ./db/
+COPY db/migrate_*.sql ./db/
 
 USER tumble
 EXPOSE 5000
