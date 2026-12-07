@@ -1,7 +1,7 @@
 import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, current_app, g, request, session
 from mysql.connector import Error as MySQLError
@@ -146,6 +146,31 @@ def database_now(cursor):
 
 def utc_iso(timestamp):
     return timestamp.isoformat(timespec="seconds") + "Z"
+
+
+def refund_percentage(start_at, now):
+    time_remaining = start_at - now
+
+    if time_remaining >= timedelta(hours=3):
+        return 100
+
+    if time_remaining >= timedelta(hours=1):
+        return 50
+
+    return 0
+
+
+def calculate_refund(amount, start_at, now):
+    percentage = refund_percentage(start_at, now)
+
+    return (
+        Decimal(str(amount))
+        * Decimal(percentage)
+        / Decimal("100")
+    ).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
 
 
 def booking_response(booking):
@@ -500,12 +525,17 @@ def resident_availability():
 
 
 BOOKING_HISTORY_QUERY = """
-    SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at, b.status,
-           b.checkout_id, p.payment_id, p.amount, p.payment_status, p.paid_at
+    SELECT b.booking_id, b.machine_id, m.type AS machine_type,
+           b.start_at, b.end_at, b.status, b.checkout_id,
+           p.payment_id, p.amount, p.payment_status, p.paid_at,
+           c.cancelled_at, c.refund_percent, c.refund_amount
     FROM booking AS b
     JOIN machine AS m ON m.machine_id = b.machine_id
     LEFT JOIN payment AS p ON p.booking_id = b.booking_id
+    LEFT JOIN booking_cancellation AS c
+        ON c.booking_id = b.booking_id
 """
+
 
 
 def history_entry(booking):
@@ -513,7 +543,13 @@ def history_entry(booking):
     amount = booking.pop("amount")
     payment_status = booking.pop("payment_status")
     paid_at = booking.pop("paid_at")
+
+    cancelled_at = booking.pop("cancelled_at")
+    refund_percent = booking.pop("refund_percent")
+    refund_amount = booking.pop("refund_amount")
+
     payment = None
+
     if payment_id is not None:
         payment = {
             "payment_id": payment_id,
@@ -521,64 +557,337 @@ def history_entry(booking):
             "status": payment_status,
             "paid_at": utc_iso(paid_at) if paid_at is not None else None,
         }
-    return booking_response({**booking, "payment": payment})
+
+    result = booking_response({
+        **booking,
+        "payment": payment,
+    })
+
+    if cancelled_at is not None:
+        result["cancellation"] = {
+            "cancelled_at": utc_iso(cancelled_at),
+            "refund_percent": refund_percent,
+            "refund_amount": format(refund_amount, ".2f"),
+        }
+
+    return result
+
+
+
+@resident.get("/bookings/<int:booking_id>/cancellation-quote")
+def quote_resident_cancellation(booking_id):
+    tenant_id = require_resident_id()
+
+    if not 1 <= booking_id <= MYSQL_INT_MAX:
+        raise BookingError("Invalid booking ID", 400)
+
+    with get_db().cursor(dictionary=True) as cursor:
+        get_booking_tenant(
+            cursor, tenant_id, missing_status=401
+        )
+
+        cursor.execute(
+            """
+            SELECT checkout_id
+            FROM booking
+            WHERE tenant_id = %s AND booking_id = %s
+            """,
+            (tenant_id, booking_id),
+        )
+
+        selected = cursor.fetchone()
+
+        if selected is None:
+            raise BookingError("Booking not found", 404)
+
+        if selected["checkout_id"] is None:
+            scope = (
+                "WHERE b.tenant_id = %s "
+                "AND b.booking_id = %s"
+            )
+            params = (tenant_id, booking_id)
+        else:
+            scope = (
+                "WHERE b.tenant_id = %s "
+                "AND b.checkout_id = %s"
+            )
+            params = (
+                tenant_id,
+                selected["checkout_id"],
+            )
+
+        cursor.execute(
+            BOOKING_HISTORY_QUERY
+            + f"{scope} ORDER BY b.start_at, b.booking_id",
+            params,
+        )
+
+        rows = cursor.fetchall()
+
+        if not rows:
+            raise BookingError("Booking not found", 404)
+
+        if any(row["status"] != "booked" for row in rows):
+            raise BookingError(
+                "Only booked reservations can be cancelled",
+                409,
+                code="booking_not_cancellable",
+            )
+
+        now = database_now(cursor)
+        first_start = rows[0]["start_at"]
+
+        if first_start <= now:
+            raise BookingError(
+                "This booking has already started",
+                409,
+                code="booking_started",
+            )
+
+        percentage = refund_percentage(first_start, now)
+
+        paid_total = Decimal("0.00")
+        refund_total = Decimal("0.00")
+        items = []
+
+        for row in rows:
+            refund = Decimal("0.00")
+
+            if (
+                row["payment_status"] == "paid"
+                and row["amount"] is not None
+            ):
+                paid_total += row["amount"]
+                refund = calculate_refund(
+                    row["amount"], first_start, now
+                )
+
+            refund_total += refund
+
+            items.append({
+                "booking_id": row["booking_id"],
+                "refund_amount": format(refund, ".2f"),
+            })
+
+        return {
+            "refund_percent": percentage,
+            "paid_total": format(paid_total, ".2f"),
+            "refund_total": format(refund_total, ".2f"),
+            "quoted_at": utc_iso(now),
+            "bookings": items,
+        }
 
 
 @resident.post("/bookings/<int:booking_id>/cancel")
 def cancel_resident_booking(booking_id):
     tenant_id = require_resident_id()
+
     if not 1 <= booking_id <= MYSQL_INT_MAX:
-        raise BookingError("booking_id must be a positive MySQL INT", 400)
-    booking_input()
+        raise BookingError(
+            "booking_id must be a positive MySQL INT", 400
+        )
+
+    data = booking_input()
+
+    expected_refund = data.get("expected_refund_total")
+
+    if expected_refund is not None:
+        if (
+            not isinstance(expected_refund, str)
+            or EXPECTED_TOTAL.fullmatch(expected_refund) is None
+        ):
+            raise BookingError(
+                "expected_refund_total must be a decimal amount",
+                400,
+            )
+
+        expected_refund = Decimal(expected_refund)
+
     with booking_transaction() as cursor:
-        get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
+
+        get_booking_tenant(
+            cursor, tenant_id, lock=True, missing_status=401
+        )
+
         cursor.execute(
-            "SELECT checkout_id FROM booking WHERE tenant_id = %s AND booking_id = %s",
+            """
+            SELECT checkout_id FROM booking
+            WHERE tenant_id = %s AND booking_id = %s
+            """,
             (tenant_id, booking_id),
         )
+
         selected = cursor.fetchone()
+
         if selected is None:
             raise BookingError("Booking not found", 404)
 
         checkout_id = selected["checkout_id"]
+
         if checkout_id is None:
-            scope = "WHERE b.tenant_id = %s AND b.booking_id = %s"
+            scope = (
+                "WHERE b.tenant_id = %s AND b.booking_id = %s"
+            )
             params = (tenant_id, booking_id)
         else:
-            scope = "WHERE b.tenant_id = %s AND b.checkout_id = %s"
+            scope = (
+                "WHERE b.tenant_id = %s AND b.checkout_id = %s"
+            )
             params = (tenant_id, checkout_id)
 
-        # Match checkout's lock order before changing slot availability.
-        cursor.execute(f"SELECT b.machine_id FROM booking AS b {scope} ORDER BY b.machine_id", params)
-        for reservation in cursor.fetchall():
-            get_booking_machine(cursor, reservation["machine_id"], lock=True)
-
-        reservation_query = BOOKING_HISTORY_QUERY + f"{scope} ORDER BY b.start_at, b.booking_id FOR UPDATE"
-        cursor.execute(reservation_query, params)
-        rows = cursor.fetchall()
-        if not rows:
-            raise BookingError("Booking not found", 404)
-        if all(row["status"] == "cancelled" for row in rows):
-            return {"bookings": [history_entry(row) for row in rows]}
-        if any(row["status"] not in ("booked", "cancelled") for row in rows):
-            raise BookingError("Only booked reservations can be cancelled", 409, code="booking_not_cancellable")
-        if rows[0]["start_at"] <= database_now(cursor):
-            raise BookingError("This booking has already started", 409, code="booking_started")
-
-        cursor.execute(f"UPDATE booking AS b SET status = 'cancelled' {scope} AND b.status = 'booked'", params)
+        # Preserve the existing database lock order:
+        # resident, machines, then bookings.
         cursor.execute(
             f"""
-            UPDATE payment AS p
-            JOIN booking AS b ON b.booking_id = p.booking_id
-            SET p.payment_status = 'refunded'
-            {scope} AND p.payment_status = 'paid'
+            SELECT b.machine_id FROM booking AS b
+            {scope}
+            ORDER BY b.machine_id
             """,
             params,
         )
+
+        for reservation in cursor.fetchall():
+            get_booking_machine(
+                cursor, reservation["machine_id"], lock=True
+            )
+
+        reservation_query = (
+            BOOKING_HISTORY_QUERY
+            + f"{scope} ORDER BY b.start_at, b.booking_id FOR UPDATE"
+        )
+
         cursor.execute(reservation_query, params)
         rows = cursor.fetchall()
-    return {"bookings": [history_entry(row) for row in rows]}
 
+        if not rows:
+            raise BookingError("Booking not found", 404)
+
+        # Prevent duplicate cancellation and refunds.
+        if all(row["status"] == "cancelled" for row in rows):
+            return {
+                "bookings": [history_entry(row) for row in rows]
+            }
+
+        if any(
+            row["status"] not in ("booked", "cancelled")
+            for row in rows
+        ):
+            raise BookingError(
+                "Only booked reservations can be cancelled",
+                409,
+                code="booking_not_cancellable",
+            )
+
+        if any(
+            row["payment_status"] not in ("paid", "pending", None)
+            for row in rows
+            if row["status"] == "booked"
+        ):
+            raise BookingError(
+                "The payment cannot be cancelled in its current state",
+                409,
+            )
+
+        # Use database time to prevent client clock manipulation.
+        now = database_now(cursor)
+        first_start = rows[0]["start_at"]
+
+        if first_start <= now:
+            raise BookingError(
+                "This booking has already started",
+                409,
+                code="booking_started",
+            )
+
+        
+        refund_percent = refund_percentage(first_start, now)
+
+        actual_refund_total = sum(
+            (
+                calculate_refund(
+                    row["amount"], first_start, now
+                )
+                for row in rows
+                if (
+                    row["status"] == "booked"
+                    and row["payment_status"] == "paid"
+                    and row["amount"] is not None
+                )
+            ),
+            Decimal("0.00"),
+        )
+
+        if (
+            expected_refund is not None
+            and expected_refund != actual_refund_total
+        ):
+            raise BookingError(
+                "Refund amount changed. Review the latest quote.",
+                409,
+                code="refund_quote_changed",
+            )
+
+
+        for row in rows:
+            if row["status"] == "cancelled":
+                continue
+
+            # Only money actually paid can be refunded.
+            if (
+                row["payment_status"] == "paid"
+                and row["amount"] is not None
+            ):
+                refund_amount = calculate_refund(
+                    row["amount"], first_start, now
+                )
+            else:
+                refund_amount = Decimal("0.00")
+
+            # Record the cancellation regardless of refund amount.
+            cursor.execute(
+                """
+                INSERT INTO booking_cancellation
+                    (booking_id, cancelled_at,
+                     refund_percent, refund_amount)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (
+                    row["booking_id"],
+                    now,
+                    refund_percent,
+                    refund_amount,
+                ),
+            )
+
+            # Release the machine's reserved time slot.
+            cursor.execute(
+                """
+                UPDATE booking
+                SET status = 'cancelled'
+                WHERE booking_id = %s
+                """,
+                (row["booking_id"],),
+            )
+
+            # A zero-refund cancellation retains its paid status.
+            # A positive refund is recorded as simulated/refunded.
+            if refund_amount > 0:
+                cursor.execute(
+                    """
+                    UPDATE payment
+                    SET payment_status = 'refunded'
+                    WHERE booking_id = %s
+                      AND payment_status = 'paid'
+                    """,
+                    (row["booking_id"],),
+                )
+
+        cursor.execute(reservation_query, params)
+        updated = cursor.fetchall()
+
+    return {
+        "bookings": [history_entry(row) for row in updated]
+    }
 
 @resident.get("/history")
 def resident_history():

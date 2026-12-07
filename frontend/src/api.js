@@ -116,10 +116,30 @@ export function getResidentHistory() {
   return request('/api/resident/history', { fallbackError: 'Could not load your history' })
 }
 
-export function cancelResidentBooking(bookingId) {
-  return request(`/api/resident/bookings/${bookingId}/cancel`, {
-    method: 'POST', body: {}, fallbackError: 'Could not cancel your booking',
-  })
+
+export function getCancellationQuote(bookingId) {
+  return request(
+    `/api/resident/bookings/${bookingId}/cancellation-quote`,
+    {
+      fallbackError: 'Could not calculate refund',
+    }
+  )
+}
+
+export function cancelResidentBooking(
+  bookingId,
+  expectedRefundTotal
+) {
+  return request(
+    `/api/resident/bookings/${bookingId}/cancel`,
+    {
+      method: 'POST',
+      body: expectedRefundTotal === undefined
+        ? {}
+        : { expected_refund_total: expectedRefundTotal },
+      fallbackError: 'Could not cancel your booking',
+    }
+  )
 }
 
 export async function getMachine(machineId) {
