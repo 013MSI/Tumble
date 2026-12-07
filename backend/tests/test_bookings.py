@@ -114,7 +114,7 @@ def test_database():
 
 
 @pytest.fixture
-def database(demo_client, monkeypatch, test_database):
+def database(monkeypatch, test_database):
     settings, database_name = test_database
     monkeypatch.setenv("MYSQL_HOST", settings["host"])
     monkeypatch.setenv("MYSQL_PORT", str(settings["port"]))
@@ -255,3 +255,844 @@ def test_payment_failure_rolls_back_booking(demo_client, database, future_start)
     finally:
         database.execute("DROP TRIGGER reject_test_payment")
     assert reserve(demo_client, 2, 1, future_start).status_code == 201
+
+
+def signed_in_client(role="tenant", account_id=2):
+    client = app.test_client()
+    with client.session_transaction() as auth_session:
+        auth_session["user"] = {"role": role, "id": account_id}
+    return client
+
+
+def checkout_body(start_at, machine_id=1, dryer_id=None, total="2.50"):
+    return {
+        "checkout_id": str(uuid4()),
+        "machine_id": machine_id,
+        "dryer_id": dryer_id,
+        "start_at": start_at.isoformat(),
+        "expected_total": total,
+    }
+
+
+def utc_stamp(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def assert_booking_and_payment_counts(database, expected):
+    database.execute("SELECT COUNT(*) AS total FROM booking")
+    assert database.fetchone()["total"] == expected
+    database.execute("SELECT COUNT(*) AS total FROM payment")
+    assert database.fetchone()["total"] == expected
+
+
+def test_checkout_requires_resident_session_even_when_demo_header_is_enabled(demo_client, future_start):
+    body = checkout_body(future_start)
+    unauthenticated = demo_client.post("/api/checkout", json=body, headers={"X-Tenant-ID": "2"})
+    assert unauthenticated.status_code == 401
+    assert "error" in unauthenticated.json
+
+    manager = signed_in_client(role="manager", account_id=1).post("/api/checkout", json=body)
+    assert manager.status_code == 403
+    assert "error" in manager.json
+
+
+def test_checkout_rejects_a_cleared_session(future_start):
+    client = signed_in_client()
+    assert client.post("/api/auth/logout").status_code == 200
+
+    result = client.post("/api/checkout", json=checkout_body(future_start))
+    assert result.status_code == 401
+    assert "error" in result.json
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"checkout_id": "not-a-uuid"},
+        {"machine_id": True},
+        {"dryer_id": "3"},
+        {"expected_total": 2.50},
+        {"expected_total": "-2.50"},
+        {"start_at": "2030-01-01T12:00:00"},
+    ],
+)
+def test_checkout_rejects_invalid_payload(future_start, changes):
+    body = {**checkout_body(future_start), **changes}
+    result = signed_in_client().post("/api/checkout", json=body)
+    assert result.status_code == 400
+    assert "error" in result.json
+
+
+@pytest.mark.parametrize(("dryer_id", "total"), [(None, "2.50"), (3, "4.50")])
+def test_checkout_pays_for_machine_and_optional_dryer(database, future_start, dryer_id, total, monkeypatch):
+    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", False)
+    start_with_offset = future_start.astimezone(timezone(timedelta(hours=-5)))
+    body = checkout_body(start_with_offset, dryer_id=dryer_id, total=total)
+    result = signed_in_client().post("/api/checkout", json=body)
+    assert result.status_code == 201
+    receipt = result.json
+    assert receipt["checkout_id"] == body["checkout_id"]
+    assert receipt["total"] == total
+
+    washer_end = future_start + timedelta(minutes=35)
+    slots = [(1, "washer", future_start, washer_end, "2.50")]
+    if dryer_id is not None:
+        slots.append((3, "dryer", washer_end, washer_end + timedelta(minutes=45), "2.00"))
+
+    assert len(receipt["bookings"]) == len(slots)
+    for booking, (machine_id, kind, start, end, amount) in zip(receipt["bookings"], slots):
+        assert booking["machine_id"] == machine_id
+        assert booking["machine_type"] == kind
+        assert booking["start_at"] == utc_stamp(start)
+        assert booking["end_at"] == utc_stamp(end)
+        assert booking["amount"] == amount
+        assert booking["payment_status"] == "paid"
+
+        database.execute(
+            """
+            SELECT tenant_id, machine_id, checkout_id, start_at, end_at,
+                   status, payment_id, amount, dev_revenue, payment_status, paid_at
+            FROM booking JOIN payment USING (booking_id)
+            WHERE booking_id = %s
+            """,
+            (booking["booking_id"],),
+        )
+        stored = database.fetchone()
+        assert stored["tenant_id"] == 2
+        assert stored["machine_id"] == machine_id
+        assert stored["checkout_id"] == body["checkout_id"]
+        assert stored["start_at"] == start.replace(tzinfo=None)
+        assert stored["end_at"] == end.replace(tzinfo=None)
+        assert stored["status"] == "booked"
+        assert stored["payment_id"] == booking["payment_id"]
+        assert format(stored["amount"], ".2f") == amount
+        assert stored["dev_revenue"] == 0
+        assert stored["payment_status"] == "paid"
+        assert stored["paid_at"] is not None
+
+    assert_booking_and_payment_counts(database, len(slots))
+
+
+def test_checkout_rejects_changed_price_before_reserving(database, future_start):
+    result = signed_in_client().post(
+        "/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.00"),
+    )
+    assert result.status_code == 409
+    assert result.json["code"] == "price_changed"
+    assert_booking_and_payment_counts(database, 0)
+
+
+@pytest.mark.parametrize(
+    ("machine_id", "total", "status"),
+    [(5, "3.00", 403), (4, "2.00", 409)],
+)
+def test_checkout_rejects_other_building_and_out_of_order_machines(
+    database, future_start, machine_id, total, status,
+):
+    result = signed_in_client().post(
+        "/api/checkout", json=checkout_body(future_start, machine_id=machine_id, total=total),
+    )
+    assert result.status_code == status
+    assert_booking_and_payment_counts(database, 0)
+
+
+def test_checkout_rejects_past_start(database, future_start):
+    result = signed_in_client().post("/api/checkout", json=checkout_body(future_start - timedelta(days=4)))
+    assert result.status_code == 400
+    assert_booking_and_payment_counts(database, 0)
+
+
+def test_checkout_counts_both_machines_toward_capacity(database, future_start):
+    client = signed_in_client()
+    existing = checkout_body(future_start + timedelta(hours=2), machine_id=2)
+    assert client.post("/api/checkout", json=existing).status_code == 201
+
+    result = client.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert result.status_code == 409
+    assert "capacity" in result.json["error"].lower()
+    assert_booking_and_payment_counts(database, 1)
+
+
+def test_checkout_dryer_conflict_leaves_washer_slot_free(database, future_start):
+    dryer_start = future_start + timedelta(minutes=35)
+    other = checkout_body(dryer_start, machine_id=3, total="2.00")
+    assert signed_in_client(account_id=3).post("/api/checkout", json=other).status_code == 201
+
+    client = signed_in_client()
+    result = client.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert result.status_code == 409
+    assert_booking_and_payment_counts(database, 1)
+    assert client.post("/api/checkout", json=checkout_body(future_start)).status_code == 201
+
+
+def test_checkout_rolls_back_both_machines_when_second_payment_fails(database, future_start):
+    database.execute(
+        """
+        CREATE TRIGGER reject_test_dryer_payment BEFORE INSERT ON payment FOR EACH ROW
+        SET NEW.amount = CASE WHEN NEW.amount = 2.00 THEN -1.00 ELSE NEW.amount END
+        """
+    )
+    client = signed_in_client()
+    body = checkout_body(future_start, dryer_id=3, total="4.50")
+    try:
+        failed = client.post("/api/checkout", json=body)
+        assert failed.status_code == 500
+        assert "error" in failed.json
+        assert_booking_and_payment_counts(database, 0)
+    finally:
+        database.execute("DROP TRIGGER reject_test_dryer_payment")
+
+    assert client.post("/api/checkout", json=body).status_code == 201
+    assert_booking_and_payment_counts(database, 2)
+
+
+def test_checkout_replays_same_receipt_and_rejects_changed_request(database, future_start):
+    client = signed_in_client()
+    body = checkout_body(future_start, dryer_id=3, total="4.50")
+    first = client.post("/api/checkout", json=body)
+    assert first.status_code == 201
+
+    equivalent_start = future_start.astimezone(timezone(timedelta(hours=-5))).isoformat()
+    retry = client.post("/api/checkout", json={**body, "start_at": equivalent_start})
+    assert retry.status_code == 200
+    assert retry.json == first.json
+
+    changed = client.post("/api/checkout", json={**body, "machine_id": 2})
+    assert changed.status_code == 409
+    assert "error" in changed.json
+    assert_booking_and_payment_counts(database, 2)
+
+
+@pytest.mark.parametrize("duplicate", [True, False], ids=["same-checkout", "same-slot"])
+def test_concurrent_checkouts(database, future_start, duplicate):
+    first = checkout_body(future_start)
+    other = (2, first) if duplicate else (3, checkout_body(future_start))
+    ready = Barrier(2, timeout=5)
+
+    def submit(attempt):
+        account_id, body = attempt
+        client = signed_in_client(account_id=account_id)
+        ready.wait()
+        return client.post("/api/checkout", json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(submit, [(2, first), other]))
+
+    assert sorted(result.status_code for result in results) == ([200, 201] if duplicate else [201, 409])
+    if duplicate:
+        assert results[0].json == results[1].json
+    assert_booking_and_payment_counts(database, 1)
+
+
+@pytest.mark.parametrize("path", ["/api/resident/history", "/api/resident/availability"])
+def test_resident_read_routes_require_resident_session(demo_client, path):
+    anonymous = demo_client.get(path, headers={"X-Tenant-ID": "2"})
+    assert anonymous.status_code == 401
+    assert anonymous.cache_control.no_store
+
+    manager = signed_in_client(role="manager", account_id=1).get(path)
+    assert manager.status_code == 403
+    assert manager.cache_control.no_store
+
+
+def test_resident_history_returns_own_paid_pending_and_legacy_bookings(demo_client, database, future_start):
+    client = signed_in_client()
+    other_resident = signed_in_client(account_id=3)
+    assert other_resident.get("/api/resident/history").json == {"bookings": []}
+
+    paid_request = checkout_body(future_start)
+    paid = client.post("/api/checkout", json=paid_request)
+    assert paid.status_code == 201
+    receipt = paid.json["bookings"][0]
+
+    pending_start = future_start - timedelta(hours=1)
+    pending = reserve(demo_client, 2, 2, pending_start)
+    assert pending.status_code == 201
+    pending_booking = pending.json
+
+    completed_start = future_start - timedelta(days=4)
+    completed_end = completed_start + timedelta(minutes=35)
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+        VALUES (2, 1, %s, %s, 'completed')
+        """,
+        (completed_start.replace(tzinfo=None), completed_end.replace(tzinfo=None)),
+    )
+    completed_id = database.lastrowid
+
+    other = other_resident.post("/api/checkout", json=checkout_body(future_start + timedelta(days=1)))
+    assert other.status_code == 201
+
+    result = client.get("/api/resident/history")
+    assert result.status_code == 200
+    assert result.cache_control.no_store
+    actual_paid, actual_pending, actual_completed = result.json["bookings"]
+    database.execute("SELECT paid_at FROM payment WHERE payment_id = %s", (receipt["payment_id"],))
+    paid_at = database.fetchone()["paid_at"].replace(tzinfo=timezone.utc)
+    assert actual_paid == {
+        "booking_id": receipt["booking_id"],
+        "machine_id": 1,
+        "machine_type": "washer",
+        "start_at": receipt["start_at"],
+        "end_at": receipt["end_at"],
+        "status": "booked",
+        "checkout_id": paid_request["checkout_id"],
+        "payment": {
+            "payment_id": receipt["payment_id"],
+            "amount": "2.50",
+            "status": "paid",
+            "paid_at": utc_stamp(paid_at),
+        },
+    }
+    assert actual_pending["booking_id"] == pending_booking["booking_id"]
+    assert actual_pending["checkout_id"] is None
+    assert actual_pending["payment"] == {
+        "payment_id": pending_booking["payment_id"],
+        "amount": "2.50",
+        "status": "pending",
+        "paid_at": None,
+    }
+    assert actual_completed == {
+        "booking_id": completed_id,
+        "machine_id": 1,
+        "machine_type": "washer",
+        "start_at": utc_stamp(completed_start),
+        "end_at": utc_stamp(completed_end),
+        "status": "completed",
+        "checkout_id": None,
+        "payment": None,
+    }
+    other_history = other_resident.get("/api/resident/history")
+    assert [booking["booking_id"] for booking in other_history.json["bookings"]] == [
+        other.json["bookings"][0]["booking_id"]
+    ]
+
+
+def read_availability(client, machine_id, *starts, dryer_id=None):
+    query = [("machine_id", machine_id)]
+    query.extend(("start_at", start.isoformat()) for start in starts)
+    if dryer_id is not None:
+        query.append(("dryer_id", dryer_id))
+    return client.get("/api/resident/availability", query_string=query)
+
+
+def test_resident_availability_keeps_slot_order_and_ignores_cancelled_bookings(
+    demo_client, database, future_start,
+):
+    reservation = reserve(demo_client, 3, 1, future_start)
+    assert reservation.status_code == 201
+    cycle = timedelta(minutes=35)
+    one_second = timedelta(seconds=1)
+    offset = timezone(timedelta(hours=-5))
+    starts = [
+        (future_start + cycle).astimezone(offset),
+        future_start - cycle + one_second,
+        future_start - cycle,
+        future_start + cycle - one_second,
+        future_start - timedelta(days=4),
+    ]
+
+    client = signed_in_client()
+    result = read_availability(client, 1, *starts)
+    assert result.status_code == 200
+    assert result.cache_control.no_store
+    assert result.json == {
+        "slots": [
+            {"start_at": utc_stamp(start), "available": available}
+            for start, available in zip(starts, [True, False, True, False, False])
+        ]
+    }
+
+    assert cancel(demo_client, 3, reservation.json["booking_id"]).status_code == 200
+    after_cancel = read_availability(client, 1, *starts)
+    assert after_cancel.status_code == 200
+    assert [slot["available"] for slot in after_cancel.json["slots"]] == [True, True, True, True, False]
+
+
+def test_resident_availability_places_dryer_after_washer_cycle(database, future_start):
+    blocked_dryer_start = future_start + timedelta(minutes=65)
+    dryer_booking = checkout_body(blocked_dryer_start, machine_id=3, total="2.00")
+    booked = signed_in_client(account_id=3).post("/api/checkout", json=dryer_booking)
+    assert booked.status_code == 201
+
+    client = signed_in_client()
+    washer_only = read_availability(client, 1, future_start)
+    assert washer_only.status_code == 200
+    assert washer_only.json == {"slots": [{"start_at": utc_stamp(future_start), "available": True}]}
+
+    adjacent_start = blocked_dryer_start - timedelta(minutes=35 + 45)
+    with_dryer = read_availability(client, 1, future_start, adjacent_start, dryer_id=3)
+    assert with_dryer.status_code == 200
+    assert with_dryer.json == {
+        "slots": [
+            {"start_at": utc_stamp(future_start), "available": False},
+            {"start_at": utc_stamp(adjacent_start), "available": True},
+        ]
+    }
+
+
+def test_resident_availability_rejects_machines_in_other_buildings(database, future_start):
+    result = read_availability(signed_in_client(), 5, future_start)
+    assert result.status_code == 403
+    assert "error" in result.json
+    assert result.cache_control.no_store
+
+
+def test_resident_can_reserve_the_same_machine_at_another_time(demo_client, database, future_start):
+    client = signed_in_client()
+    body = checkout_body(future_start)
+    first = client.post("/api/checkout", json=body)
+    assert first.status_code == 201
+
+    overlap = client.post("/api/checkout", json=checkout_body(future_start + timedelta(minutes=1)))
+    assert overlap.status_code == 409
+    assert "already booked" in overlap.json["error"]
+
+    next_slot = reserve(demo_client, 2, 1, future_start + timedelta(hours=2))
+    assert next_slot.status_code == 201
+    assert client.post("/api/checkout", json=checkout_body(future_start + timedelta(hours=3))).json["code"] == "booking_capacity"
+
+    retry = client.post("/api/checkout", json=body)
+    assert retry.status_code == 200
+    assert retry.json == first.json
+    assert_booking_and_payment_counts(database, 2)
+
+
+def test_availability_is_per_slot_for_all_residents(database, future_start):
+    resident = signed_in_client()
+    other = signed_in_client(account_id=3)
+    first = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert first.status_code == 201
+
+    later = future_start + timedelta(hours=2)
+    expected = {
+        "slots": [
+            {"start_at": utc_stamp(future_start), "available": False},
+            {"start_at": utc_stamp(later), "available": True},
+        ],
+    }
+    assert read_availability(resident, 1, future_start, later).json == expected
+    assert read_availability(other, 1, future_start, later).json == expected
+    assert read_availability(other, 2, future_start).json["slots"][0]["available"] is True
+    assert other.post("/api/checkout", json=checkout_body(later)).status_code == 201
+
+
+def test_cancelled_and_ended_bookings_allow_the_same_machine_again(database, future_start):
+    past = future_start - timedelta(days=4)
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+        VALUES (2, 1, %s, %s, 'booked'), (2, 1, %s, %s, 'cancelled')
+        """,
+        (past.replace(tzinfo=None), (past + timedelta(minutes=35)).replace(tzinfo=None),
+         future_start.replace(tzinfo=None), (future_start + timedelta(minutes=35)).replace(tzinfo=None)),
+    )
+    client = signed_in_client()
+    machine = next(item for item in client.get("/api/machines").json["machines"] if item["machine_id"] == 1)
+    assert machine["reservation_count"] == 0
+    assert client.post("/api/checkout", json=checkout_body(future_start)).status_code == 201
+
+
+def test_checkout_can_add_a_dryer_the_resident_booked_at_another_time(database, future_start):
+    client = signed_in_client(account_id=3)
+    dryer = checkout_body(future_start + timedelta(hours=3), machine_id=3, total="2.00")
+    assert client.post("/api/checkout", json=dryer).status_code == 201
+
+    pair = client.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert pair.status_code == 201
+    washer, paired_dryer = pair.json["bookings"]
+    assert washer["end_at"] == paired_dryer["start_at"]
+    assert_booking_and_payment_counts(database, 3)
+
+
+def test_concurrent_same_resident_can_reserve_one_machine_at_different_times(database, future_start):
+    ready = Barrier(2, timeout=5)
+
+    def submit(start):
+        client = signed_in_client()
+        ready.wait()
+        return client.post("/api/checkout", json=checkout_body(start))
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        responses = list(workers.map(submit, [future_start, future_start + timedelta(hours=2)]))
+
+    assert [response.status_code for response in responses] == [201, 201]
+    assert_booking_and_payment_counts(database, 2)
+
+
+def test_paired_checkout_updates_schedule_and_capacity_for_the_catalog(database, future_start):
+    resident = signed_in_client()
+    other = signed_in_client(account_id=3)
+    before = resident.get("/api/machines")
+    assert before.status_code == 200
+    assert before.json["remaining_capacity"] == 2
+
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    own = resident.get("/api/machines")
+    shared = other.get("/api/machines")
+    assert own.json["remaining_capacity"] == 0
+    assert shared.json["remaining_capacity"] == 3
+
+    own_machines = {machine["machine_id"]: machine for machine in own.json["machines"]}
+    shared_machines = {machine["machine_id"]: machine for machine in shared.json["machines"]}
+    for booking in checkout.json["bookings"]:
+        machine = own_machines[booking["machine_id"]]
+        assert machine["status"] == "available"
+        assert machine["reservation_count"] == 1
+        assert machine["next_booking_at"] == booking["start_at"]
+        assert machine["active_booking_until"] is None
+        assert shared_machines[booking["machine_id"]]["next_booking_at"] == booking["start_at"]
+
+    full = read_availability(resident, 2, future_start)
+    assert full.status_code == 409
+    assert full.json["code"] == "booking_capacity"
+    assert read_availability(other, 2, future_start).json["slots"][0]["available"] is True
+
+
+def test_catalog_distinguishes_active_schedule_from_machine_status(database, future_start):
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at)
+        VALUES (2, 1, UTC_TIMESTAMP() - INTERVAL 5 MINUTE, UTC_TIMESTAMP() + INTERVAL 10 MINUTE),
+               (3, 1, %s, %s)
+        """,
+        (future_start.replace(tzinfo=None), (future_start + timedelta(minutes=35)).replace(tzinfo=None)),
+    )
+    data = signed_in_client().get("/api/machines").json
+    machine = next(item for item in data["machines"] if item["machine_id"] == 1)
+    assert data["remaining_capacity"] == 1
+    assert machine["status"] == "available"
+    assert machine["reservation_count"] == 2
+    assert machine["next_booking_at"] == utc_stamp(future_start)
+    assert machine["active_booking_until"] < machine["next_booking_at"]
+
+
+def test_manager_report_uses_paid_noncancelled_cycles_in_the_active_building(database, future_start):
+    database.execute(
+        """
+        INSERT INTO manager (manager_id, building_id, name, email, password_hash)
+        VALUES (101, 1, 'Report Manager', 'manager@report.test', 'unused'),
+               (102, 2, 'Unassigned Manager', 'unassigned@report.test', 'unused')
+        """
+    )
+    database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (101, 1), (101, 2)")
+    database.execute(
+        """
+        INSERT INTO tenant (tenant_id, building_id, name, email, password_hash)
+        VALUES (4, 2, 'Other Building Resident', 'other@report.test', 'unused')
+        """
+    )
+
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer_payment = checkout.json["bookings"][0]["payment_id"]
+    database.execute("UPDATE payment SET dev_revenue = 0.25 WHERE payment_id = %s", (washer_payment,))
+
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+        VALUES (2, 2, UTC_TIMESTAMP() - INTERVAL 9 DAY, UTC_TIMESTAMP() - INTERVAL 8 DAY, 'completed')
+        """
+    )
+    database.execute(
+        "INSERT INTO payment (booking_id, amount, payment_status, paid_at) "
+        "VALUES (%s, 8.00, 'paid', UTC_TIMESTAMP() - INTERVAL 8 DAY)",
+        (database.lastrowid,),
+    )
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+        VALUES (2, 2, UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 35 MINUTE, 'cancelled')
+        """
+    )
+    database.execute(
+        "INSERT INTO payment (booking_id, amount, payment_status, paid_at) VALUES (%s, 9.00, 'paid', UTC_TIMESTAMP())",
+        (database.lastrowid,),
+    )
+    other = signed_in_client(account_id=4).post(
+        "/api/checkout", json=checkout_body(future_start, machine_id=5, total="3.00"),
+    )
+    assert other.status_code == 201
+
+    assert app.test_client().get("/api/manager/reports").status_code == 401
+    assert resident.get("/api/manager/reports").status_code == 403
+    assert signed_in_client(role="manager", account_id=102).get("/api/manager/reports").status_code == 403
+
+    manager = signed_in_client(role="manager", account_id=101)
+    response = manager.get("/api/manager/reports")
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    report = response.json
+    assert report["building_name"] == "Booking Test Building"
+    assert report["total_bookings"] == 2
+    assert report["net_revenue"] == "4.25"
+    assert [row["machine_id"] for row in report["machine_bookings"]] == [1, 2, 3, 4]
+    assert [row["count"] for row in report["machine_bookings"]] == [1, 0, 1, 0]
+    assert len(report["daily_revenue"]) == 7
+    assert report["daily_revenue"][0]["date"] == report["period"]["start_date"]
+    assert report["daily_revenue"][-1] == {"date": report["period"]["end_date"], "net_revenue": "4.25"}
+    assert all(row["net_revenue"] == "0.00" for row in report["daily_revenue"][:-1])
+
+    assert cancel_resident_booking(resident, checkout.json["bookings"][0]["booking_id"]).status_code == 200
+    report_after_cancel = manager.get("/api/manager/reports").json
+    assert report_after_cancel["total_bookings"] == 0
+    assert report_after_cancel["net_revenue"] == "0.00"
+    assert all(row["net_revenue"] == "0.00" for row in report_after_cancel["daily_revenue"])
+
+    assert manager.patch("/api/manager/buildings/2").status_code == 200
+    switched = manager.get("/api/manager/reports").json
+    assert switched["building_name"] == "Other Test Building"
+    assert switched["total_bookings"] == 1
+    assert switched["net_revenue"] == "3.00"
+    assert [row["machine_id"] for row in switched["machine_bookings"]] == [5]
+
+
+def test_unlimited_demo_and_catalog_track_openings_for_each_machine(database, future_start, monkeypatch):
+    monkeypatch.setitem(app.config, "TUMBLE_UNLIMITED_BOOKINGS", True)
+    resident = signed_in_client()
+    other = signed_in_client(account_id=3)
+    starts = [future_start + timedelta(hours=offset) for offset in range(3)]
+    query = [("start_at", utc_stamp(start)) for start in starts]
+    query.extend([
+        ("start_at", starts[0].astimezone(timezone(timedelta(hours=-5))).isoformat()),
+        ("start_at", utc_stamp(future_start - timedelta(days=4))),
+    ])
+
+    def openings(client):
+        catalog = client.get("/api/machines", query_string=query)
+        assert catalog.status_code == 200
+        assert catalog.cache_control.no_store
+        assert catalog.json["remaining_capacity"] is None
+        return {item["machine_id"]: item["open_slot_count"] for item in catalog.json["machines"]}
+
+    assert openings(resident) == {1: 3, 2: 3, 3: 3, 4: 0}
+    assert resident.post("/api/checkout", json=checkout_body(starts[0])).status_code == 201
+    assert openings(resident) == openings(other) == {1: 2, 2: 3, 3: 3, 4: 0}
+    assert other.post("/api/checkout", json=checkout_body(starts[1], machine_id=3, total="2.00")).status_code == 201
+    assert openings(resident) == {1: 2, 2: 3, 3: 2, 4: 0}
+
+    for start in starts[1:]:
+        assert resident.post("/api/checkout", json=checkout_body(start)).status_code == 201
+    assert openings(resident) == openings(other) == {1: 0, 2: 3, 3: 2, 4: 0}
+    assert read_availability(resident, 2, starts[1]).json["slots"][0]["available"] is True
+    assert_booking_and_payment_counts(database, 4)
+
+
+def test_catalog_rejects_a_start_without_timezone(database, future_start):
+    response = signed_in_client().get(
+        "/api/machines", query_string={"start_at": future_start.replace(tzinfo=None).isoformat()},
+    )
+    assert response.status_code == 400
+    assert "start_at" in response.json["error"]
+
+
+def cancel_resident_booking(client, booking_id, headers=None):
+    return client.post(f"/api/resident/bookings/{booking_id}/cancel", json={}, headers=headers)
+
+
+def test_cancel_resident_booking_requires_signed_in_resident(demo_client):
+    anonymous = cancel_resident_booking(demo_client, 1, headers={"X-Tenant-ID": "2"})
+    assert anonymous.status_code == 401
+    assert anonymous.cache_control.no_store
+
+    manager = cancel_resident_booking(signed_in_client(role="manager", account_id=1), 1)
+    assert manager.status_code == 403
+    assert manager.cache_control.no_store
+
+
+def test_resident_cannot_cancel_another_residents_booking(database, future_start):
+    owner = signed_in_client()
+    checkout = owner.post("/api/checkout", json=checkout_body(future_start))
+    assert checkout.status_code == 201
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+
+    other = signed_in_client(account_id=3)
+    forbidden = cancel_resident_booking(other, booking_id)
+    unknown = cancel_resident_booking(other, booking_id + 1)
+    assert forbidden.status_code == unknown.status_code == 404
+    assert forbidden.json == unknown.json
+    booking = owner.get("/api/resident/history").json["bookings"][0]
+    assert booking["status"] == "booked"
+    assert booking["payment"]["status"] == "paid"
+
+
+@pytest.mark.parametrize(("machine_id", "total"), [(1, "2.50"), (3, "2.00")], ids=["washer", "dryer"])
+def test_resident_cancels_standalone_booking_and_refunds_demo_payment(database, future_start, machine_id, total):
+    resident = signed_in_client()
+    body = checkout_body(future_start, machine_id=machine_id, total=total)
+    paid = resident.post("/api/checkout", json=body)
+    assert paid.status_code == 201
+    original = resident.get("/api/resident/history").json["bookings"][0]
+    other = signed_in_client(account_id=3)
+    assert read_availability(other, machine_id, future_start).json["slots"][0]["available"] is False
+
+    result = cancel_resident_booking(resident, original["booking_id"])
+    assert result.status_code == 200
+    assert result.cache_control.no_store
+    expected = {
+        **original,
+        "status": "cancelled",
+        "payment": {**original["payment"], "status": "refunded"},
+    }
+    assert result.json == {"bookings": [expected]}
+    assert resident.get("/api/resident/history").json == result.json
+    assert read_availability(other, machine_id, future_start).json["slots"][0]["available"] is True
+    repeated = cancel_resident_booking(resident, original["booking_id"])
+    assert repeated.status_code == 200
+    assert repeated.json == result.json
+
+    retry = resident.post("/api/checkout", json=body)
+    assert retry.status_code == 409
+    assert retry.json["code"] == "checkout_cancelled"
+    assert_booking_and_payment_counts(database, 1)
+
+
+@pytest.mark.parametrize("cancel_index", [0, 1], ids=["via-washer", "via-dryer"])
+def test_resident_cancels_washer_dryer_pair_and_reopens_its_exact_windows(database, future_start, cancel_index):
+    resident = signed_in_client()
+    other = signed_in_client(account_id=3)
+    body = checkout_body(future_start, dryer_id=3, total="4.50")
+    checkout = resident.post("/api/checkout", json=body)
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    dryer_start = datetime.fromisoformat(dryer["start_at"])
+
+    adjacent = other.post("/api/checkout", json=checkout_body(dryer_start))
+    assert adjacent.status_code == 201
+    assert resident.get("/api/machines").json["remaining_capacity"] == 0
+
+    target = checkout.json["bookings"][cancel_index]["booking_id"]
+    result = cancel_resident_booking(resident, target)
+    assert result.status_code == 200
+    cancelled = {row["booking_id"]: row for row in result.json["bookings"]}
+    assert set(cancelled) == {washer["booking_id"], dryer["booking_id"]}
+    for original in (washer, dryer):
+        row = cancelled[original["booking_id"]]
+        assert (row["start_at"], row["end_at"]) == (original["start_at"], original["end_at"])
+        assert row["status"] == "cancelled"
+        assert row["payment"]["status"] == "refunded"
+
+    washer_slots = read_availability(other, 1, future_start, dryer_start).json["slots"]
+    assert [slot["available"] for slot in washer_slots] == [True, False]
+    assert read_availability(other, 3, dryer_start).json["slots"][0]["available"] is True
+    other_history = other.get("/api/resident/history").json["bookings"]
+    assert [row["booking_id"] for row in other_history] == [adjacent.json["bookings"][0]["booking_id"]]
+    assert other_history[0]["status"] == "booked"
+    assert other_history[0]["payment"]["status"] == "paid"
+    assert resident.get("/api/machines").json["remaining_capacity"] == 2
+    assert resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50")).status_code == 201
+
+
+def test_resident_cannot_cancel_pair_if_washer_started_before_dryer(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    database.execute(
+        """
+        UPDATE booking
+        SET start_at = CASE machine_id WHEN 1 THEN UTC_TIMESTAMP() - INTERVAL 1 MINUTE
+                                      ELSE UTC_TIMESTAMP() + INTERVAL 34 MINUTE END,
+            end_at = CASE machine_id WHEN 1 THEN UTC_TIMESTAMP() + INTERVAL 34 MINUTE
+                                    ELSE UTC_TIMESTAMP() + INTERVAL 79 MINUTE END
+        WHERE booking_id IN (%s, %s)
+        """,
+        (washer["booking_id"], dryer["booking_id"]),
+    )
+    original = resident.get("/api/resident/history").json
+
+    result = cancel_resident_booking(resident, dryer["booking_id"])
+    assert result.status_code == 409
+    assert resident.get("/api/resident/history").json == original
+
+
+def test_concurrent_cancellations_of_same_pair_return_one_refunded_reservation(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    booking_ids = [booking["booking_id"] for booking in checkout.json["bookings"]]
+    ready = Barrier(2, timeout=5)
+
+    def cancel_cycle(booking_id):
+        client = signed_in_client()
+        ready.wait()
+        return cancel_resident_booking(client, booking_id)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first, second = workers.map(cancel_cycle, booking_ids)
+
+    assert first.status_code == second.status_code == 200
+    assert first.json == second.json
+    assert [row["booking_id"] for row in first.json["bookings"]] == booking_ids
+    assert all(row["status"] == "cancelled" and row["payment"]["status"] == "refunded"
+               for row in first.json["bookings"])
+    assert_booking_and_payment_counts(database, 2)
+
+
+def test_resident_cannot_cancel_completed_booking(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert checkout.status_code == 201
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+    database.execute("UPDATE booking SET status = 'completed' WHERE booking_id = %s", (booking_id,))
+
+    result = cancel_resident_booking(resident, booking_id)
+    assert result.status_code == 409
+    booking = resident.get("/api/resident/history").json["bookings"][0]
+    assert booking["status"] == "completed"
+    assert booking["payment"]["status"] == "paid"
+
+
+def test_resident_cancel_preserves_legacy_pending_and_missing_payments(demo_client, database, future_start):
+    reserve_pending = reserve(demo_client, 2, 1, future_start)
+    assert reserve_pending.status_code == 201
+    pending = reserve_pending.json
+    database.execute(
+        "INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES (2, 2, %s, %s)",
+        (future_start.replace(tzinfo=None), (future_start + timedelta(minutes=35)).replace(tzinfo=None)),
+    )
+    without_payment_id = database.lastrowid
+
+    resident = signed_in_client()
+    first = cancel_resident_booking(resident, pending["booking_id"])
+    assert first.status_code == 200
+    cancelled_pending, = first.json["bookings"]
+    assert cancelled_pending["booking_id"] == pending["booking_id"]
+    assert cancelled_pending["status"] == "cancelled"
+    assert cancelled_pending["payment"] == {
+        "payment_id": pending["payment_id"], "amount": "2.50", "status": "pending", "paid_at": None,
+    }
+    other = next(row for row in resident.get("/api/resident/history").json["bookings"]
+                 if row["booking_id"] == without_payment_id)
+    assert other["status"] == "booked"
+
+    second = cancel_resident_booking(resident, without_payment_id)
+    assert second.status_code == 200
+    assert second.json == {"bookings": [{**other, "status": "cancelled", "payment": None}]}
+
+
+def test_resident_cancellation_rolls_back_pair_if_a_refund_update_fails(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+    original = resident.get("/api/resident/history").json
+    database.execute(
+        """
+        CREATE TRIGGER reject_test_dryer_refund BEFORE UPDATE ON payment FOR EACH ROW
+        SET NEW.amount = CASE WHEN NEW.payment_status = 'refunded' AND OLD.amount = 2.00
+                              THEN -1.00 ELSE NEW.amount END
+        """
+    )
+    try:
+        failed = cancel_resident_booking(resident, booking_id)
+        assert failed.status_code == 500
+        assert resident.get("/api/resident/history").json == original
+        assert resident.get("/api/machines").json["remaining_capacity"] == 0
+    finally:
+        database.execute("DROP TRIGGER reject_test_dryer_refund")
+
+    assert cancel_resident_booking(resident, booking_id).status_code == 200

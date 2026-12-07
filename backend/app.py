@@ -13,12 +13,12 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 if __package__:
     from .auth import auth
-    from .bookings import bookings
+    from .bookings import bookings, checkout, resident
     from .db import close_db
     from .routes import buildings, health, machines
 else:
     from auth import auth
-    from bookings import bookings
+    from bookings import bookings, checkout, resident
     from db import close_db
     from routes import buildings, health, machines
 
@@ -35,6 +35,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     TUMBLE_BOOKING_DEMO=os.environ.get("TUMBLE_BOOKING_DEMO") == "1",
+    TUMBLE_UNLIMITED_BOOKINGS=os.environ.get("TUMBLE_UNLIMITED_BOOKINGS") == "1",
 )
 
 # In development the Vite proxy serves /api from the frontend's own origin, so
@@ -45,6 +46,8 @@ app.register_blueprint(machines)
 app.register_blueprint(buildings)
 app.register_blueprint(auth)
 app.register_blueprint(bookings)
+app.register_blueprint(checkout)
+app.register_blueprint(resident)
 app.teardown_appcontext(close_db)
 
 
