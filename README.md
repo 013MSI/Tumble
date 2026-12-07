@@ -102,7 +102,8 @@ The sample data's demo accounts all use the password `password123`; they are lis
 
 ## Database Design / Data Model
 ### Before 
-<img width="900" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
+<img width="500" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
 
 ### After
-<img width="900" alt="Tumble Booking Payment Data Model - Copy-2026-11-15-012353" src="https://github.com/user-attachments/assets/f8ede614-8dda-4120-af62-84bba861a609" />
+<img width="8191" height="2779" alt="Tumble Booking Payment Data Model-2026-12-07-005103" src="https://github.com/user-attachments/assets/cda78d16-bbfe-4b59-b2c4-2156042f3155" />
+
