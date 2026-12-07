@@ -1,134 +1,168 @@
-
+import { useEffect, useState } from 'react'
+import { getManagerReport } from './api'
+import { subscribeToBookingUpdates } from './bookingUpdates'
 import ManagerLayout from './ManagerLayout'
+import { useUser } from './UserContext'
 
-// Sample report data from the approved mockup.
-// Real reporting data will come from the backend later.
+const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const chartMoney = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2,
+})
+const compactMoney = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1,
+})
+const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
+const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' })
 
-const machineBookings = [
-  { label: 'W01', name: 'Washer 01', value: 48 },
-  { label: 'W02', name: 'Washer 02', value: 56 },
-  { label: 'D01', name: 'Dryer 01', value: 64 },
-  { label: 'D02', name: 'Dryer 02', value: 40 },
-]
+function utcDay(day) {
+  return new Date(day + 'T00:00:00Z')
+}
 
-const dailyRevenue = [
-  { label: 'Mon', value: 60 },
-  { label: 'Tue', value: 72 },
-  { label: 'Wed', value: 78 },
-  { label: 'Thu', value: 92 },
-  { label: 'Fri', value: 84 },
-  { label: 'Sat', value: 96 },
-  { label: 'Sun', value: 90 },
-]
+function formatPeriod({ start_date, end_date }) {
+  return date.formatRange(utcDay(start_date), utcDay(end_date)) + ' (UTC)'
+}
 
-// Reusable chart for the two report panels.
-function ReportBarChart({ data, maxValue, ticks, currency = false }) {
+function csvCell(value) {
+  const text = String(value)
+  // Neutralize spreadsheet formulas in text fields such as a building name.
+  const safe = /^\s*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text
+  return '"' + safe.replaceAll('"', '""') + '"'
+}
+
+function ReportBarChart({ data, label, currency = false }) {
+  const maximum = data.reduce((largest, item) => Math.max(largest, item.value), 0)
+  const interval = Math.max(1, Math.ceil(maximum / 4))
+  const ticks = [4, 3, 2, 1, 0].map((step) => interval * step)
+  const minWidth = 52 + data.length * (currency ? 62 : 36)
+
   return (
-    <div className="report-chart-graph">
-      <div className="report-chart-y-axis">
-        {ticks.map((tick) => (
-          <span key={tick}>
-            {currency ? `$${tick}` : tick}
-          </span>
-        ))}
-      </div>
-
-      <div className="report-chart-plot">
-        <div className="report-chart-gridlines" aria-hidden="true">
+    <div
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      style={{ maxWidth: '100%', overflowX: 'auto' }}
+    >
+      <div className="report-chart-graph" style={{ minWidth }}>
+        <div className="report-chart-y-axis" aria-hidden="true">
           {ticks.map((tick) => (
-            <div className="report-chart-gridline" key={tick} />
+            <span key={tick}>{currency ? compactMoney.format(tick) : tick}</span>
           ))}
         </div>
 
-        <div className="report-chart-columns">
-          {data.map((item) => {
-            const percentage = (item.value / maxValue) * 100
+        <div className="report-chart-plot">
+          <div className="report-chart-gridlines" aria-hidden="true">
+            {ticks.map((tick) => (
+              <div className="report-chart-gridline" key={tick} />
+            ))}
+          </div>
 
-            return (
-              <div className="report-chart-column" key={item.label}>
-                <span
-                  className="report-chart-value"
-                  style={{
-                    bottom: `calc(${percentage}% + 9px)`,
-                  }}
-                >
-                  {item.value}
-                </span>
+          <div className="report-chart-columns">
+            {data.map((item) => {
+              const percentage = (item.value / ticks[0]) * 100
+              const description = item.name + ': ' + (currency ? money.format(item.value) : item.value)
 
-                <div
-                  className="report-chart-bar"
-                  style={{ height: `${percentage}%` }}
-                  title={`${item.name || item.label}: ${item.value}`}
-                />
-
-                <span className="report-chart-x-label">
-                  {item.label}
-                </span>
-              </div>
-            )
-          })}
+              return (
+                <div className="report-chart-column" key={item.id} role="img" aria-label={description}>
+                  <span className="report-chart-value" style={{ bottom: 'calc(' + percentage + '% + 9px)' }}>
+                    {currency ? chartMoney.format(item.value) : item.value}
+                  </span>
+                  <div className="report-chart-bar" style={{ height: percentage + '%' }} title={description} />
+                  <span className="report-chart-x-label">{item.label}</span>
+                </div>
+              )
+            })}
+          </div>
         </div>
       </div>
     </div>
   )
 }
 
-function Reports() {
-  const totalBookings = machineBookings.reduce(
-    (sum, machine) => sum + machine.value,
-    0
-  )
+function WeeklyReport() {
+  const [report, setReport] = useState(null)
+  const [error, setError] = useState('')
+  const [requestVersion, setRequestVersion] = useState(0)
 
-  const totalRevenue = dailyRevenue.reduce(
-    (sum, day) => sum + day.value,
-    0
-  )
+  useEffect(() => {
+    let active = true
+    let request = 0
 
-  const averageBooking = totalRevenue / totalBookings
+    async function refresh() {
+      const id = ++request
+      try {
+        const result = await getManagerReport()
+        if (active && id === request) {
+          setReport(result)
+          setError('')
+        }
+      } catch (failure) {
+        if (!active || id !== request) return
+        if (failure.status === 401 || failure.status === 403) setReport(null)
+        setError(failure.message)
+      }
+    }
 
+    void refresh()
+    const unsubscribe = subscribeToBookingUpdates(refresh)
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [requestVersion])
+
+  const machineBookings = (report?.machine_bookings ?? []).map((machine) => {
+    const dryer = machine.machine_type === 'dryer'
+    return {
+      id: machine.machine_id,
+      label: (dryer ? 'D' : 'W') + machine.machine_id,
+      name: (dryer ? 'Dryer ' : 'Washer ') + machine.machine_id,
+      value: machine.count,
+    }
+  })
+  const dailyRevenue = (report?.daily_revenue ?? []).map((day) => ({
+    id: day.date,
+    label: weekday.format(utcDay(day.date)),
+    name: date.format(utcDay(day.date)),
+    value: Number(day.net_revenue),
+    amount: day.net_revenue,
+  }))
+  const totalBookings = report?.total_bookings ?? 0
+  const netRevenue = Number(report?.net_revenue ?? 0)
+  const averageBooking = totalBookings ? Math.round(Math.round(netRevenue * 100) / totalBookings) / 100 : 0
   const busiestMachine = machineBookings.reduce(
-    (busiest, machine) =>
-      machine.value > busiest.value ? machine : busiest
+    (busiest, machine) => machine.value > (busiest?.value ?? 0) ? machine : busiest,
+    null
   )
 
   function handleExport() {
-    // Export the sample report only. No backend requests.
+    if (!report || error) return
+
     const rows = [
-      ['Tumble - Maple House Weekly Report'],
-      ['Period', '9-15 November 2026'],
+      ['Tumble weekly payment report'],
+      ['Building', report.building_name],
+      ['Period start (UTC)', report.period.start_date],
+      ['Period end (UTC)', report.period.end_date],
       [],
-      ['Total bookings', totalBookings],
-      ['Revenue', totalRevenue.toFixed(2)],
-      ['Average per booking', averageBooking.toFixed(2)],
+      ['Paid bookings', totalBookings],
+      ['Net revenue (USD)', report.net_revenue],
+      ['Average per paid booking (USD)', averageBooking.toFixed(2)],
       [],
-      ['Machine', 'Bookings'],
-      ...machineBookings.map((machine) => [
-        machine.name,
-        machine.value,
-      ]),
+      ['Machine', 'Paid bookings'],
+      ...machineBookings.map((machine) => [machine.name, machine.value]),
       [],
-      ['Day', 'Revenue ($)'],
-      ...dailyRevenue.map((day) => [
-        day.label,
-        day.value.toFixed(2),
-      ]),
+      ['Payment date (UTC)', 'Net revenue (USD)'],
+      ...dailyRevenue.map((day) => [day.id, day.amount]),
     ]
 
-    const csv = rows.map((row) => row.join(',')).join('\n')
-
-    const blob = new Blob([csv], {
-      type: 'text/csv;charset=utf-8',
-    })
-
+    const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-
     link.href = url
     link.download = 'tumble-weekly-report.csv'
     document.body.appendChild(link)
     link.click()
     link.remove()
-
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
@@ -137,88 +171,92 @@ function Reports() {
       <div className="manager-reports-heading">
         <section className="manager-page-heading">
           <h1>Reports</h1>
-          <p>Maple House · Weekly laundry performance</p>
+          {report && <p>{report.building_name} · Weekly paid activity</p>}
         </section>
 
-        <div className="manager-report-actions">
-          <button
-            type="button"
-            className="manager-primary-button report-export-button"
-            onClick={handleExport}
-          >
-            Export report
-          </button>
-
-          <span className="report-period">
-            9–15 Nov 2026
-          </span>
-        </div>
+        {report && (
+          <div className="manager-report-actions">
+            <button
+              type="button"
+              className="manager-primary-button report-export-button"
+              onClick={handleExport}
+              disabled={Boolean(error)}
+            >
+              Export report
+            </button>
+            <span className="report-period">{formatPeriod(report.period)}</span>
+          </div>
+        )}
       </div>
 
-      <section
-        className="report-metrics"
-        aria-label="Weekly performance summary"
-      >
-        <article className="report-metric-card">
-          <h2>Total bookings</h2>
-          <strong>{totalBookings}</strong>
-          <p>Across 4 machines</p>
-        </article>
+      {!report && !error && <p role="status">Loading report…</p>}
+      {error && (
+        <div className="manager-machine-notice">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            className="manager-secondary-button"
+            onClick={() => setRequestVersion((version) => version + 1)}
+          >
+            Refresh report
+          </button>
+        </div>
+      )}
 
-        <article className="report-metric-card">
-          <h2>Revenue</h2>
-          <strong>${totalRevenue.toFixed(2)}</strong>
-          <p>Paid laundry cycles</p>
-        </article>
+      {report && (
+        <>
+          <section className="report-metrics" aria-label="Weekly payment summary">
+            <article className="report-metric-card">
+              <h2>Paid bookings</h2>
+              <strong>{totalBookings}</strong>
+              <p>Payments received during this period</p>
+            </article>
 
-        <article className="report-metric-card">
-          <h2>Average per booking</h2>
-          <strong>${averageBooking.toFixed(2)}</strong>
-          <p>Revenue ÷ bookings</p>
-        </article>
-      </section>
+            <article className="report-metric-card">
+              <h2>Net revenue</h2>
+              <strong>{money.format(netRevenue)}</strong>
+              <p>Building share of paid bookings</p>
+            </article>
 
-      <section className="report-charts" aria-label="Weekly charts">
-        <article className="report-chart-card">
-          <div className="report-chart-heading">
-            <h2>Bookings per machine</h2>
-            <p>{totalBookings} bookings · 9–15 Nov</p>
-          </div>
+            <article className="report-metric-card">
+              <h2>Average per paid booking</h2>
+              <strong>{money.format(averageBooking)}</strong>
+              <p>Net revenue ÷ paid bookings</p>
+            </article>
+          </section>
 
-          <ReportBarChart
-            data={machineBookings}
-            maxValue={80}
-            ticks={[80, 60, 40, 20, 0]}
-          />
-        </article>
+          <section className="report-charts" aria-label="Weekly charts">
+            <article className="report-chart-card">
+              <div className="report-chart-heading">
+                <h2>Paid bookings per machine</h2>
+                {busiestMachine ? (
+                  <p>{busiestMachine.name} had the most paid bookings ({busiestMachine.value}).</p>
+                ) : <p>No paid bookings in this period.</p>}
+              </div>
 
-        <article className="report-chart-card">
-          <div className="report-chart-heading">
-            <h2>Revenue by day</h2>
-            <p>
-              ${totalRevenue.toFixed(2)} total · Paid cycles only
-            </p>
-          </div>
+              {busiestMachine && (
+                <ReportBarChart data={machineBookings} label="Paid bookings per machine chart" />
+              )}
+            </article>
 
-          <ReportBarChart
-            data={dailyRevenue}
-            maxValue={100}
-            ticks={[100, 50, 0]}
-            currency
-          />
-        </article>
-      </section>
+            <article className="report-chart-card">
+              <div className="report-chart-heading">
+                <h2>Net revenue by day</h2>
+                <p>{money.format(netRevenue)} total · Payment dates in UTC</p>
+              </div>
 
-      <section className="report-insight">
-        <p>
-          {busiestMachine.name} was the busiest machine with{' '}
-          {busiestMachine.value} bookings.
-        </p>
-
-        <span>W = washer · D = dryer</span>
-      </section>
+              <ReportBarChart data={dailyRevenue} label="Net revenue by payment date chart" currency />
+            </article>
+          </section>
+        </>
+      )}
     </ManagerLayout>
   )
+}
+
+function Reports() {
+  const { user } = useUser()
+  return <WeeklyReport key={user?.building_id} />
 }
 
 export default Reports

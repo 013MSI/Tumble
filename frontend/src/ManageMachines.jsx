@@ -1,46 +1,79 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
 import { useUser } from './UserContext'
 import { getMachines } from './api'
+import { subscribeToBookingUpdates } from './bookingUpdates'
 
-function ManageMachines() {
-  const { user } = useUser()
-  const [machines, setMachines] = useState([])
+const scheduleDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+})
+
+function catalogMachine(machine) {
+  const type = machine.type === 'washer' ? 'Washer' : 'Dryer'
+  return {
+    id: machine.machine_id,
+    name: type + ' ' + machine.machine_id,
+    type,
+    price: Number(machine.cost),
+    cycleLength: machine.duration_min,
+    status: {
+      available: 'Available',
+      in_use: 'In use',
+      out_of_order: 'Unavailable',
+    }[machine.status],
+    activeUntil: machine.active_booking_until,
+    nextBooking: machine.next_booking_at,
+    reservationCount: machine.reservation_count,
+  }
+}
+
+function MachineInventory({ buildingName }) {
+  const [catalog, setCatalog] = useState(null)
+  const [previewChanges, setPreviewChanges] = useState(() => new Map())
   const [editor, setEditor] = useState(null)
   const [notice, setNotice] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [requestVersion, setRequestVersion] = useState(0)
+  const nextPreviewId = useRef(0)
 
   useEffect(() => {
-    let cancelled = false
+    let active = true
+    let request = 0
 
-    getMachines()
-      .then((data) => {
-        if (cancelled) return
-
-        setMachines(data.map((machine) => ({
-          id: machine.machine_id,
-          name: `${machine.type === 'washer' ? 'Washer' : 'Dryer'} ${machine.machine_id}`,
-          type: machine.type === 'washer' ? 'Washer' : 'Dryer',
-          price: Number(machine.cost),
-          cycleLength: machine.duration_min,
-          status: {
-            available: 'Available',
-            in_use: 'In use',
-            out_of_order: 'Unavailable',
-          }[machine.status],
-        })))
-      })
-      .catch((error) => {
-        if (!cancelled) setNotice(error.message)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
+    async function refresh() {
+      const id = ++request
+      try {
+        const data = await getMachines()
+        if (active && id === request) {
+          setCatalog(data.map(catalogMachine))
+          setLoadError('')
+        }
+      } catch (error) {
+        if (!active || id !== request) return
+        if (error.status === 401 || error.status === 403) setCatalog(null)
+        setLoadError(error.message)
+      }
     }
-  }, [user?.building_id])
+
+    void refresh()
+    const unsubscribe = subscribeToBookingUpdates(refresh)
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [requestVersion])
+
+  // Keep the preview editor's local changes while reservation data refreshes.
+  const machines = catalog ? [
+    ...catalog.flatMap((machine) => {
+      const change = previewChanges.get(machine.id)
+      return change === null ? [] : [{ ...machine, ...change }]
+    }),
+    ...[...previewChanges].flatMap(([id, change]) =>
+      typeof id === 'string' && change ? [{ id, ...change }] : []
+    ),
+  ] : []
+  const reservationCount = machines.reduce((sum, machine) => sum + (machine.reservationCount ?? 0), 0)
 
   const availableCount = machines.filter(
     (machine) => machine.status === 'Available'
@@ -96,22 +129,8 @@ function ManageMachines() {
 
     if (!updatedMachine.name) return
 
-    setMachines((current) => {
-      if (editor.id === null) {
-        const newId = Math.max(0, ...current.map((m) => m.id)) + 1
-
-        return [
-          ...current,
-          { id: newId, ...updatedMachine },
-        ]
-      }
-
-      return current.map((machine) =>
-        machine.id === editor.id
-          ? { ...machine, ...updatedMachine }
-          : machine
-      )
-    })
+    const id = editor.id ?? 'preview-' + ++nextPreviewId.current
+    setPreviewChanges((current) => new Map(current).set(id, updatedMachine))
 
     setNotice('Machine updated in this frontend preview only.')
     setEditor(null)
@@ -124,9 +143,7 @@ function ManageMachines() {
 
     if (!confirmed) return
 
-    setMachines((current) =>
-      current.filter((item) => item.id !== machine.id)
-    )
+    setPreviewChanges((current) => new Map(current).set(machine.id, null))
 
     setNotice('Machine removed from the frontend preview only.')
   }
@@ -136,18 +153,32 @@ function ManageMachines() {
       <div className="manager-machines-heading">
         <section className="manager-page-heading">
           <h1>Manage machines</h1>
-          <p>{user?.building_name}</p>
-          {loading && <p>Loading machines...</p>}
+          <p>{buildingName}</p>
+          {!catalog && !loadError && <p role="status">Loading machines…</p>}
         </section>
 
         <button
           type="button"
           className="manager-primary-button manager-add-machine"
           onClick={openAddMachine}
+          disabled={!catalog}
         >
           + Add machine
         </button>
       </div>
+
+      {loadError && (
+        <div className="manager-machine-notice">
+          <p role="alert">{loadError}</p>
+          <button
+            type="button"
+            className="manager-secondary-button"
+            onClick={() => setRequestVersion((version) => version + 1)}
+          >
+            Refresh machines
+          </button>
+        </div>
+      )}
 
       <section
         className="manager-machine-summary"
@@ -158,6 +189,7 @@ function ManageMachines() {
           <p>
             {washerCount} washers · {dryerCount} dryers
           </p>
+          <p>{reservationCount} scheduled {reservationCount === 1 ? 'reservation' : 'reservations'}</p>
         </div>
 
         <div className="manager-summary-available">
@@ -199,7 +231,18 @@ function ManageMachines() {
                 <td>{machine.cycleLength} min</td>
 
                 <td className="manager-machine-status">
-                  {machine.status}
+                  <div>{machine.status}</div>
+                  {machine.reservationCount > 0 && (
+                    <div>
+                      {machine.reservationCount} scheduled {machine.reservationCount === 1 ? 'reservation' : 'reservations'}
+                    </div>
+                  )}
+                  {machine.activeUntil && (
+                    <div>Reserved until {scheduleDate.format(new Date(machine.activeUntil))}</div>
+                  )}
+                  {machine.nextBooking && (
+                    <div>Next: {scheduleDate.format(new Date(machine.nextBooking))}</div>
+                  )}
                 </td>
 
                 <td>
@@ -377,6 +420,11 @@ function ManageMachines() {
       )}
     </ManagerLayout>
   )
+}
+
+function ManageMachines() {
+  const { user } = useUser()
+  return <MachineInventory key={user?.building_id} buildingName={user?.building_name} />
 }
 
 export default ManageMachines

@@ -97,6 +97,10 @@ export async function submitCheckout(details) {
   return receipt
 }
 
+export function getManagerReport() {
+  return request('/api/manager/reports', { fallbackError: 'Could not load the report' })
+}
+
 export async function getSlotAvailability({ machineId, dryerId, starts }) {
   const query = new URLSearchParams({ machine_id: String(machineId) })
   if (dryerId != null) query.set('dryer_id', String(dryerId))
