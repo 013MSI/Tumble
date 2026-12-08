@@ -8,15 +8,15 @@ from flask import Blueprint, request
 if __package__:
     from .auth import current_account
     from .bookings import (
-        BookingError, booking_end_at, booking_error, database_now,
-        get_booking_tenant, parse_availability_starts, remaining_capacity, utc_iso,
+        BookingError, booking_end_at, booking_error, booking_transaction, database_now,
+        get_booking_tenant, parse_availability_starts, remaining_capacity, settle_bookings, utc_iso,
     )
     from .db import get_db
 else:
     from auth import current_account
     from bookings import (
-        BookingError, booking_end_at, booking_error, database_now,
-        get_booking_tenant, parse_availability_starts, remaining_capacity, utc_iso,
+        BookingError, booking_end_at, booking_error, booking_transaction, database_now,
+        get_booking_tenant, parse_availability_starts, remaining_capacity, settle_bookings, utc_iso,
     )
     from db import get_db
 
@@ -165,10 +165,14 @@ def list_machines():
     query += " WHERE " + " AND ".join(conditions)
     query += " ORDER BY machine_id"
 
-    with get_db().cursor(dictionary=True) as cursor:
+    tenant_id = account["id"] if account["role"] == "tenant" else None
+    # Finish the account and access lookups before starting the booking transaction.
+    get_db().commit()
+    with booking_transaction() as cursor:
         cursor.execute(query, tuple(params))
         rows = cursor.fetchall()
         now = database_now(cursor)
+        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine["machine_id"] for machine in rows])
         schedule = building_machine_schedule(cursor, building_id, now)
         for machine in rows:
             reservation = schedule.get(machine["machine_id"], {})
@@ -182,8 +186,7 @@ def list_machines():
                 machine["open_slot_count"] = open_slots.get(machine["machine_id"], 0)
 
         result = {"machines": rows}
-        if account["role"] == "tenant":
-            tenant_id = account["id"]
+        if tenant_id is not None:
             tenant = get_booking_tenant(cursor, tenant_id, missing_status=401)
             result["remaining_capacity"] = remaining_capacity(cursor, tenant_id, tenant["booking_capacity"], now)
 

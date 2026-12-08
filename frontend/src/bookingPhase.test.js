@@ -10,6 +10,7 @@ function booking(overrides = {}) {
   return {
     status: 'booked',
     start_at: '2026-12-07T19:00:00Z',
+    end_at: '2026-12-07T19:35:00Z',
     check_in_opens_at: '2026-12-07T19:00:00Z',
     check_in_closes_at: '2026-12-07T19:05:00Z',
     checked_in_at: null,
@@ -37,17 +38,26 @@ test('without a check-in the booking is forfeited once the window closes', () =>
   assert.equal(getPhase(booking({ status: 'forfeited' }), start - 60 * MIN).phase, 'forfeited')
 })
 
-test('after check-in the cycle counts down, then completes', () => {
+test('a short reservation can expire before the five-minute window', () => {
+  const shortBooking = booking({
+    end_at: '2026-12-07T19:01:00Z',
+    check_in_closes_at: '2026-12-07T19:01:00Z',
+  })
+  assert.equal(getPhase(shortBooking, start + MIN - 1).phase, 'check_in_open')
+  assert.equal(getPhase(shortBooking, start + MIN).phase, 'forfeited')
+})
+
+test('after late check-in the cycle counts down to the scheduled end', () => {
   const checkedIn = booking({
     checked_in_at: '2026-12-07T19:01:00Z',
-    cycle_ends_at: '2026-12-07T19:36:00Z',
+    cycle_ends_at: '2026-12-07T19:35:00Z',
   })
   const running = getPhase(checkedIn, start + 11 * MIN)
   assert.equal(running.phase, 'in_progress')
-  assert.equal(running.remainingMs, 25 * MIN)
+  assert.equal(running.remainingMs, 24 * MIN)
   // A checked-in booking is never forfeited, however late it gets.
   assert.equal(getPhase(checkedIn, start + 30 * MIN).phase, 'in_progress')
-  assert.equal(getPhase(checkedIn, start + 36 * MIN).phase, 'completed')
+  assert.equal(getPhase(checkedIn, start + 35 * MIN).phase, 'completed')
   assert.equal(getPhase(booking({ status: 'completed' }), start).phase, 'completed')
 })
 

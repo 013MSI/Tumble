@@ -755,7 +755,7 @@ def test_catalog_distinguishes_active_schedule_from_machine_status(database, fut
     database.execute(
         """
         INSERT INTO booking (tenant_id, machine_id, start_at, end_at)
-        VALUES (2, 1, UTC_TIMESTAMP() - INTERVAL 5 MINUTE, UTC_TIMESTAMP() + INTERVAL 10 MINUTE),
+        VALUES (2, 1, UTC_TIMESTAMP() - INTERVAL 2 MINUTE, UTC_TIMESTAMP() + INTERVAL 10 MINUTE),
                (3, 1, %s, %s)
         """,
         (future_start.replace(tzinfo=None), (future_start + timedelta(minutes=35)).replace(tzinfo=None)),

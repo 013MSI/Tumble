@@ -27,6 +27,7 @@ CHECKOUT_ID = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 EXPECTED_TOTAL = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,2})?", re.ASCII)
+CHECK_IN_WINDOW = timedelta(minutes=5)
 
 
 class BookingError(Exception):
@@ -142,6 +143,35 @@ def get_booking_machine(cursor, machine_id, *, lock=False):
 def database_now(cursor):
     cursor.execute("SELECT UTC_TIMESTAMP(6) AS now_utc")
     return cursor.fetchone()["now_utc"]
+
+
+def settle_bookings(cursor, now, *, booking_id=None, tenant_id=None, machine_ids=()):
+    """Persist time-based status changes for the bookings a request is using."""
+    scopes = []
+    params = []
+    if booking_id is not None:
+        scopes.append("booking_id = %s")
+        params.append(booking_id)
+    if tenant_id is not None:
+        scopes.append("tenant_id = %s")
+        params.append(tenant_id)
+    if machine_ids:
+        placeholders = ", ".join(["%s"] * len(machine_ids))
+        scopes.append(f"machine_id IN ({placeholders})")
+        params.extend(machine_ids)
+    if not scopes:
+        return
+
+    cursor.execute(
+        f"""
+        UPDATE booking
+        SET status = CASE WHEN checked_in_at IS NULL THEN 'forfeited' ELSE 'completed' END
+        WHERE status = 'booked' AND ({" OR ".join(scopes)})
+          AND (end_at <= %s OR cycle_ends_at <= %s OR (checked_in_at IS NULL AND start_at < %s))
+        ORDER BY booking_id
+        """,
+        (*params, now, now, now - CHECK_IN_WINDOW),
+    )
 
 
 def utc_iso(timestamp):
@@ -265,6 +295,7 @@ def create_booking():
         if start_at <= now:
             raise BookingError("start_at must be in the future", 400)
         end_at = booking_end_at(start_at, machine)
+        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine_id])
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
         check_machine_slot(cursor, machine_id, start_at, end_at)
 
@@ -405,6 +436,7 @@ def create_checkout():
             check_machine_operational(machine)
         if start_at <= now:
             raise BookingError("start_at must be in the future", 400)
+        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
 
         total = sum(machine["cost"] for machine in machines.values())
@@ -509,13 +541,14 @@ def resident_availability():
 
     starts = parse_availability_starts(request.args.getlist("start_at"))
 
-    with get_db().cursor(dictionary=True) as cursor:
+    with booking_transaction() as cursor:
         tenant = get_booking_tenant(cursor, tenant_id, missing_status=401)
         machines = {selected_id: get_booking_machine(cursor, selected_id) for selected_id in machine_ids}
         for machine in machines.values():
             check_machine_building(tenant, machine)
         check_machine_pair(machine_ids, machines)
         now = database_now(cursor)
+        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
         slots = [
             {"start_at": utc_iso(start_at), "available": slot_available(cursor, machine_ids, machines, start_at, now)}
@@ -892,8 +925,9 @@ def cancel_resident_booking(booking_id):
 @resident.get("/history")
 def resident_history():
     tenant_id = require_resident_id()
-    with get_db().cursor(dictionary=True) as cursor:
+    with booking_transaction() as cursor:
         get_booking_tenant(cursor, tenant_id, missing_status=401)
+        settle_bookings(cursor, database_now(cursor), tenant_id=tenant_id)
         cursor.execute(
             BOOKING_HISTORY_QUERY + """
             WHERE b.tenant_id = %s
