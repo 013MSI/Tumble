@@ -104,13 +104,15 @@ function Payment() {
     event.preventDefault()
     if (inFlight.current || !review || rejected || expired) return
 
-    const errors = validateTestCard(card)
-    const firstError = Object.keys(errors)[0]
-    setCardErrors(errors)
-    if (firstError) {
-      const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
-      window.requestAnimationFrame(() => field?.focus())
-      return
+    if (!hasAttempt) {
+      const errors = validateTestCard(card)
+      const firstError = Object.keys(errors)[0]
+      setCardErrors(errors)
+      if (firstError) {
+        const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
+        window.requestAnimationFrame(() => field?.focus())
+        return
+      }
     }
 
     inFlight.current = true
