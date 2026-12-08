@@ -3,7 +3,10 @@ import LogoutButton from './LogoutButton'
 export function ResidentHeader() {
   return (
     <header className="signup-header">
-      <div className="brand">Tumble</div>
+      <div className="brand">
+        <img src="/favicon.svg" width="34" height="34" alt="" />
+        Tumble
+      </div>
       <LogoutButton className="resident-account-link" />
     </header>
   )
@@ -20,22 +23,18 @@ const navItems = [
 export function ResidentNav({ active, hrefs = {} }) {
   return (
     <nav className="machines-nav" aria-label="Resident navigation">
-      {navItems.map((item, index) => {
-        const number = String(index + 1).padStart(2, '0')
-
+      {navItems.map((item) => {
         if (item.key === active) {
           return (
-            <span className="machines-nav-item active" aria-current="page" key={item.key}>
-              <span>{number}</span>
-              <strong>{item.label}</strong>
+            <span className="machines-nav-item" aria-current="page" key={item.key}>
+              {item.label}
             </span>
           )
         }
 
         return (
           <a className="machines-nav-item" href={hrefs[item.key] || item.href} key={item.key}>
-            <span>{number}</span>
-            <span>{item.label}</span>
+            {item.label}
           </a>
         )
       })}
