@@ -100,8 +100,12 @@ export async function submitCheckout(details, residentId) {
   return receipt
 }
 
-export function getManagerReport() {
-  return request('/api/manager/reports', { fallbackError: 'Could not load the report' })
+// Dates are YYYY-MM-DD (UTC). buildingId 'all' covers every building the manager runs.
+export function getManagerReport({ startDate, endDate, buildingId = 'all' } = {}) {
+  const query = new URLSearchParams({ building_id: String(buildingId) })
+  if (startDate) query.set('start_date', startDate)
+  if (endDate) query.set('end_date', endDate)
+  return request('/api/manager/reports?' + query, { fallbackError: 'Could not load the report' })
 }
 
 export async function getSlotAvailability({ machineId, dryerId, starts }) {

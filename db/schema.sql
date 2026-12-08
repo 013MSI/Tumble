@@ -259,14 +259,14 @@ INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status) VALUES
   (8, 9, TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30'), TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '07:30') + INTERVAL 50 MINUTE, 'booked'),
   (3, 3, TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '11:00'), TIMESTAMP(CURDATE() + INTERVAL 3 DAY, '11:00') + INTERVAL 35 MINUTE, 'booked');
 
--- One payment per booking, priced from the machine. Tumble keeps 10% as dev_revenue.
+-- One payment per booking, priced from the machine. Tumble keeps 20% as dev_revenue.
 -- Completed bookings were paid just before the cycle, cancelled ones were refunded,
 -- and every fourth upcoming booking is still waiting on payment.
 INSERT INTO payment (booking_id, amount, dev_revenue, payment_status, paid_at)
 SELECT
   b.booking_id,
   m.cost,
-  ROUND(m.cost * 0.10, 2),
+  ROUND(m.cost * 0.20, 2),
   CASE
     WHEN b.status = 'cancelled' THEN 'refunded'
     WHEN b.status = 'booked' AND b.booking_id % 4 = 0 THEN 'pending'

@@ -367,9 +367,12 @@ def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at):
         (tenant_id, reservation["machine_id"], reservation["start_at"], reservation["end_at"], checkout_id),
     )
     booking_id = cursor.lastrowid
+    # Tumble's 20% commission; the building keeps the rest.
+    dev_revenue = (Decimal(reservation["amount"]) * Decimal("0.20")).quantize(Decimal("0.01"), ROUND_HALF_UP)
     cursor.execute(
-        "INSERT INTO payment (booking_id, amount, payment_status, paid_at) VALUES (%s, %s, 'paid', %s)",
-        (booking_id, reservation["amount"], paid_at),
+        "INSERT INTO payment (booking_id, amount, dev_revenue, payment_status, paid_at) "
+        "VALUES (%s, %s, %s, 'paid', %s)",
+        (booking_id, reservation["amount"], dev_revenue, paid_at),
     )
     return {
         **reservation,

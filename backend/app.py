@@ -16,12 +16,14 @@ if __package__:
     from .bookings import bookings, checkout, resident
     from .current_bookings import current_bookings
     from .db import close_db
+    from .reports import reports
     from .routes import buildings, health, machines
 else:
     from auth import auth
     from bookings import bookings, checkout, resident
     from current_bookings import current_bookings
     from db import close_db
+    from reports import reports
     from routes import buildings, health, machines
 
 app = Flask(__name__)
@@ -52,6 +54,7 @@ app.register_blueprint(bookings)
 app.register_blueprint(checkout)
 app.register_blueprint(resident)
 app.register_blueprint(current_bookings)
+app.register_blueprint(reports)
 app.teardown_appcontext(close_db)
 
 
