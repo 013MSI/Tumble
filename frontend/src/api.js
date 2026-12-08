@@ -192,6 +192,38 @@ export async function removeBuilding(buildingId) {
   })
 }
 
+export async function updateBuildingDetails(buildingId, details) {
+  return request(`/api/manager/buildings/${buildingId}`, {
+    method: 'PUT',
+    body: details,
+    fallbackError: 'Could not save the building',
+  })
+}
+
+// details: { type: 'washer' | 'dryer', cost: '2.50', duration_min: 35, status: 'available' | 'maintenance' | 'out_of_order' }
+export async function addMachine(details) {
+  return request('/api/manager/machines', {
+    method: 'POST',
+    body: details,
+    fallbackError: 'Could not add the machine',
+  })
+}
+
+export async function updateMachine(machineId, changes) {
+  return request(`/api/manager/machines/${machineId}`, {
+    method: 'PATCH',
+    body: changes,
+    fallbackError: 'Could not save the machine',
+  })
+}
+
+export async function deleteMachine(machineId) {
+  return request(`/api/manager/machines/${machineId}`, {
+    method: 'DELETE',
+    fallbackError: 'Could not remove the machine',
+  })
+}
+
 // Current bookings for the logged-in resident: { server_time, check_in_window_minutes, bookings }.
 export async function getCurrentBookings() {
   return request('/api/resident/bookings/current', {

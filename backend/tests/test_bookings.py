@@ -762,7 +762,7 @@ def test_paired_checkout_updates_schedule_and_capacity_for_the_catalog(database,
     assert read_availability(other, 2, future_start).json["slots"][0]["available"] is True
 
 
-def test_catalog_distinguishes_active_schedule_from_machine_status(database, future_start):
+def test_catalog_shows_in_use_during_an_active_reservation(database, future_start):
     database.execute(
         """
         INSERT INTO booking (tenant_id, machine_id, start_at, end_at)
@@ -774,7 +774,8 @@ def test_catalog_distinguishes_active_schedule_from_machine_status(database, fut
     data = signed_in_client().get("/api/machines").json
     machine = next(item for item in data["machines"] if item["machine_id"] == 1)
     assert data["remaining_capacity"] == 1
-    assert machine["status"] == "available"
+    assert machine["status"] == "in_use"
+    assert machine["service_status"] == "available"
     assert machine["reservation_count"] == 2
     assert machine["next_booking_at"] == utc_stamp(future_start)
     assert machine["active_booking_until"] < machine["next_booking_at"]
@@ -1318,3 +1319,177 @@ def test_report_retains_partial_and_zero_refund_revenue(database, future_start):
     assert updated_report.status_code == 200
     assert updated_report.json["total_bookings"] == 0
     assert updated_report.json["net_revenue"] == "3.75"
+
+
+# Issues #40 and #44: manager machine changes persist and machine status follows bookings.
+@pytest.fixture
+def machine_manager(database):
+    database.execute(
+        "INSERT INTO manager (building_id, name, email, password_hash) VALUES (1, 'Machine Manager', %s, 'unused')",
+        (f"machines-{uuid4().hex}@manager.test",),
+    )
+    manager_id = database.lastrowid
+    database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)", (manager_id,))
+    database.execute("SELECT machine_id, type, cost, duration_min, status FROM machine")
+    original = database.fetchall()
+    try:
+        yield signed_in_client(role="manager", account_id=manager_id)
+    finally:
+        database.execute("DELETE FROM booking")
+        database.execute("DELETE FROM machine WHERE machine_id > 5")
+        for machine in original:
+            database.execute(
+                "UPDATE machine SET type = %s, cost = %s, duration_min = %s, status = %s WHERE machine_id = %s",
+                (machine["type"], machine["cost"], machine["duration_min"], machine["status"], machine["machine_id"]),
+            )
+        database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
+
+
+def test_machine_changes_require_a_manager(database):
+    body = {"type": "washer", "cost": "2.00", "duration_min": 30}
+    assert app.test_client().post("/api/manager/machines", json=body).status_code == 401
+    assert signed_in_client().post("/api/manager/machines", json=body).status_code == 403
+    assert signed_in_client().patch("/api/manager/machines/1", json={"status": "maintenance"}).status_code == 403
+    assert signed_in_client().delete("/api/manager/machines/1").status_code == 403
+
+
+def test_manager_adds_edits_and_removes_a_machine(database, machine_manager):
+    added = machine_manager.post(
+        "/api/manager/machines", json={"type": "dryer", "cost": "3.25", "duration_min": 50, "status": "available"},
+    )
+    assert added.status_code == 201
+    machine_id = added.json["machine_id"]
+    assert added.json == {
+        "machine_id": machine_id, "building_id": 1, "type": "dryer",
+        "cost": "3.25", "duration_min": 50, "status": "available",
+    }
+
+    edited = machine_manager.patch(f"/api/manager/machines/{machine_id}", json={"cost": 4, "status": "maintenance"})
+    assert edited.status_code == 200
+    assert edited.json["cost"] == "4.00"
+
+    listed = {row["machine_id"]: row for row in machine_manager.get("/api/machines").json["machines"]}
+    assert listed[machine_id]["status"] == "maintenance"
+    assert listed[machine_id]["cost"] == "4.00"
+    assert listed[machine_id]["duration_min"] == 50
+
+    removed = machine_manager.delete(f"/api/manager/machines/{machine_id}")
+    assert removed.status_code == 200
+    assert machine_id not in {row["machine_id"] for row in machine_manager.get("/api/machines").json["machines"]}
+    assert machine_manager.delete(f"/api/manager/machines/{machine_id}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"type": "oven", "cost": "2.00", "duration_min": 30},
+        {"type": "washer", "cost": "-1", "duration_min": 30},
+        {"type": "washer", "cost": "10000", "duration_min": 30},
+        {"type": "washer", "cost": "2.005", "duration_min": 30},
+        {"type": "washer", "cost": True, "duration_min": 30},
+        {"type": "washer", "cost": "2.00", "duration_min": 0},
+        {"type": "washer", "cost": "2.00", "duration_min": 30.5},
+        {"type": "washer", "cost": "2.00", "duration_min": 30, "status": "in_use"},
+        {"type": "washer", "cost": "2.00", "duration_min": 30, "status": "Unavailable"},
+        {"type": "washer", "cost": "2.00", "duration_min": 30, "status": ["available"]},
+        {"type": ["washer"], "cost": "2.00", "duration_min": 30},
+        [],
+    ],
+)
+def test_unsupported_machine_values_are_rejected_without_database_errors(database, machine_manager, body):
+    response = machine_manager.post("/api/manager/machines", json=body)
+    assert response.status_code == 400
+    assert "error" in response.json
+    database.execute("SELECT COUNT(*) AS total FROM machine")
+    assert database.fetchone()["total"] == 5
+
+
+def test_manager_cannot_change_machines_in_other_buildings(database, machine_manager):
+    assert machine_manager.patch("/api/manager/machines/5", json={"status": "maintenance"}).status_code == 404
+    assert machine_manager.delete("/api/manager/machines/5").status_code == 404
+    database.execute("SELECT status FROM machine WHERE machine_id = 5")
+    assert database.fetchone()["status"] == "available"
+
+
+def test_machine_with_history_cannot_be_removed_and_type_is_locked_by_reservations(
+    database, machine_manager, future_start,
+):
+    assert signed_in_client().post("/api/checkout", json=checkout_body(future_start)).status_code == 201
+    blocked = machine_manager.delete("/api/manager/machines/1")
+    assert blocked.status_code == 409
+    assert "Unavailable" in blocked.json["error"]
+    assert machine_manager.patch("/api/manager/machines/1", json={"type": "dryer"}).status_code == 409
+    assert machine_manager.patch("/api/manager/machines/1", json={"cost": "2.75"}).status_code == 200
+    assert_booking_and_payment_counts(database, 1)
+
+
+@pytest.mark.parametrize("status", ["maintenance", "out_of_order"])
+def test_machines_out_of_service_cannot_be_booked(database, machine_manager, future_start, status):
+    assert machine_manager.patch("/api/manager/machines/1", json={"status": status}).status_code == 200
+    resident = signed_in_client()
+
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start))
+    assert checkout.status_code == 409
+    assert read_availability(resident, 1, future_start).json["slots"][0]["available"] is False
+    catalog = resident.get("/api/machines", query_string={"start_at": utc_stamp(future_start)}).json
+    machine = next(row for row in catalog["machines"] if row["machine_id"] == 1)
+    assert machine["status"] == status
+    assert machine["open_slot_count"] == 0
+
+    assert machine_manager.patch("/api/manager/machines/1", json={"status": "available"}).status_code == 200
+    assert resident.post("/api/checkout", json=checkout_body(future_start)).status_code == 201
+
+
+def test_machine_is_in_use_only_while_a_reservation_covers_now(database, future_start):
+    database.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at, checked_in_at, cycle_ends_at)
+        VALUES (2, 1, UTC_TIMESTAMP() - INTERVAL 5 MINUTE, UTC_TIMESTAMP() + INTERVAL 30 MINUTE,
+                UTC_TIMESTAMP() - INTERVAL 4 MINUTE, UTC_TIMESTAMP() + INTERVAL 30 MINUTE)
+        """
+    )
+    booking_id = database.lastrowid
+    resident = signed_in_client(account_id=3)
+
+    def status():
+        return next(row for row in resident.get("/api/machines").json["machines"] if row["machine_id"] == 1)["status"]
+
+    assert status() == "in_use"
+    assert resident.get("/api/machines", query_string={"status": "in_use"}).json["machines"][0]["machine_id"] == 1
+
+    # The cycle finishes: the next request settles the booking and the machine is free again.
+    database.execute(
+        "UPDATE booking SET end_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND, "
+        "cycle_ends_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE booking_id = %s",
+        (booking_id,),
+    )
+    assert status() == "available"
+    database.execute("SELECT status FROM booking WHERE booking_id = %s", (booking_id,))
+    assert database.fetchone()["status"] == "completed"
+
+
+def test_catalog_rejects_unknown_status_filter(database):
+    response = signed_in_client().get("/api/machines", query_string={"status": "broken"})
+    assert response.status_code == 400
+
+
+def test_manager_edits_building_details(database, machine_manager):
+    database.execute("SELECT name, address FROM building WHERE building_id = 1")
+    original = database.fetchone()
+    try:
+        response = machine_manager.put(
+            "/api/manager/buildings/1", json={"name": "  Renamed Building ", "address": "1 New Street, Town, NY"},
+        )
+        assert response.status_code == 200
+        assert response.json == {"building_id": 1, "name": "Renamed Building", "address": "1 New Street, Town, NY"}
+        listed = machine_manager.get("/api/manager/buildings").json["buildings"]
+        assert listed == [{"building_id": 1, "name": "Renamed Building", "address": "1 New Street, Town, NY"}]
+
+        assert machine_manager.put("/api/manager/buildings/1", json={"name": "", "address": "x"}).status_code == 400
+        assert machine_manager.put("/api/manager/buildings/2", json={"name": "A", "address": "B"}).status_code == 403
+        assert signed_in_client().put("/api/manager/buildings/1", json={"name": "A", "address": "B"}).status_code == 403
+    finally:
+        database.execute(
+            "UPDATE building SET name = %s, address = %s WHERE building_id = 1",
+            (original["name"], original["address"]),
+        )

@@ -55,7 +55,8 @@ CREATE TABLE machine (
   CONSTRAINT chk_machine_cost CHECK (cost >= 0),
   CONSTRAINT chk_machine_duration CHECK (duration_min > 0),
   CONSTRAINT chk_machine_type CHECK (type IN ('washer', 'dryer')),
-  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'in_use', 'out_of_order'))
+  -- Set by the manager. "In use" is worked out from bookings, not stored.
+  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order'))
 );
 
 -- Store the reserved interval so changing a machine's duration preserves existing bookings.
@@ -168,7 +169,7 @@ INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) 
   (5,  1, 'dryer',  2.00, 45, 'available'),
   (6,  1, 'dryer',  2.00, 45, 'out_of_order'),
   (7,  2, 'washer', 3.00, 30, 'available'),
-  (8,  2, 'washer', 3.00, 30, 'in_use'),
+  (8,  2, 'washer', 3.00, 30, 'maintenance'),
   (9,  2, 'dryer',  2.25, 50, 'available'),
   (10, 2, 'dryer',  2.25, 50, 'available'),
   (11, 3, 'washer', 2.00, 40, 'available'),
@@ -286,6 +287,7 @@ COMMIT;
 --
 -- Available machines in a building:
 -- SELECT * FROM machine WHERE building_id = ? AND status = 'available';
+-- (A machine is "in use" while a booked reservation covers the current time.)
 --
 -- Does a requested slot overlap an existing booking? Zero means no conflict.
 -- SELECT COUNT(*) FROM booking

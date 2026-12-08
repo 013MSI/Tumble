@@ -216,9 +216,19 @@ def check_machine_building(tenant, machine):
         raise BookingError("Machine belongs to another building", 403)
 
 
+OUT_OF_SERVICE_MESSAGES = {
+    "out_of_order": "Machine is out of order",
+    "maintenance": "Machine is under maintenance",
+}
+
+
+def machine_out_of_service(machine):
+    return machine["status"] in OUT_OF_SERVICE_MESSAGES
+
+
 def check_machine_operational(machine):
-    if machine["status"] == "out_of_order":
-        raise BookingError("Machine is out of order", 409)
+    if machine_out_of_service(machine):
+        raise BookingError(OUT_OF_SERVICE_MESSAGES[machine["status"]], 409)
 
 
 def check_machine_pair(machine_ids, machines):
@@ -526,7 +536,7 @@ def query_machine_id(field, *, optional=False):
 
 
 def slot_available(cursor, machine_ids, machines, start_at, now):
-    if start_at <= now or any(machine["status"] == "out_of_order" for machine in machines.values()):
+    if start_at <= now or any(machine_out_of_service(machine) for machine in machines.values()):
         return False
     return not any(
         machine_slot_taken(cursor, machine_id, cycle_start, cycle_end)

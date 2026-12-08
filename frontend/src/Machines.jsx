@@ -7,8 +7,10 @@ import { ResidentHeader, ResidentNav } from './ResidentLayout'
 const statusLabels = {
   available: 'Ready',
   in_use: 'In use',
+  maintenance: 'Maintenance',
   out_of_order: 'Out of order',
 }
+const outOfService = new Set(['maintenance', 'out_of_order'])
 
 const reservationTime = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -111,7 +113,7 @@ function Machines() {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
           const hasCapacity = remainingCapacity === null || remainingCapacity > 0
           const canBook = !error && slotsVerified && machine.open_slot_count > 0 &&
-            hasCapacity && machine.status !== 'out_of_order'
+            hasCapacity && !outOfService.has(machine.status)
           return (
             <article className="machine-card" key={machine.machine_id}>
               <div className="machine-card-top">

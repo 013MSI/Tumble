@@ -1,4 +1,4 @@
-
+import re
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -9,14 +9,16 @@ if __package__:
     from .auth import current_account
     from .bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, parse_availability_starts, remaining_capacity, settle_bookings, utc_iso,
+        get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
+        settle_bookings, utc_iso,
     )
     from .db import get_db
 else:
     from auth import current_account
     from bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, parse_availability_starts, remaining_capacity, settle_bookings, utc_iso,
+        get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
+        settle_bookings, utc_iso,
     )
     from db import get_db
 
@@ -25,8 +27,85 @@ machines = Blueprint("machines", __name__, url_prefix="/api")
 buildings = Blueprint("buildings", __name__, url_prefix="/api")
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 REPORT_DAYS = 7
+MACHINE_COLUMNS = "machine_id, building_id, type, cost, duration_min, status"
+# What residents and managers see. in_use is never stored: it means a reservation covers the current time.
+MACHINE_STATUSES = ("available", "in_use", "maintenance", "out_of_order")
+# What a manager can set.
+SERVICE_STATUSES = ("available", "maintenance", "out_of_order")
+MACHINE_TYPES = ("washer", "dryer")
+MAX_MACHINE_COST = Decimal("9999.99")
+MAX_CYCLE_MINUTES = 240
+COST_PATTERN = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", re.ASCII)
 
 machines.register_error_handler(BookingError, booking_error)
+buildings.register_error_handler(BookingError, booking_error)
+
+
+def require_manager():
+    account = current_account()
+    if not account:
+        raise BookingError("Login required", 401)
+    if account["role"] != "manager":
+        raise BookingError("Manager access required", 403)
+    return account
+
+
+def json_object(message):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise BookingError(message, 400)
+    return data
+
+
+def read_building_details():
+    data = json_object("Invalid building details")
+    name = data.get("name", "")
+    address = data.get("address", "")
+    if not isinstance(name, str) or not isinstance(address, str):
+        raise BookingError("Invalid building details", 400)
+    name = name.strip()
+    address = address.strip()
+    if not name or not address or len(name) > 100 or len(address) > 255:
+        raise BookingError("Invalid building name or address", 400)
+    return name, address
+
+
+def parse_machine_cost(cost):
+    if type(cost) in (int, float):
+        cost = str(cost)
+    if not isinstance(cost, str) or COST_PATTERN.fullmatch(cost.strip()) is None:
+        raise BookingError(f"cost must be between 0.00 and {MAX_MACHINE_COST} with at most two decimal places", 400)
+    return Decimal(cost.strip())
+
+
+def read_machine_fields(*, partial):
+    """Validate a manager's machine fields. Unsupported values are rejected before they reach MySQL."""
+    data = json_object("Invalid machine details")
+    fields = {}
+
+    if "type" in data or not partial:
+        if data.get("type") not in MACHINE_TYPES:
+            raise BookingError("type must be washer or dryer", 400)
+        fields["type"] = data["type"]
+
+    if "cost" in data or not partial:
+        fields["cost"] = parse_machine_cost(data.get("cost"))
+
+    if "duration_min" in data or not partial:
+        duration = data.get("duration_min")
+        if type(duration) is not int or not 1 <= duration <= MAX_CYCLE_MINUTES:
+            raise BookingError(f"duration_min must be a whole number from 1 to {MAX_CYCLE_MINUTES}", 400)
+        fields["duration_min"] = duration
+
+    if "status" in data or not partial:
+        status = data.get("status", "available")
+        if status not in SERVICE_STATUSES:
+            raise BookingError("status must be available, maintenance, or out_of_order", 400)
+        fields["status"] = status
+
+    if not fields:
+        raise BookingError("Provide at least one of type, cost, duration_min, or status", 400)
+    return fields
 
 
 @health.route("/")
@@ -71,7 +150,7 @@ def building_machine_schedule(cursor, building_id, now):
 
 def count_building_open_slots(cursor, building_id, machines, starts, now):
     future_starts = {start for start in starts if start > now}
-    working_machines = [machine for machine in machines if machine["status"] != "out_of_order"]
+    working_machines = [machine for machine in machines if not machine_out_of_service(machine)]
     if not future_starts or not working_machines:
         return {}
 
@@ -109,6 +188,12 @@ def count_building_open_slots(cursor, building_id, machines, starts, now):
 
 def optional_utc_iso(value):
     return utc_iso(value) if value is not None else None
+
+
+def live_machine_status(machine):
+    if machine_out_of_service(machine):
+        return machine["status"]
+    return "in_use" if machine["active_booking_until"] is not None else "available"
 
 
 @machines.after_request
@@ -152,16 +237,13 @@ def list_machines():
         params.append(machine_type)
 
     status = request.args.get("status")
-    if status is not None:
-        if status not in ("available", "in_use", "out_of_order"):
-            return {"error": "status must be available, in_use, or out_of_order"}, 400
-        conditions.append("status = %s")
-        params.append(status)
+    if status is not None and status not in MACHINE_STATUSES:
+        return {"error": "status must be " + ", ".join(MACHINE_STATUSES[:-1]) + ", or " + MACHINE_STATUSES[-1]}, 400
 
     start_values = request.args.getlist("start_at")
     starts = parse_availability_starts(start_values) if start_values else None
 
-    query = "SELECT machine_id, building_id, type, cost, duration_min, status FROM machine"
+    query = "SELECT " + MACHINE_COLUMNS + " FROM machine"
     query += " WHERE " + " AND ".join(conditions)
     query += " ORDER BY machine_id"
 
@@ -179,6 +261,11 @@ def list_machines():
             machine["active_booking_until"] = optional_utc_iso(reservation.get("active_booking_until"))
             machine["next_booking_at"] = optional_utc_iso(reservation.get("next_booking_at"))
             machine["reservation_count"] = reservation.get("reservation_count", 0)
+            machine["service_status"] = machine["status"]
+            machine["status"] = live_machine_status(machine)
+
+        if status is not None:
+            rows = [machine for machine in rows if machine["status"] == status]
 
         if starts is not None:
             open_slots = count_building_open_slots(cursor, building_id, rows, starts, now)
@@ -208,22 +295,7 @@ def manager_buildings():
 
     with connection.cursor(dictionary=True) as cursor:
         if request.method == "POST":
-            data = request.get_json(silent=True)
-
-            if not isinstance(data, dict):
-                return {"error": "Invalid building details"}, 400
-
-            name = data.get("name", "")
-            address = data.get("address", "")
-
-            if not isinstance(name, str) or not isinstance(address, str):
-                return {"error": "Invalid building details"}, 400
-
-            name = name.strip()
-            address = address.strip()
-
-            if not name or not address or len(name) > 100 or len(address) > 255:
-                return {"error": "Invalid building name or address"}, 400
+            name, address = read_building_details()
 
             cursor.execute(
                 "INSERT INTO building (name, address) VALUES (%s, %s)",
@@ -314,6 +386,109 @@ def manage_building(building_id):
         connection.commit()
 
     return {"message": "Building updated successfully"}
+
+
+@buildings.put("/manager/buildings/<int:building_id>")
+def edit_building(building_id):
+    account = require_manager()
+    name, address = read_building_details()
+    connection = get_db()
+    with connection.cursor(dictionary=True) as cursor:
+        if not manager_has_building(cursor, account["id"], building_id):
+            raise BookingError("Building access denied", 403)
+        cursor.execute(
+            "UPDATE building SET name = %s, address = %s WHERE building_id = %s",
+            (name, address, building_id),
+        )
+        connection.commit()
+    return {"building_id": building_id, "name": name, "address": address}
+
+
+def managed_machine(cursor, manager_id, machine_id):
+    """Lock and return a machine in one of the manager's buildings."""
+    cursor.execute(
+        f"""
+        SELECT {", ".join("m." + column.strip() for column in MACHINE_COLUMNS.split(","))}
+        FROM machine AS m
+        JOIN manager_building AS mb ON mb.building_id = m.building_id
+        WHERE m.machine_id = %s AND mb.manager_id = %s
+        FOR UPDATE
+        """,
+        (machine_id, manager_id),
+    )
+    machine = cursor.fetchone()
+    if machine is None:
+        raise BookingError("Machine not found", 404)
+    return machine
+
+
+def upcoming_reservations(cursor, machine_id):
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS upcoming FROM booking
+        WHERE machine_id = %s AND status = 'booked' AND end_at > UTC_TIMESTAMP()
+        """,
+        (machine_id,),
+    )
+    return cursor.fetchone()["upcoming"]
+
+
+def machine_response(machine):
+    return {**machine, "cost": format(machine["cost"], ".2f")}
+
+
+def manager_transaction():
+    # End the read transaction left open by the account lookup before starting a fresh one.
+    get_db().commit()
+    return booking_transaction()
+
+
+@machines.post("/manager/machines")
+def add_machine():
+    account = require_manager()
+    fields = read_machine_fields(partial=False)
+    building_id = account["building_id"]
+    with manager_transaction() as cursor:
+        if not manager_has_building(cursor, account["id"], building_id):
+            raise BookingError("Building access denied", 403)
+        cursor.execute(
+            "INSERT INTO machine (building_id, type, cost, duration_min, status) VALUES (%s, %s, %s, %s, %s)",
+            (building_id, fields["type"], fields["cost"], fields["duration_min"], fields["status"]),
+        )
+        machine = {"machine_id": cursor.lastrowid, "building_id": building_id, **fields}
+    return machine_response(machine), 201
+
+
+@machines.patch("/manager/machines/<int:machine_id>")
+def edit_machine(machine_id):
+    account = require_manager()
+    fields = read_machine_fields(partial=True)
+    with manager_transaction() as cursor:
+        machine = managed_machine(cursor, account["id"], machine_id)
+        if fields.get("type", machine["type"]) != machine["type"] and upcoming_reservations(cursor, machine_id):
+            raise BookingError("This machine has upcoming reservations, so its type can't change", 409)
+        # Column names come from read_machine_fields, never from the request.
+        assignments = ", ".join(f"{column} = %s" for column in fields)
+        cursor.execute(
+            f"UPDATE machine SET {assignments} WHERE machine_id = %s",
+            (*fields.values(), machine_id),
+        )
+    return machine_response({**machine, **fields})
+
+
+@machines.delete("/manager/machines/<int:machine_id>")
+def remove_machine(machine_id):
+    account = require_manager()
+    with manager_transaction() as cursor:
+        managed_machine(cursor, account["id"], machine_id)
+        # Deleting a machine would cascade to its bookings and payments and change past reports.
+        cursor.execute("SELECT 1 FROM booking WHERE machine_id = %s LIMIT 1", (machine_id,))
+        if cursor.fetchone() is not None:
+            raise BookingError(
+                "This machine has booking history, so it can't be removed. Mark it Unavailable instead.", 409
+            )
+        cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
+    return {"machine_id": machine_id, "removed": True}
 
 
 def building_report_rows(cursor, building_id, start_date, end_date):

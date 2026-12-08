@@ -19,7 +19,8 @@ function machineLabel(type, id) {
 }
 
 function canChooseMachine(machine) {
-  return machine && machine.status !== 'out_of_order'
+  // "In use" machines can still be booked for a later time.
+  return machine && machine.status !== 'out_of_order' && machine.status !== 'maintenance'
 }
 
 function chooseMachines(catalog, machineId, dryerChoice) {
