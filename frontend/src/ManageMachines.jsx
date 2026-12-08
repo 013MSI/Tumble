@@ -1,26 +1,38 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
 import { useUser } from './UserContext'
-import { getMachines } from './api'
-import { subscribeToBookingUpdates } from './bookingUpdates'
+import { addMachine, deleteMachine, getMachines, updateMachine } from './api'
+import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 
 const scheduleDate = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 })
+
+// Live statuses from the API. "In use" comes from bookings; the rest are set here.
+const statusLabels = {
+  available: 'Available',
+  in_use: 'In use',
+  maintenance: 'Maintenance',
+  out_of_order: 'Unavailable',
+}
+
+const serviceStatusOptions = [
+  ['available', 'Available'],
+  ['maintenance', 'Maintenance'],
+  ['out_of_order', 'Unavailable'],
+]
 
 function catalogMachine(machine) {
   const type = machine.type === 'washer' ? 'Washer' : 'Dryer'
   return {
     id: machine.machine_id,
     name: type + ' ' + machine.machine_id,
-    type,
+    type: machine.type,
+    typeLabel: type,
     price: Number(machine.cost),
     cycleLength: machine.duration_min,
-    status: {
-      available: 'Available',
-      in_use: 'In use',
-      out_of_order: 'Unavailable',
-    }[machine.status],
+    status: machine.status,
+    serviceStatus: machine.service_status ?? machine.status,
     activeUntil: machine.active_booking_until,
     nextBooking: machine.next_booking_at,
     reservationCount: machine.reservation_count,
@@ -29,12 +41,13 @@ function catalogMachine(machine) {
 
 function MachineInventory({ buildingName }) {
   const [catalog, setCatalog] = useState(null)
-  const [previewChanges, setPreviewChanges] = useState(() => new Map())
   const [editor, setEditor] = useState(null)
+  const [editorError, setEditorError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  const [actionError, setActionError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [requestVersion, setRequestVersion] = useState(0)
-  const nextPreviewId = useRef(0)
 
   useEffect(() => {
     let active = true
@@ -63,89 +76,88 @@ function MachineInventory({ buildingName }) {
     }
   }, [requestVersion])
 
-  // Keep the preview editor's local changes while reservation data refreshes.
-  const machines = catalog ? [
-    ...catalog.flatMap((machine) => {
-      const change = previewChanges.get(machine.id)
-      return change === null ? [] : [{ ...machine, ...change }]
-    }),
-    ...[...previewChanges].flatMap(([id, change]) =>
-      typeof id === 'string' && change ? [{ id, ...change }] : []
-    ),
-  ] : []
+  const machines = catalog ?? []
   const reservationCount = machines.reduce((sum, machine) => sum + (machine.reservationCount ?? 0), 0)
-
-  const availableCount = machines.filter(
-    (machine) => machine.status === 'Available'
-  ).length
-
-  const inUseCount = machines.filter(
-    (machine) => machine.status === 'In use'
-  ).length
-
+  const availableCount = machines.filter((machine) => machine.status === 'available').length
+  const inUseCount = machines.filter((machine) => machine.status === 'in_use').length
   const unavailableCount = machines.filter(
-  (machine) =>
-    machine.status === 'Maintenance' ||
-    machine.status === 'Unavailable'
+    (machine) => machine.status === 'maintenance' || machine.status === 'out_of_order'
   ).length
+  const washerCount = machines.filter((machine) => machine.type === 'washer').length
+  const dryerCount = machines.filter((machine) => machine.type === 'dryer').length
 
-  const washerCount = machines.filter(
-    (machine) => machine.type === 'Washer'
-  ).length
-
-  const dryerCount = machines.filter(
-    (machine) => machine.type === 'Dryer'
-  ).length
+  function openEditor(values) {
+    setEditor(values)
+    setEditorError('')
+  }
 
   function openAddMachine() {
-    setEditor({
+    openEditor({
       id: null,
-      name: '',
-      type: 'Washer',
+      type: 'washer',
       price: '3.00',
       cycleLength: '45',
-      status: 'Available',
+      status: 'available',
     })
   }
 
   function openEditMachine(machine) {
-    setEditor({
-      ...machine,
+    openEditor({
+      id: machine.id,
+      name: machine.name,
+      type: machine.type,
       price: machine.price.toFixed(2),
       cycleLength: String(machine.cycleLength),
+      status: machine.serviceStatus,
     })
   }
 
-  function saveMachine(event) {
-    event.preventDefault()
+  function machineChanged(message) {
+    setNotice(message)
+    setActionError('')
+    setRequestVersion((version) => version + 1)
+    // Residents' open machine pages refresh too.
+    notifyBookingUpdate()
+  }
 
-    const updatedMachine = {
-      name: editor.name.trim(),
+  async function saveMachine(event) {
+    event.preventDefault()
+    const details = {
       type: editor.type,
-      price: Number(editor.price),
-      cycleLength: Number(editor.cycleLength),
+      cost: editor.price.trim(),
+      duration_min: Number(editor.cycleLength),
       status: editor.status,
     }
 
-    if (!updatedMachine.name) return
-
-    const id = editor.id ?? 'preview-' + ++nextPreviewId.current
-    setPreviewChanges((current) => new Map(current).set(id, updatedMachine))
-
-    setNotice('Machine updated in this frontend preview only.')
-    setEditor(null)
+    setSaving(true)
+    setEditorError('')
+    try {
+      if (editor.id === null) {
+        const added = await addMachine(details)
+        machineChanged(`${added.type === 'washer' ? 'Washer' : 'Dryer'} ${added.machine_id} added.`)
+      } else {
+        await updateMachine(editor.id, details)
+        machineChanged(`${editor.name} saved.`)
+      }
+      setEditor(null)
+    } catch (error) {
+      setEditorError(error.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
-  function removeMachine(machine) {
-    const confirmed = window.confirm(
-      `Remove ${machine.name} from this preview?`
-    )
+  async function removeMachine(machine) {
+    if (!window.confirm(`Remove ${machine.name}? This can't be undone.`)) return
 
-    if (!confirmed) return
-
-    setPreviewChanges((current) => new Map(current).set(machine.id, null))
-
-    setNotice('Machine removed from the frontend preview only.')
+    setNotice('')
+    setActionError('')
+    try {
+      await deleteMachine(machine.id)
+      machineChanged(`${machine.name} removed.`)
+    } catch (error) {
+      setActionError(error.message)
+    }
   }
 
   return (
@@ -224,14 +236,14 @@ function MachineInventory({ buildingName }) {
                   {machine.name}
                 </td>
 
-                <td>{machine.type}</td>
+                <td>{machine.typeLabel}</td>
 
                 <td>${machine.price.toFixed(2)}</td>
 
                 <td>{machine.cycleLength} min</td>
 
                 <td className="manager-machine-status">
-                  <div>{machine.status}</div>
+                  <div>{statusLabels[machine.status]}</div>
                   {machine.reservationCount > 0 && (
                     <div>
                       {machine.reservationCount} scheduled {machine.reservationCount === 1 ? 'reservation' : 'reservations'}
@@ -273,6 +285,11 @@ function MachineInventory({ buildingName }) {
           {notice}
         </p>
       )}
+      {actionError && (
+        <p className="manager-machine-notice" role="alert">
+          {actionError}
+        </p>
+      )}
 
       {editor && (
         <div className="manager-machine-overlay">
@@ -284,7 +301,7 @@ function MachineInventory({ buildingName }) {
           >
             <div className="manager-dialog-heading">
               <h2 id="machine-editor-title">
-                {editor.id === null ? 'Add machine' : 'Edit machine'}
+                {editor.id === null ? 'Add machine' : 'Edit ' + editor.name}
               </h2>
 
               <button
@@ -297,31 +314,10 @@ function MachineInventory({ buildingName }) {
               </button>
             </div>
 
-            <p>
-              Changes in this preview are not saved to the database.
-            </p>
-
             <form
               className="manager-machine-editor"
               onSubmit={saveMachine}
             >
-              <div className="manager-field">
-                <label htmlFor="machine-name">Machine name</label>
-                <input
-                  id="machine-name"
-                  type="text"
-                  value={editor.name}
-                  placeholder="Washer 03"
-                  onChange={(event) =>
-                    setEditor({
-                      ...editor,
-                      name: event.target.value,
-                    })
-                  }
-                  required
-                />
-              </div>
-
               <div className="manager-field">
                 <label htmlFor="machine-type">Type</label>
                 <select
@@ -334,8 +330,8 @@ function MachineInventory({ buildingName }) {
                     })
                   }
                 >
-                  <option value="Washer">Washer</option>
-                  <option value="Dryer">Dryer</option>
+                  <option value="washer">Washer</option>
+                  <option value="dryer">Dryer</option>
                 </select>
               </div>
 
@@ -346,6 +342,7 @@ function MachineInventory({ buildingName }) {
                     id="machine-price"
                     type="number"
                     min="0"
+                    max="9999.99"
                     step="0.01"
                     value={editor.price}
                     onChange={(event) =>
@@ -366,6 +363,7 @@ function MachineInventory({ buildingName }) {
                     id="machine-cycle"
                     type="number"
                     min="1"
+                    max="240"
                     step="1"
                     value={editor.cycleLength}
                     onChange={(event) =>
@@ -382,28 +380,31 @@ function MachineInventory({ buildingName }) {
               <div className="manager-field">
                 <label htmlFor="machine-status">Status</label>
                 <select
-                    id="machine-status"
-                    value={editor.status}
-                    onChange={(event) =>
-                      setEditor({
-                        ...editor,
-                        status: event.target.value,
+                  id="machine-status"
+                  value={editor.status}
+                  onChange={(event) =>
+                    setEditor({
+                      ...editor,
+                      status: event.target.value,
                     })
-                    }
+                  }
                 >
-                    <option value="Available">Available</option>
-                    <option value="In use">In use</option>
-                    <option value="Maintenance">Maintenance</option>
-                    <option value="Unavailable">Unavailable</option>
+                  {serviceStatusOptions.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               </div>
+              <p>Residents can't book a machine marked Maintenance or Unavailable. It shows as In use automatically while a reservation is running.</p>
+
+              {editorError && <p role="alert">{editorError}</p>}
 
               <div className="manager-form-actions">
                 <button
                   type="submit"
                   className="manager-primary-button"
+                  disabled={saving}
                 >
-                  Save machine
+                  {saving ? 'Saving…' : 'Save machine'}
                 </button>
 
                 <button

@@ -63,6 +63,19 @@ def current_bookings_upgrade_needed(cursor):
     return False
 
 
+def machine_status_upgrade_needed(cursor):
+    cursor.execute(
+        """
+        SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'chk_machine_status'
+        """
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("machine.chk_machine_status is missing.")
+    return "maintenance" not in row[0]
+
+
 def manager_links_missing(cursor):
     cursor.execute(
         """
@@ -97,6 +110,8 @@ def pending_migrations(cursor):
         raise RuntimeError("booking_cancellation must be a base table.")
     if current_bookings_upgrade_needed(cursor):
         migrations.append("migrate_current_bookings.sql")
+    if machine_status_upgrade_needed(cursor):
+        migrations.append("migrate_machine_maintenance.sql")
     return migrations
 
 

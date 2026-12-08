@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
-import { getManagerBuildings, getMe, removeBuilding, switchBuilding } from './api'
+import { getManagerBuildings, getMe, removeBuilding, switchBuilding, updateBuildingDetails } from './api'
 import { useUser } from './UserContext'
 
 function Buildings() {
@@ -12,6 +12,7 @@ function Buildings() {
   const [editing, setEditing] = useState(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [editError, setEditError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -36,57 +37,52 @@ function Buildings() {
 
 
 function startEdit(building) {
+  // Addresses are saved as "street, city, state postal code".
   const parts = building.address.split(',').map((part) => part.trim())
-
-  const fields = building.previewFields || {
-    address: parts.length === 3 ? parts[0] : building.address,
-    city: parts.length === 3 ? parts[1] : '',
-    state: parts.length === 3 ? parts[2] : '',
-    postalCode: '',
-  }
+  const [, state = '', postalCode = ''] = parts.length === 3
+    ? parts[2].match(/^(.*?)\s*(\d{5}(?:-\d{4})?)?$/)
+    : []
 
   setEditing({
     building_id: building.building_id,
     name: building.name,
-    ...fields,
+    address: parts.length === 3 ? parts[0] : building.address,
+    city: parts.length === 3 ? parts[1] : '',
+    state,
+    postalCode,
   })
-
+  setEditError('')
   setNotice('')
 }
 
-function saveEdit(event) {
+async function saveEdit(event) {
   event.preventDefault()
 
-  const previewFields = {
-    address: editing.address.trim(),
-    city: editing.city.trim(),
-    state: editing.state.trim(),
-    postalCode: editing.postalCode.trim(),
-  }
-
   const formattedAddress = [
-    previewFields.address,
-    previewFields.city,
-    [previewFields.state, previewFields.postalCode]
+    editing.address.trim(),
+    editing.city.trim(),
+    [editing.state.trim(), editing.postalCode.trim()]
       .filter(Boolean)
       .join(' '),
   ].filter(Boolean).join(', ')
 
-  setBuildings((current) =>
-    current.map((building) =>
-      building.building_id === editing.building_id
-        ? {
-            ...building,
-            name: editing.name.trim(),
-            address: formattedAddress,
-            previewFields,
-          }
-        : building
-    )
-  )
-
-  setEditing(null)
-  setNotice('Changes applied to this preview only.')
+  setBusy(true)
+  setEditError('')
+  try {
+    await updateBuildingDetails(editing.building_id, {
+      name: editing.name.trim(),
+      address: formattedAddress,
+    })
+    const [registered, account] = await Promise.all([getManagerBuildings(), getMe()])
+    setBuildings(registered)
+    setUser(account)
+    setEditing(null)
+    setNotice('Building saved.')
+  } catch (error) {
+    setEditError(error.message)
+  } finally {
+    setBusy(false)
+  }
 }
 
   async function updateBuilding(building, action, message) {
@@ -194,10 +190,6 @@ function saveEdit(event) {
         </button>
       </div>
 
-      <p>
-        Preview only. Changes are not saved to the database.
-      </p>
-
       <form
         className="manager-machine-editor"
         onSubmit={saveEdit}
@@ -296,12 +288,15 @@ function saveEdit(event) {
          </div>
 
 
+        {editError && <p role="alert">{editError}</p>}
+
         <div className="manager-form-actions">
           <button
             type="submit"
             className="manager-primary-button"
+            disabled={busy}
           >
-            Save changes
+            {busy ? 'Saving…' : 'Save changes'}
           </button>
 
           <button
