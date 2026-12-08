@@ -8,7 +8,10 @@ Booking times are set relative to the database clock (UTC_TIMESTAMP()) with marg
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Barrier
 from uuid import uuid4
 
 import mysql.connector
@@ -126,6 +129,15 @@ def check_in(client, booking_id):
     return client.post(f"/api/resident/bookings/{booking_id}/check-in")
 
 
+def checkout(client, machine_id, start_at):
+    return client.post("/api/checkout", json={
+        "checkout_id": str(uuid4()),
+        "machine_id": machine_id,
+        "start_at": start_at.isoformat(timespec="seconds"),
+        "expected_total": "2.50",
+    })
+
+
 # --- access -------------------------------------------------------------------------------------
 
 
@@ -192,16 +204,33 @@ def test_can_check_in_within_five_minutes_after_the_start_time(database, start_i
     assert booking["status"] == "booked" and booking["checked_in_at"] is not None
     assert booking["can_check_in"] is False
 
-    # The cycle countdown is the reserved duration (35 minutes) counted from the check-in.
-    database.execute(
-        "SELECT TIMESTAMPDIFF(SECOND, checked_in_at, cycle_ends_at) AS cycle_seconds, "
-        "ABS(TIMESTAMPDIFF(SECOND, checked_in_at, UTC_TIMESTAMP())) AS since_check_in "
-        "FROM booking WHERE booking_id = %s",
-        (booking_id,),
-    )
-    row = database.fetchone()
-    assert row["cycle_seconds"] == 35 * 60
-    assert row["since_check_in"] <= 5
+    assert booking["start_at"] < booking["checked_in_at"] < booking["end_at"]
+    assert booking["cycle_ends_at"] == booking["end_at"]
+    row = stored(database, booking_id)
+    assert row["cycle_ends_at"] == row["end_at"]
+
+
+def test_late_check_in_preserves_an_already_reserved_adjacent_slot(database):
+    booking_id = add_booking(database, start_in=-2 * MINUTE)
+    reserved_end = stored(database, booking_id)["end_at"].replace(tzinfo=timezone.utc)
+    next_booking = checkout(resident(3), 1, reserved_end)
+    assert next_booking.status_code == 201
+
+    result = check_in(resident(), booking_id)
+    assert result.status_code == 200
+    assert result.json["booking"]["cycle_ends_at"] == next_booking.json["bookings"][0]["start_at"]
+    assert stored(database, booking_id)["end_at"] == reserved_end.replace(tzinfo=None)
+
+
+def test_check_in_cannot_start_after_a_short_reservation_has_ended(database):
+    booking_id = add_booking(database, start_in=-2 * MINUTE, minutes=1)
+    client = resident()
+    booking = listed(client)[booking_id]
+    assert booking["check_in_closes_at"] == booking["end_at"]
+    assert booking["status"] == "forfeited"
+    assert booking["can_check_in"] is False
+    assert check_in(client, booking_id).status_code == 409
+    assert stored(database, booking_id)["checked_in_at"] is None
 
 
 def test_check_in_is_idempotent(database):
@@ -257,24 +286,95 @@ def test_late_check_in_attempt_forfeits_instead_of_rolling_back(database):
     assert stored(database, booking_id)["status"] == "forfeited"
 
 
-def test_forfeiting_releases_the_machine(database):
+def test_demo_booking_releases_a_no_show_after_the_window(database, monkeypatch):
     demo = app.test_client()
-    app.config["TUMBLE_BOOKING_DEMO"] = True
-    try:
-        add_booking(database, start_in=-6 * MINUTE, tenant_id=3, machine_id=2)  # runs until about 29 min from now
-        from datetime import datetime, timedelta, timezone
+    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", True)
+    booking_id = add_booking(database, start_in=-2 * MINUTE, tenant_id=3, machine_id=2)
+    retry_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    body = {"machine_id": 2, "start_at": retry_at.isoformat(timespec="seconds")}
+    headers = {"X-Tenant-ID": "2"}
 
-        retry_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(timespec="seconds")
-        body = {"machine_id": 2, "start_at": retry_at}
-        headers = {"X-Tenant-ID": "2"}
+    blocked = demo.post("/api/bookings", json=body, headers=headers)
+    assert blocked.status_code == 409
+    assert "already booked" in blocked.json["error"]
+    assert stored(database, booking_id)["status"] == "booked"
 
-        blocked = demo.post("/api/bookings", json=body, headers=headers)
-        assert blocked.status_code == 409 and "already booked" in blocked.json["error"]
+    database.execute(
+        "UPDATE booking SET start_at = UTC_TIMESTAMP() - INTERVAL 6 MINUTE WHERE booking_id = %s",
+        (booking_id,),
+    )
+    assert demo.post("/api/bookings", json=body, headers=headers).status_code == 201
+    assert stored(database, booking_id)["status"] == "forfeited"
 
-        listed(resident(3))  # settles the other resident's overdue booking
-        assert demo.post("/api/bookings", json=body, headers=headers).status_code == 201
-    finally:
-        app.config["TUMBLE_BOOKING_DEMO"] = False
+
+@pytest.mark.parametrize("path", ["/api/resident/availability", "/api/machines"])
+def test_other_resident_can_see_a_no_show_slot_open(database, path):
+    booking_id = add_booking(database, start_in=-6 * MINUTE, tenant_id=3, machine_id=2)
+    retry_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    other = resident()
+
+    response = other.get(path, query_string={
+        "machine_id": 2, "start_at": retry_at.isoformat(timespec="seconds"),
+    })
+    assert response.status_code == 200
+    if path == "/api/resident/availability":
+        assert response.json["slots"][0]["available"] is True
+    else:
+        machine = next(item for item in response.json["machines"] if item["machine_id"] == 2)
+        assert machine["open_slot_count"] == 1
+        assert machine["active_booking_until"] is None
+    assert stored(database, booking_id)["status"] == "forfeited"
+
+
+def test_checkout_releases_a_no_show_without_a_prior_read(database):
+    booking_id = add_booking(database, start_in=-6 * MINUTE, tenant_id=3, machine_id=2)
+    retry_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    ready = Barrier(2, timeout=5)
+
+    def try_checkout(tenant_id):
+        client = resident(tenant_id)
+        ready.wait()
+        return checkout(client, 2, retry_at)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        responses = list(workers.map(try_checkout, (2, 3)))
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert stored(database, booking_id)["status"] == "forfeited"
+    history = resident(3).get("/api/resident/history").json["bookings"]
+    forfeited = next(item for item in history if item["booking_id"] == booking_id)
+    assert forfeited["status"] == "forfeited"
+    assert forfeited["payment"]["status"] == "paid"
+
+
+def test_checkout_keeps_an_active_check_in_reserved_after_the_window(database):
+    booking_id = add_booking(database, start_in=-7 * MINUTE, tenant_id=3, checked_in_ago=5 * MINUTE)
+    retry_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    result = checkout(resident(), 1, retry_at)
+    assert result.status_code == 409
+    assert "already booked" in result.json["error"]
+    assert stored(database, booking_id)["status"] == "booked"
+
+
+def test_no_shows_restore_booking_capacity(database):
+    missed = [add_booking(database, start_in=-6 * MINUTE, machine_id=machine) for machine in (1, 2, 3)]
+    own_catalog = resident().get("/api/machines")
+    assert own_catalog.status_code == 200
+    assert own_catalog.json["remaining_capacity"] == 3
+    assert all(stored(database, booking_id)["status"] == "forfeited" for booking_id in missed)
+
+
+def test_history_settles_no_shows_and_cycles_at_the_reserved_end(database):
+    missed = add_booking(database, start_in=-6 * MINUTE)
+    # The old timer still has two minutes left even though the reservation has ended.
+    finished = add_booking(database, start_in=-36 * MINUTE, machine_id=2, checked_in_ago=33 * MINUTE)
+    response = resident().get("/api/resident/history")
+    assert response.status_code == 200
+    assert {item["booking_id"]: item["status"] for item in response.json["bookings"]} == {
+        missed: "forfeited", finished: "completed",
+    }
+    assert stored(database, missed)["status"] == "forfeited"
+    assert stored(database, finished)["status"] == "completed"
 
 
 def test_a_checked_in_booking_can_no_longer_be_cancelled(database):
@@ -302,16 +402,9 @@ def test_a_forfeited_booking_cannot_be_cancelled_or_refunded(database):
 
 def test_works_with_a_booking_made_through_checkout(database):
     """A real /api/checkout booking is paid, appears in the list, and can be checked in once it starts."""
-    from datetime import datetime, timedelta, timezone
-
     client = resident()
     start_at = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0)
-    receipt = client.post("/api/checkout", json={
-        "checkout_id": str(uuid4()),
-        "machine_id": 1,
-        "start_at": start_at.isoformat().replace("+00:00", "Z"),
-        "expected_total": "2.50",
-    })
+    receipt = checkout(client, 1, start_at)
     assert receipt.status_code == 201
     booking_id = receipt.json["bookings"][0]["booking_id"]
 
@@ -332,17 +425,12 @@ def test_works_with_a_booking_made_through_checkout(database):
 # --- cycle countdown and completion -------------------------------------------------------------
 
 
-def test_running_cycle_reports_when_it_ends(database):
+def test_existing_running_cycle_cannot_display_time_past_its_reservation(database):
     booking_id = add_booking(database, start_in=-2 * MINUTE, checked_in_ago=90)
     booking = listed(resident())[booking_id]
     assert booking["status"] == "booked"
     assert booking["checked_in_at"] is not None
-    # 35 minute cycle, checked in 90 seconds ago.
-    from datetime import datetime
-
-    server_now = datetime.fromisoformat(booking["checked_in_at"].rstrip("Z")).timestamp()
-    remaining = datetime.fromisoformat(booking["cycle_ends_at"].rstrip("Z")).timestamp() - server_now
-    assert remaining == 35 * 60
+    assert booking["cycle_ends_at"] == booking["end_at"]
 
 
 def test_finished_cycle_becomes_completed_and_persists(database):

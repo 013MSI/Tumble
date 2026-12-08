@@ -25,7 +25,7 @@ export function getPhase(booking, nowMs) {
 
   const opensAt = Date.parse(booking.check_in_opens_at)
   const closesAt = Date.parse(booking.check_in_closes_at)
-  if (nowMs > closesAt) return { phase: 'forfeited' }
+  if (nowMs > closesAt || nowMs >= Date.parse(booking.end_at)) return { phase: 'forfeited' }
   if (nowMs >= opensAt) return { phase: 'check_in_open', closesInMs: closesAt - nowMs }
   return { phase: 'upcoming', opensInMs: opensAt - nowMs }
 }
