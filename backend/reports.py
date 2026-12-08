@@ -136,6 +136,7 @@ def add_activity(totals, row):
         totals[field] += int(row[field] or 0)
     totals["payments"] += row["payments"] or 0
     totals["refunds"] += row["refunds"] or 0
+    return totals
 
 
 def split_revenue(totals):
@@ -146,11 +147,16 @@ def split_revenue(totals):
     return totals
 
 
+def add_totals(totals, part):
+    for field in COUNT_FIELDS + MONEY_FIELDS:
+        totals[field] += part[field]
+    return totals
+
+
 def sum_totals(parts):
     totals = empty_totals()
     for part in parts:
-        for field in COUNT_FIELDS + MONEY_FIELDS:
-            totals[field] += part[field]
+        add_totals(totals, part)
     return totals
 
 
@@ -184,18 +190,21 @@ def manager_report():
     days = (end_date - start_date).days + 1
     daily = {start_date + timedelta(days=offset): empty_totals() for offset in range(days)}
     per_machine = {machine["machine_id"]: empty_totals() for machine in machines}
+    # The commission is rounded once, for each machine on each day. Every other figure (machine,
+    # building, daily and overall totals) adds up those rounded amounts, so they always agree.
     for row in rows:
-        if row["machine_id"] in per_machine:
-            add_activity(per_machine[row["machine_id"]], row)
-        add_activity(daily[row["paid_date"]], row)
+        if row["machine_id"] not in per_machine:
+            continue
+        part = split_revenue(add_activity(empty_totals(), row))
+        add_totals(per_machine[row["machine_id"]], part)
+        add_totals(daily[row["paid_date"]], part)
 
-    # The commission is worked out per machine; building and overall totals add those up.
     machines_by_building = {building_id: [] for building_id in building_ids}
     for machine in machines:
         machines_by_building[machine["building_id"]].append({
             "machine_id": machine["machine_id"],
             "machine_type": machine["type"],
-            **formatted(split_revenue(per_machine[machine["machine_id"]])),
+            **formatted(per_machine[machine["machine_id"]]),
         })
 
     building_reports = []
@@ -218,7 +227,7 @@ def manager_report():
         "buildings": building_reports,
         "totals": formatted(sum_totals(per_machine.values())),
         "daily": [
-            {"date": day.isoformat(), **formatted(split_revenue(totals))}
+            {"date": day.isoformat(), **formatted(totals)}
             for day, totals in daily.items()
         ],
     }

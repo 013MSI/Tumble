@@ -1538,3 +1538,45 @@ def test_manager_edits_building_details(database, machine_manager):
             "UPDATE building SET name = %s, address = %s WHERE building_id = 1",
             (original["name"], original["address"]),
         )
+
+
+def test_report_commission_totals_match_the_daily_breakdown(database):
+    # Two 3-cent payments on one day, on different machines: 20% of each rounds to 1 cent (2 cents in all),
+    # but 20% of the day's 6 cents rounds to 1 cent. Every figure must add up the per-machine amounts.
+    database.execute(
+        "INSERT INTO manager (building_id, name, email, password_hash) VALUES (1, 'Rounding Manager', %s, 'unused')",
+        (f"rounding-{uuid4().hex}@report.test",),
+    )
+    manager_id = database.lastrowid
+    database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)", (manager_id,))
+    try:
+        for machine_id in (1, 2):
+            database.execute(
+                """
+                INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+                VALUES (2, %s, UTC_TIMESTAMP() - INTERVAL 2 HOUR, UTC_TIMESTAMP() - INTERVAL 1 HOUR, 'completed')
+                """,
+                (machine_id,),
+            )
+            database.execute(
+                "INSERT INTO payment (booking_id, amount, payment_status, paid_at) "
+                "VALUES (%s, 0.03, 'paid', UTC_TIMESTAMP())",
+                (database.lastrowid,),
+            )
+
+        report = signed_in_client(role="manager", account_id=manager_id).get("/api/manager/reports").json
+        machines = report["buildings"][0]["machines"]
+
+        def total(rows, field):
+            return sum(Decimal(row[field]) for row in rows)
+
+        for field in ("tumble_commission", "building_share", "revenue"):
+            overall = Decimal(report["totals"][field])
+            assert total(report["daily"], field) == overall, field
+            assert total(machines, field) == overall, field
+            assert Decimal(report["buildings"][0]["totals"][field]) == overall, field
+        assert report["totals"]["tumble_commission"] == "0.02"
+        assert report["totals"]["building_share"] == "0.04"
+        assert report["daily"][-1]["tumble_commission"] == "0.02"
+    finally:
+        database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
