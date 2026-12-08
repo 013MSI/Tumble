@@ -1,6 +1,5 @@
 import re
 from collections import defaultdict
-from datetime import timedelta
 from decimal import Decimal
 
 from flask import Blueprint, request
@@ -26,7 +25,6 @@ health = Blueprint("health", __name__)
 machines = Blueprint("machines", __name__, url_prefix="/api")
 buildings = Blueprint("buildings", __name__, url_prefix="/api")
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-REPORT_DAYS = 7
 MACHINE_COLUMNS = "machine_id, building_id, type, cost, duration_min, status"
 # What residents and managers see. in_use is never stored: it means a reservation covers the current time.
 MACHINE_STATUSES = ("available", "in_use", "maintenance", "out_of_order")
@@ -489,77 +487,3 @@ def remove_machine(machine_id):
             )
         cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
     return {"machine_id": machine_id, "removed": True}
-
-
-def building_report_rows(cursor, building_id, start_date, end_date):
-    cursor.execute(
-        """
-        SELECT m.machine_id, m.type AS machine_type, DATE(p.paid_at) AS paid_date,
-               COUNT(CASE
-                   WHEN p.payment_id IS NOT NULL AND b.status <> 'cancelled'
-                        AND p.payment_status = 'paid' THEN p.payment_id
-                   ELSE NULL END) AS booking_count,
-               COALESCE(SUM(CASE
-                   WHEN p.payment_id IS NULL THEN 0
-                   WHEN b.status <> 'cancelled' AND p.payment_status = 'paid'
-                       THEN p.amount - p.dev_revenue
-                   WHEN b.status = 'cancelled' AND c.booking_id IS NOT NULL
-                        AND p.payment_status IN ('paid', 'refunded')
-                       THEN CASE WHEN p.amount > 0 THEN
-                           (p.amount - c.refund_amount)
-                           - ROUND(p.dev_revenue *
-                               (p.amount - c.refund_amount) / p.amount, 2)
-                           ELSE 0 END
-                   ELSE 0 END), 0) AS net_revenue
-        FROM machine AS m
-        LEFT JOIN booking AS b ON b.machine_id = m.machine_id
-        LEFT JOIN payment AS p ON p.booking_id = b.booking_id
-               AND p.paid_at >= %s AND p.paid_at < %s
-        LEFT JOIN booking_cancellation AS c ON c.booking_id = b.booking_id
-        WHERE m.building_id = %s
-        GROUP BY m.machine_id, m.type, DATE(p.paid_at)
-        ORDER BY m.machine_id, DATE(p.paid_at)
-        """,
-        (start_date, end_date + timedelta(days=1), building_id),
-    )
-    return cursor.fetchall()
-
-@buildings.get("/manager/reports")
-def manager_reports():
-    account = current_account()
-    if not account:
-        return {"error": "Login required"}, 401, NO_STORE_HEADERS
-    if account["role"] != "manager":
-        return {"error": "Manager access required"}, 403, NO_STORE_HEADERS
-
-    building_id = account["building_id"]
-    with get_db().cursor(dictionary=True) as cursor:
-        if not manager_has_building(cursor, account["id"], building_id):
-            return {"error": "Building access denied"}, 403, NO_STORE_HEADERS
-        today = database_now(cursor).date()
-        start_date = today - timedelta(days=REPORT_DAYS - 1)
-        rows = building_report_rows(cursor, building_id, start_date, today)
-
-    daily_revenue = {start_date + timedelta(days=day): Decimal("0.00") for day in range(REPORT_DAYS)}
-    machine_bookings = {}
-    for row in rows:
-        machine = machine_bookings.setdefault(row["machine_id"], {
-            "machine_id": row["machine_id"],
-            "machine_type": row["machine_type"],
-            "count": 0,
-        })
-        machine["count"] += row["booking_count"]
-        if row["paid_date"] is not None:
-            daily_revenue[row["paid_date"]] += row["net_revenue"]
-
-    return {
-        "building_name": account["building_name"],
-        "period": {"start_date": start_date.isoformat(), "end_date": today.isoformat()},
-        "total_bookings": sum(machine["count"] for machine in machine_bookings.values()),
-        "net_revenue": format(sum(daily_revenue.values()), ".2f"),
-        "machine_bookings": list(machine_bookings.values()),
-        "daily_revenue": [
-            {"date": date.isoformat(), "net_revenue": format(amount, ".2f")}
-            for date, amount in daily_revenue.items()
-        ],
-    }, 200, NO_STORE_HEADERS

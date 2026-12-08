@@ -2420,11 +2420,49 @@ a.machines-nav-item:hover {
   white-space: nowrap;
 }
 
+.report-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-top: 24px;
+}
+
+.report-filters .manager-field {
+  min-width: 160px;
+}
+
+.report-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .report-metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
   gap: 16px;
-  margin-top: 28px;
+  margin-top: 24px;
+}
+
+.report-table-card {
+  margin-top: 16px;
+}
+
+.report-table-card h2 {
+  margin-bottom: 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.report-machine-table tfoot th,
+.report-machine-table tfoot td {
+  border-top: 1px solid var(--color-border);
+  font-weight: 600;
+}
+
+.report-machine-table tbody th {
+  text-align: left;
 }
 
 .report-metric-card {
@@ -2626,6 +2664,10 @@ a.machines-nav-item:hover {
   .manager-registration-grid,
   .report-charts {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .manager-setup-panel {

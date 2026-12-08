@@ -391,7 +391,7 @@ def test_seed_payments_match_machine_price_and_booking_status(db):
     )
     for row in db.fetchall():
         assert row["amount"] == row["cost"]
-        assert row["dev_revenue"] == (row["cost"] * Decimal("0.10")).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        assert row["dev_revenue"] == (row["cost"] * Decimal("0.20")).quantize(Decimal("0.01"), ROUND_HALF_UP)
         if row["status"] == "cancelled":
             assert row["payment_status"] == "refunded"
         elif row["status"] == "completed":

@@ -1,6 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
@@ -376,7 +377,8 @@ def test_checkout_pays_for_machine_and_optional_dryer(database, future_start, dr
         assert stored["status"] == "booked"
         assert stored["payment_id"] == booking["payment_id"]
         assert format(stored["amount"], ".2f") == amount
-        assert stored["dev_revenue"] == 0
+        # Tumble's 20% commission is recorded with the payment.
+        assert format(stored["dev_revenue"], ".2f") == format(Decimal(amount) * Decimal("0.20"), ".2f")
         assert stored["payment_status"] == "paid"
         assert stored["paid_at"] is not None
 
@@ -800,8 +802,6 @@ def test_manager_report_uses_paid_noncancelled_cycles_in_the_active_building(dat
     resident = signed_in_client()
     checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
     assert checkout.status_code == 201
-    washer_payment = checkout.json["bookings"][0]["payment_id"]
-    database.execute("UPDATE payment SET dev_revenue = 0.25 WHERE payment_id = %s", (washer_payment,))
 
     database.execute(
         """
@@ -831,35 +831,74 @@ def test_manager_report_uses_paid_noncancelled_cycles_in_the_active_building(dat
 
     assert app.test_client().get("/api/manager/reports").status_code == 401
     assert resident.get("/api/manager/reports").status_code == 403
-    assert signed_in_client(role="manager", account_id=102).get("/api/manager/reports").status_code == 403
+    unassigned = signed_in_client(role="manager", account_id=102).get("/api/manager/reports")
+    assert unassigned.status_code == 200
+    assert unassigned.json["buildings"] == []
+    assert unassigned.json["totals"]["revenue"] == "0.00"
 
     manager = signed_in_client(role="manager", account_id=101)
     response = manager.get("/api/manager/reports")
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
     report = response.json
-    assert report["building_name"] == "Booking Test Building"
-    assert report["total_bookings"] == 2
-    assert report["net_revenue"] == "4.25"
-    assert [row["machine_id"] for row in report["machine_bookings"]] == [1, 2, 3, 4]
-    assert [row["count"] for row in report["machine_bookings"]] == [1, 0, 1, 0]
-    assert len(report["daily_revenue"]) == 7
-    assert report["daily_revenue"][0]["date"] == report["period"]["start_date"]
-    assert report["daily_revenue"][-1] == {"date": report["period"]["end_date"], "net_revenue": "4.25"}
-    assert all(row["net_revenue"] == "0.00" for row in report["daily_revenue"][:-1])
+
+    # All of the manager's buildings by default, over the last 7 days.
+    assert report["building_id"] is None
+    assert report["commission_rate"] == "0.20"
+    assert [building["name"] for building in report["buildings"]] == ["Booking Test Building", "Other Test Building"]
+    assert report["totals"] == {
+        "paid_bookings": 3, "cancelled_bookings": 1, "booked_minutes": 35 + 45 + 30,
+        "payments": "7.50", "refunds": "0.00", "revenue": "7.50",
+        "tumble_commission": "1.50", "building_share": "6.00",
+    }
+    first, second = report["buildings"]
+    machines = {row["machine_id"]: row for row in first["machines"]}
+    assert list(machines) == [1, 2, 3, 4]
+    assert [machines[machine_id]["paid_bookings"] for machine_id in machines] == [1, 0, 1, 0]
+    assert (machines[1]["revenue"], machines[1]["tumble_commission"], machines[1]["building_share"]) == (
+        "2.50", "0.50", "2.00")
+    assert (machines[3]["revenue"], machines[3]["tumble_commission"], machines[3]["building_share"]) == (
+        "2.00", "0.40", "1.60")
+    # A cancelled booking with no refund record is not counted as revenue.
+    assert machines[2]["cancelled_bookings"] == 1 and machines[2]["revenue"] == "0.00"
+    assert first["totals"]["building_share"] == "3.60"
+    assert second["totals"]["revenue"] == "3.00"
+    assert [row["machine_id"] for row in second["machines"]] == [5]
+    assert len(report["daily"]) == 7
+    assert report["daily"][0]["date"] == report["period"]["start_date"]
+    assert report["daily"][-1]["date"] == report["period"]["end_date"]
+    assert report["daily"][-1]["revenue"] == "7.50"
+    assert all(row["revenue"] == "0.00" for row in report["daily"][:-1])
+
+    # A wider date range picks up the older payment.
+    start = (datetime.fromisoformat(report["period"]["end_date"]) - timedelta(days=9)).date().isoformat()
+    wider = manager.get("/api/manager/reports", query_string={"start_date": start}).json
+    assert len(wider["daily"]) == 10
+    assert wider["totals"]["revenue"] == "15.50"
+
+    # One building only.
+    other_only = manager.get("/api/manager/reports", query_string={"building_id": 2}).json
+    assert other_only["building_id"] == 2
+    assert [building["building_id"] for building in other_only["buildings"]] == [2]
+    assert other_only["totals"]["revenue"] == "3.00"
+    assert other_only["totals"]["tumble_commission"] == "0.60"
+    assert signed_in_client(role="manager", account_id=102).get(
+        "/api/manager/reports", query_string={"building_id": 1}).status_code == 403
+
+    for query in (
+        {"building_id": "x"}, {"start_date": "2026-13-01"}, {"end_date": "tomorrow"},
+        {"start_date": "2026-12-02", "end_date": "2026-12-01"},
+        {"start_date": "2025-01-01", "end_date": "2026-12-01"},
+    ):
+        assert manager.get("/api/manager/reports", query_string=query).status_code == 400, query
 
     assert cancel_resident_booking(resident, checkout.json["bookings"][0]["booking_id"]).status_code == 200
-    report_after_cancel = manager.get("/api/manager/reports").json
-    assert report_after_cancel["total_bookings"] == 0
-    assert report_after_cancel["net_revenue"] == "0.00"
-    assert all(row["net_revenue"] == "0.00" for row in report_after_cancel["daily_revenue"])
-
-    assert manager.patch("/api/manager/buildings/2").status_code == 200
-    switched = manager.get("/api/manager/reports").json
-    assert switched["building_name"] == "Other Test Building"
-    assert switched["total_bookings"] == 1
-    assert switched["net_revenue"] == "3.00"
-    assert [row["machine_id"] for row in switched["machine_bookings"]] == [5]
+    after_cancel = manager.get("/api/manager/reports", query_string={"building_id": 1}).json
+    assert after_cancel["totals"]["paid_bookings"] == 0
+    assert after_cancel["totals"]["cancelled_bookings"] == 3
+    assert after_cancel["totals"]["payments"] == "4.50"
+    assert after_cancel["totals"]["refunds"] == "4.50"
+    assert after_cancel["totals"]["revenue"] == "0.00"
 
 
 def test_unlimited_demo_and_catalog_track_openings_for_each_machine(database, future_start, monkeypatch):
@@ -1296,8 +1335,12 @@ def test_report_retains_partial_and_zero_refund_revenue(database, future_start):
     ).status_code == 200
     report = manager.get("/api/manager/reports")
     assert report.status_code == 200
-    assert report.json["total_bookings"] == 0
-    assert report.json["net_revenue"] == "1.25"
+    assert report.json["totals"]["paid_bookings"] == 0
+    assert report.json["totals"]["payments"] == "2.50"
+    assert report.json["totals"]["refunds"] == "1.25"
+    assert report.json["totals"]["revenue"] == "1.25"
+    assert report.json["totals"]["tumble_commission"] == "0.25"
+    assert report.json["totals"]["building_share"] == "1.00"
 
     # Cancel a different, paid $2.50 booking only 30m before: retain all $2.50.
     later = future_start + timedelta(days=1)
@@ -1317,8 +1360,10 @@ def test_report_retains_partial_and_zero_refund_revenue(database, future_start):
     ).status_code == 200
     updated_report = manager.get("/api/manager/reports")
     assert updated_report.status_code == 200
-    assert updated_report.json["total_bookings"] == 0
-    assert updated_report.json["net_revenue"] == "3.75"
+    assert updated_report.json["totals"]["paid_bookings"] == 0
+    assert updated_report.json["totals"]["revenue"] == "3.75"
+    assert updated_report.json["totals"]["tumble_commission"] == "0.75"
+    assert updated_report.json["totals"]["building_share"] == "3.00"
 
 
 # Issues #40 and #44: manager machine changes persist and machine status follows bookings.
@@ -1493,3 +1538,45 @@ def test_manager_edits_building_details(database, machine_manager):
             "UPDATE building SET name = %s, address = %s WHERE building_id = 1",
             (original["name"], original["address"]),
         )
+
+
+def test_report_commission_totals_match_the_daily_breakdown(database):
+    # Two 3-cent payments on one day, on different machines: 20% of each rounds to 1 cent (2 cents in all),
+    # but 20% of the day's 6 cents rounds to 1 cent. Every figure must add up the per-machine amounts.
+    database.execute(
+        "INSERT INTO manager (building_id, name, email, password_hash) VALUES (1, 'Rounding Manager', %s, 'unused')",
+        (f"rounding-{uuid4().hex}@report.test",),
+    )
+    manager_id = database.lastrowid
+    database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)", (manager_id,))
+    try:
+        for machine_id in (1, 2):
+            database.execute(
+                """
+                INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status)
+                VALUES (2, %s, UTC_TIMESTAMP() - INTERVAL 2 HOUR, UTC_TIMESTAMP() - INTERVAL 1 HOUR, 'completed')
+                """,
+                (machine_id,),
+            )
+            database.execute(
+                "INSERT INTO payment (booking_id, amount, payment_status, paid_at) "
+                "VALUES (%s, 0.03, 'paid', UTC_TIMESTAMP())",
+                (database.lastrowid,),
+            )
+
+        report = signed_in_client(role="manager", account_id=manager_id).get("/api/manager/reports").json
+        machines = report["buildings"][0]["machines"]
+
+        def total(rows, field):
+            return sum(Decimal(row[field]) for row in rows)
+
+        for field in ("tumble_commission", "building_share", "revenue"):
+            overall = Decimal(report["totals"][field])
+            assert total(report["daily"], field) == overall, field
+            assert total(machines, field) == overall, field
+            assert Decimal(report["buildings"][0]["totals"][field]) == overall, field
+        assert report["totals"]["tumble_commission"] == "0.02"
+        assert report["totals"]["building_share"] == "0.04"
+        assert report["daily"][-1]["tumble_commission"] == "0.02"
+    finally:
+        database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
