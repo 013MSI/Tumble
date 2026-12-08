@@ -5,13 +5,13 @@ import { notifyBookingUpdate } from './bookingUpdates'
 // stay on the page's own origin. Set VITE_API_URL to call another server.
 const API_URL = import.meta.env.VITE_API_URL || ''
 
-async function request(path, { method = 'GET', body, fallbackError = 'Request failed' } = {}) {
+async function request(path, { method = 'GET', body, headers, fallbackError = 'Request failed' } = {}) {
   let response
   try {
     response = await fetch(`${API_URL}${path}`, {
       method,
       credentials: 'include',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -89,9 +89,12 @@ export async function getMachines() {
   return machines
 }
 
-export async function submitCheckout(details) {
+export async function submitCheckout(details, residentId) {
   const receipt = await request('/api/checkout', {
-    method: 'POST', body: details, fallbackError: 'Could not complete checkout',
+    method: 'POST',
+    body: details,
+    headers: { 'X-Checkout-Resident-ID': String(residentId) },
+    fallbackError: 'Could not complete checkout',
   })
   if (receipt.bookings?.length) notifyBookingUpdate()
   return receipt

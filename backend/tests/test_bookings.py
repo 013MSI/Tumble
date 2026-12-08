@@ -305,6 +305,16 @@ def test_checkout_rejects_a_cleared_session(future_start):
     assert "error" in result.json
 
 
+@pytest.mark.parametrize(("role", "account_id"), [("tenant", 1), ("manager", 2)])
+def test_checkout_rejects_a_changed_account(database, future_start, role, account_id):
+    response = signed_in_client(role, account_id).post(
+        "/api/checkout", json=checkout_body(future_start), headers={"X-Checkout-Resident-ID": "2"},
+    )
+    assert response.status_code == 409
+    assert response.json["code"] == "checkout_account_changed"
+    assert_booking_and_payment_counts(database, 0)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -449,11 +459,12 @@ def test_checkout_rolls_back_both_machines_when_second_payment_fails(database, f
 def test_checkout_replays_same_receipt_and_rejects_changed_request(database, future_start):
     client = signed_in_client()
     body = checkout_body(future_start, dryer_id=3, total="4.50")
-    first = client.post("/api/checkout", json=body)
+    headers = {"X-Checkout-Resident-ID": "2"}
+    first = client.post("/api/checkout", json=body, headers=headers)
     assert first.status_code == 201
 
     equivalent_start = future_start.astimezone(timezone(timedelta(hours=-5))).isoformat()
-    retry = client.post("/api/checkout", json={**body, "start_at": equivalent_start})
+    retry = client.post("/api/checkout", json={**body, "start_at": equivalent_start}, headers=headers)
     assert retry.status_code == 200
     assert retry.json == first.json
 

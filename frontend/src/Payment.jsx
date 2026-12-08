@@ -47,6 +47,7 @@ async function loadReview(machineId, dryerId, startAt) {
 
 function Payment() {
   const { user } = useUser()
+  const [checkoutResidentId] = useState(user.id)
   const search = window.location.search
   const params = new URLSearchParams(search)
   const machineId = Number(params.get('machine'))
@@ -57,7 +58,7 @@ function Payment() {
   const startAt = bookingStartAt(date, time)
   const validSelection = Number.isSafeInteger(machineId) && machineId > 0 && startAt !== null &&
     (dryerId === null || (Number.isSafeInteger(dryerId) && dryerId > 0))
-  const storageKey = checkoutStorageKey(user.id, machineId, dryerId, date, time)
+  const storageKey = checkoutStorageKey(checkoutResidentId, machineId, dryerId, date, time)
   const bookingPath = '/book' + search
   const [checkout, setCheckout] = useState(() => validSelection ? readCheckout(storageKey) : null)
   const [quote, setQuote] = useState(null)
@@ -88,6 +89,7 @@ function Payment() {
 
   const rejected = rejectedStatuses.includes(paymentError?.status)
   const expired = paymentError?.status === 401
+  const accountChanged = paymentError?.code === 'checkout_account_changed'
 
   function updateCard(field, value) {
     setCard((previous) => ({ ...previous, [field]: value }))
@@ -104,13 +106,15 @@ function Payment() {
     event.preventDefault()
     if (inFlight.current || !review || rejected || expired) return
 
-    const errors = validateTestCard(card)
-    const firstError = Object.keys(errors)[0]
-    setCardErrors(errors)
-    if (firstError) {
-      const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
-      window.requestAnimationFrame(() => field?.focus())
-      return
+    if (!hasAttempt) {
+      const errors = validateTestCard(card)
+      const firstError = Object.keys(errors)[0]
+      setCardErrors(errors)
+      if (firstError) {
+        const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
+        window.requestAnimationFrame(() => field?.focus())
+        return
+      }
     }
 
     inFlight.current = true
@@ -129,13 +133,14 @@ function Payment() {
       }
       setCheckout(attempt)
       saveCheckout(storageKey, attempt)
-      const receipt = await submitCheckout(attempt.request)
+      const receipt = await submitCheckout(attempt.request, checkoutResidentId)
       if (!receipt.bookings?.length) throw new Error('The booking confirmation could not be read.')
       const confirmed = { ...attempt, receipt }
       saveCheckout(storageKey, confirmed)
       setCheckout(confirmed)
     } catch (error) {
-      if (rejectedStatuses.includes(error.status)) saveCheckout(storageKey, null)
+      const keepPendingAttempt = hasAttempt && error.code === 'checkout_account_changed'
+      if (!keepPendingAttempt && rejectedStatuses.includes(error.status)) saveCheckout(storageKey, null)
       setPaymentError(error)
     } finally {
       inFlight.current = false
@@ -147,13 +152,15 @@ function Payment() {
     return <BookingReceipt receipt={checkout.receipt} onUnavailable={returnToBooking} />
   }
 
-  if (!review) {
+  if (!review || accountChanged) {
     return (
       <main className="signup-page payment-page">
         <ResidentHeader />
         <section className="signup-intro">
           <h1>Review &amp; pay</h1>
-          {!validSelection ? (
+          {accountChanged ? (
+            <p className="form-message" role="alert">{paymentError.message}</p>
+          ) : !validSelection ? (
             <p>Select a machine and time to continue.</p>
           ) : quoteError ? (
             <>
@@ -173,7 +180,9 @@ function Payment() {
             </>
           ) : <p role="status">Checking your booking details…</p>}
         </section>
-        <a className="payment-history-link" href={bookingPath}>Back to booking</a>
+        <a className="payment-history-link" href={bookingPath}>
+          {accountChanged ? 'Review booking again' : 'Back to booking'}
+        </a>
         <ResidentNav active="book" />
       </main>
     )

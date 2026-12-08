@@ -391,11 +391,17 @@ def read_checkout_selection():
     return checkout_id, machine_ids, start_at, expected_total
 
 
-def require_resident_id():
+def require_resident_id(*, expected_id=None):
     identity = session.get("user")
     tenant_id = identity.get("id") if isinstance(identity, dict) else None
     if type(tenant_id) is not int or not 1 <= tenant_id <= MYSQL_INT_MAX:
         raise BookingError("Login required", 401)
+    if expected_id is not None and (identity.get("role") != "tenant" or str(tenant_id) != expected_id):
+        raise BookingError(
+            "Your account changed. Review the booking again with your current account.",
+            409,
+            code="checkout_account_changed",
+        )
     if identity.get("role") != "tenant":
         raise BookingError("Resident access required", 403)
     return tenant_id
@@ -403,7 +409,7 @@ def require_resident_id():
 
 @checkout.post("")
 def create_checkout():
-    tenant_id = require_resident_id()
+    tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
     checkout_id, machine_ids, start_at, expected_total = read_checkout_selection()
 
     with booking_transaction() as cursor:
