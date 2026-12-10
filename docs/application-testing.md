@@ -39,6 +39,8 @@ Total: 221 passed, 0 failed, 0 skipped.
 - Manager dashboard displays "1 machines" and
   "1 washers" instead of singular wording.
 - Existing demo resident login failed. Cause unconfirmed.
+- The API accepts bookings at any time and date. The UI only offers 2-4 PM over the next 3 days, so this only affects direct API calls.
+- Cancelling a booking with no JSON body returns 400, even for a booking that doesn't exist. The frontend always sends a body, so users don't see this.
 
 ## Conclusion
 
