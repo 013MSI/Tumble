@@ -28,7 +28,7 @@ export function reportCsv(report, exportDate) {
     : report.buildings[0]?.name ?? ''
   const percent = Math.round(Number(report.commission_rate) * 100)
   const moneyColumns = ['Payments (USD)', 'Refunds (USD)', 'Revenue (USD)',
-    `Tumble commission ${percent}% (USD)`, `Building share ${100 - percent}% (USD)`]
+    'Tumble net after rewards (USD)', `Building share ${100 - percent}% gross (USD)`]
   const moneyValues = (row) => [row.payments, row.refunds, row.revenue, row.tumble_commission, row.building_share]
 
   const rows = [

@@ -1625,3 +1625,128 @@ def test_report_commission_totals_match_the_daily_breakdown(database):
         assert report["daily"][-1]["tumble_commission"] == "0.02"
     finally:
         database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
+
+
+# PR #73 review: subsidy allocation, half-up points, and cancellation quote freshness.
+def seed_reward_balance(database, points):
+    """Create a signed wallet entry linked to a historical completed booking."""
+    database.execute(
+        "INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status) "
+        "VALUES (2, 2, UTC_TIMESTAMP() - INTERVAL 3 DAY, "
+        "UTC_TIMESTAMP() - INTERVAL 3 DAY + INTERVAL 35 MINUTE, 'completed')"
+    )
+    funding_booking = database.lastrowid
+    database.execute(
+        "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
+        "VALUES (2, %s, 'earned', %s, UTC_TIMESTAMP())",
+        (funding_booking, points),
+    )
+
+
+def test_manager_gross_share_funded_by_tumble_points(database, future_start):
+    seed_reward_balance(database, 350)
+    database.execute("UPDATE machine SET cost = 3.50 WHERE machine_id = 1")
+    database.execute(
+        "INSERT INTO manager (building_id, name, email, password_hash) "
+        "VALUES (1, 'Points Report Manager', %s, 'unused')",
+        (f'points-report-{uuid4().hex}@test.example',),
+    )
+    manager_id = database.lastrowid
+    database.execute(
+        "INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)",
+        (manager_id,),
+    )
+    resident = signed_in_client()
+    manager = signed_in_client(role='manager', account_id=manager_id)
+    payload = checkout_body(future_start, total='3.50')
+    payload['points_to_redeem'] = 350
+    paid = resident.post('/api/checkout', json=payload)
+    assert paid.status_code == 201, paid.json
+    booking_id = paid.json['bookings'][0]['booking_id']
+    database.execute('SELECT dev_revenue FROM payment WHERE booking_id = %s', (booking_id,))
+    assert database.fetchone()['dev_revenue'] == Decimal('0.70')
+
+    report = manager.get('/api/manager/reports').json['totals']
+    assert (report['payments'], report['revenue'], report['building_share'],
+            report['tumble_commission']) == ('0.00', '0.00', '2.80', '-2.80')
+
+    # A 50% cancellation returns 175 points and retains $1.75 of gross value.
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        'UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s',
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    url = f'/api/resident/bookings/{booking_id}'
+    quote = resident.get(url + '/cancellation-quote').json
+    assert quote['refund_total'] == '0.00'
+    assert quote['points_refund_total'] == 175
+    cancelled = resident.post(url + '/cancel', json={
+        'expected_refund_total': quote['refund_total'],
+        'expected_points_refund_total': quote['points_refund_total'],
+    })
+    assert cancelled.status_code == 200, cancelled.json
+    report = manager.get('/api/manager/reports').json['totals']
+    assert (report['revenue'], report['building_share'], report['tumble_commission']) == (
+        '0.00', '1.40', '-1.40'
+    )
+    # The module's MySQL fixture is shared between tests.
+    database.execute("UPDATE machine SET cost = 2.50 WHERE machine_id = 1")
+
+
+def test_points_quote_checks_both_components_and_rounds_half_up(database, future_start):
+    database.execute("UPDATE machine SET cost = 2.50 WHERE machine_id = 1")
+    seed_reward_balance(database, 25)
+    resident = signed_in_client()
+    body = checkout_body(future_start)
+    body['points_to_redeem'] = 25
+    created = resident.post('/api/checkout', json=body)
+    assert created.status_code == 201, created.json
+    booking_id = created.json['bookings'][0]['booking_id']
+    url = f'/api/resident/bookings/{booking_id}'
+    initial = resident.get(url + '/cancellation-quote').json
+    assert initial['points_refund_total'] == 25
+
+    # Move the booking into the 50% window. The refreshed quote must return 13,
+    # not the floor-rounded 12 points, with $1.13 cash refund.
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        'UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s',
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    current = resident.get(url + '/cancellation-quote').json
+    assert (current['refund_total'], current['points_refund_total']) == ('1.13', 13)
+
+    # Correct cash but stale points must still be rejected, with no writes.
+    rejected = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+        'expected_points_refund_total': initial['points_refund_total'],
+    })
+    assert rejected.status_code == 409 and rejected.json['code'] == 'refund_quote_changed'
+    missing = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+    })
+    assert missing.status_code == 400
+    database.execute('SELECT status FROM booking WHERE booking_id = %s', (booking_id,))
+    assert database.fetchone()['status'] == 'booked'
+    database.execute(
+        "SELECT COUNT(*) AS count FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['count'] == 0
+
+    confirmed = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+        'expected_points_refund_total': current['points_refund_total'],
+    })
+    assert confirmed.status_code == 200, confirmed.json
+    database.execute(
+        "SELECT points_delta FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['points_delta'] == 13
+    assert resident.post(url + '/cancel', json={}).status_code == 200
+    database.execute(
+        "SELECT COUNT(*) AS count FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['count'] == 1

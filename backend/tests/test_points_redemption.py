@@ -17,3 +17,13 @@ def test_allocate_redemption(prices, points, expected):
 def test_reject_bad_redemption(points):
     with pytest.raises(ValueError):
         allocate_redemption([Decimal('1.00')], points)
+
+
+def test_points_refund_half_up_and_group_total():
+    from backend.bookings import checkout_points_refunds
+    one = [{"booking_id": 1, "status": "booked", "payment_status": "paid", "points_redeemed": 25}]
+    assert checkout_points_refunds(one, 50) == (25, 13, {1: 13})
+    two = one + [{"booking_id": 2, "status": "booked", "payment_status": "paid", "points_redeemed": 25}]
+    assert checkout_points_refunds(two, 50) == (50, 25, {1: 13, 2: 12})
+    assert checkout_points_refunds(two, 100) == (50, 50, {1: 25, 2: 25})
+    assert checkout_points_refunds(two, 0) == (50, 0, {1: 0, 2: 0})

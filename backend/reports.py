@@ -21,10 +21,12 @@ reports.register_error_handler(BookingError, booking_error)
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 DEFAULT_DAYS = 7
 MAX_DAYS = 366
-# Tumble keeps 20% of what residents pay for each machine; the building keeps the other 80%.
+# Building keeps 80% of gross retained list value; Tumble funds reward subsidies.
 COMMISSION_RATE = Decimal("0.20")
 CENT = Decimal("0.01")
 MONEY_FIELDS = ("payments", "refunds", "revenue", "tumble_commission", "building_share")
+# Internal gross amounts are used for the subsidy allocation, not exposed as cash totals.
+GROSS_FIELDS = ("gross_payments", "gross_refunds")
 COUNT_FIELDS = ("paid_bookings", "cancelled_bookings", "booked_minutes")
 
 
@@ -112,11 +114,24 @@ def activity_rows(cursor, building_ids, start_date, end_date):
                    WHEN b.status <> 'cancelled' THEN 0
                    WHEN c.booking_id IS NOT NULL THEN c.refund_amount
                    WHEN p.payment_status = 'refunded' THEN p.amount - COALESCE(p.points_redeemed, 0) / 100
-                   ELSE 0 END) AS refunds
+                   ELSE 0 END) AS refunds,
+               SUM(CASE WHEN b.status = 'cancelled' AND c.booking_id IS NULL AND p.payment_status = 'paid'
+                        THEN 0 ELSE p.amount END) AS gross_payments,
+               SUM(CASE
+                   WHEN b.status <> 'cancelled' THEN 0
+                   WHEN c.booking_id IS NOT NULL THEN c.refund_amount + COALESCE(restored.points_returned, 0) / 100
+                   WHEN p.payment_status = 'refunded' THEN p.amount
+                   ELSE 0 END) AS gross_refunds
         FROM machine AS m
         JOIN booking AS b ON b.machine_id = m.machine_id
         JOIN payment AS p ON p.booking_id = b.booking_id
         LEFT JOIN booking_cancellation AS c ON c.booking_id = b.booking_id
+        LEFT JOIN (
+            SELECT booking_id, SUM(points_delta) AS points_returned
+            FROM tenant_points_ledger
+            WHERE event = 'returned'
+            GROUP BY booking_id
+        ) AS restored ON restored.booking_id = b.booking_id
         WHERE m.building_id IN ({placeholders})
           AND p.payment_status IN ('paid', 'refunded')
           AND p.paid_at >= %s AND p.paid_at < %s
@@ -128,7 +143,8 @@ def activity_rows(cursor, building_ids, start_date, end_date):
 
 
 def empty_totals():
-    return {**{field: 0 for field in COUNT_FIELDS}, **{field: Decimal("0.00") for field in MONEY_FIELDS}}
+    return {**{field: 0 for field in COUNT_FIELDS},
+            **{field: Decimal("0.00") for field in MONEY_FIELDS + GROSS_FIELDS}}
 
 
 def add_activity(totals, row):
@@ -136,19 +152,28 @@ def add_activity(totals, row):
         totals[field] += int(row[field] or 0)
     totals["payments"] += row["payments"] or 0
     totals["refunds"] += row["refunds"] or 0
+    totals["gross_payments"] += row["gross_payments"] or 0
+    totals["gross_refunds"] += row["gross_refunds"] or 0
     return totals
 
 
 def split_revenue(totals):
-    """Revenue is what residents paid minus refunds. Tumble takes 20% of it; the building keeps the rest."""
+    """Cash retained is split after Tumble covers points redeemed but not returned.
+
+    The building earns 80% of retained *gross/list* value. Tumble's net may
+    be negative when subsidizing points; net cash equals the two shares.
+    """
     totals["revenue"] = totals["payments"] - totals["refunds"]
-    totals["tumble_commission"] = (totals["revenue"] * COMMISSION_RATE).quantize(CENT, ROUND_HALF_UP)
-    totals["building_share"] = totals["revenue"] - totals["tumble_commission"]
+    retained_gross = totals["gross_payments"] - totals["gross_refunds"]
+    totals["building_share"] = (retained_gross * (Decimal("1") - COMMISSION_RATE)).quantize(
+        CENT, ROUND_HALF_UP,
+    )
+    totals["tumble_commission"] = totals["revenue"] - totals["building_share"]
     return totals
 
 
 def add_totals(totals, part):
-    for field in COUNT_FIELDS + MONEY_FIELDS:
+    for field in COUNT_FIELDS + MONEY_FIELDS + GROSS_FIELDS:
         totals[field] += part[field]
     return totals
 

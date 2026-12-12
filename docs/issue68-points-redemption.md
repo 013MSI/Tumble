@@ -13,10 +13,11 @@
   booking and payment. Retries with the same checkout ID cannot spend again.
 - Stored `payment.amount` remains the original machine list price.
   `payment.points_redeemed` records the discount; cash collected is
-  `amount - points_redeemed/100`. Reporting and cancellations use cash collected.
-- Resident cancellation restores a proportional part of spent points: 100%,
-  50%, or 0% following the existing refund window. This older branch does not
-  include the newer automatic machine-outage cancellation workflow.
+  `amount - points_redeemed/100`. Cash refunds use cash collected; building
+  revenue is 80% of retained gross value, with Tumble funding points discounts.
+- Resident cancellation restores 100%, 50% or 0% of redeemed points (half-up
+  rounding on the paired checkout total). The quote confirms cash AND points;
+  machine-outage cancellations restore all points for affected machines.
 - A cancellation with a positive points return is marked `refunded` even if
   the cash portion is zero. No changes to the existing status lifecycle.
 - No database migration required for this stage: Stage 2 already created
