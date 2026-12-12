@@ -109,15 +109,9 @@ function animateIntro(title, button, animations) {
   return animate(mascot, frameList, { duration, fill: 'both' })
 }
 
-export function startWasherIntro(title, button, userId) {
+export function startWasherIntro(title, button) {
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
-  const key = 'tumble-washer-intro:' + userId
   if (motion.matches || document.hidden || !button.animate) return
-  try {
-    if (sessionStorage.getItem(key)) return
-  } catch {
-    return
-  }
 
   const events = new AbortController()
   const { signal } = events
@@ -133,14 +127,12 @@ export function startWasherIntro(title, button, userId) {
   }
 
   // Allow the banner entrance and font loading to settle before measuring.
-  // Deferring the storage write also avoids consuming the intro on a StrictMode remount.
   const start = setTimeout(async () => {
     try {
       await document.fonts.ready
       if (signal.aborted) return
       clearTimeout(timeout)
       timeout = setTimeout(finish, duration + 500)
-      sessionStorage.setItem(key, 'seen')
       button.dataset.intro = 'playing'
       const animation = animateIntro(title, button, animations)
       if (animation) await animation.finished
@@ -156,6 +148,7 @@ export function startWasherIntro(title, button, userId) {
   document.addEventListener('visibilitychange', finish, { signal })
   // Keep a click on the moving washer attached to the launcher until release.
   button.addEventListener('pointerdown', event => button.setPointerCapture(event.pointerId), { signal })
+  button.addEventListener('click', finish, { signal })
   button.addEventListener('focus', () => {
     if (button.matches(':focus-visible')) finish()
   }, { signal })

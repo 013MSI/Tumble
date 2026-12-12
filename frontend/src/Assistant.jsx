@@ -76,10 +76,11 @@ export default function AssistantWidget({ introTitle }) {
   const launcher = useRef(null)
 
   useLayoutEffect(() => {
-    if (introTitle?.current && !open && !saved.open) {
-      return startWasherIntro(introTitle.current, launcher.current, user.id)
+    // Play on page entry, without replaying when a resident closes the chat.
+    if (introTitle?.current && !saved.open) {
+      return startWasherIntro(introTitle.current, launcher.current)
     }
-  }, [introTitle, open, saved.open, user.id])
+  }, [introTitle, saved.open])
 
   useEffect(() => {
     saveConversation(window.sessionStorage, storageKey, { open, messages, previousIntent })
