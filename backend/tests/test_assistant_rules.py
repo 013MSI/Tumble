@@ -84,3 +84,24 @@ def test_a_follow_up_keeps_the_rest_of_the_previous_search():
 def test_invalid_intents_are_rejected(data):
     with pytest.raises(InvalidIntent):
         normalize_intent(data)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("I get off work at half past five tomorrow, need to dry clothes sometime after that",
+         intent(machine_type="dryer", date="2026-12-13", earliest_hour=18)),
+        ("washer at quarter to seven tomorrow",
+         intent(machine_type="washer", date="2026-12-13", earliest_hour=19, latest_hour=20)),
+        ("dryer tomorrow at quarter past 8pm",
+         intent(machine_type="dryer", date="2026-12-13", earliest_hour=21, latest_hour=22)),
+        ("washer tomorrow at 9am or later", intent(machine_type="washer", date="2026-12-13", earliest_hour=9)),
+    ],
+)
+def test_spoken_times(message, expected):
+    assert parse_request(message, SATURDAY) == expected
+
+
+def test_a_time_window_wins_over_soonest():
+    assert normalize_intent({"soonest": True, "earliest_hour": 20})["soonest"] is False
+    assert normalize_intent({"soonest": True})["soonest"] is True

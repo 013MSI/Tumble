@@ -104,3 +104,37 @@ def test_rate_limits_and_network_errors_raise_without_leaking_the_key(monkeypatc
     monkeypatch.setattr(assistant_ai.urllib.request, "urlopen", offline)
     with pytest.raises(ProviderError):
         OpenAICompatibleProvider("Test", "http://localhost:1/v1", "m").interpret("washer", CONTEXT)
+
+
+def test_a_one_off_error_is_retried_once(monkeypatch):
+    answer = json.dumps({"action": "help", "machine_type": "unspecified", "date": "unspecified",
+                         "earliest_hour": -1, "latest_hour": -1, "soonest": False})
+    calls = []
+
+    def flaky(request, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            body = io.BytesIO(json.dumps({"error": {"message": "Generated JSON does not match the expected schema"}}).encode())
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, body)
+        return reply_with(answer)
+
+    monkeypatch.setattr(assistant_ai.urllib.request, "urlopen", flaky)
+    assert configured_provider({"GROQ_API_KEY": "k"}).interpret("hi", CONTEXT)["action"] == "help"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_rate_limits_and_key_problems_are_not_retried(monkeypatch, status):
+    calls = []
+
+    def refuse(request, timeout):
+        calls.append(1)
+        body = io.BytesIO(json.dumps({"error": {"message": "nope for secret-key"}}).encode())
+        raise urllib.error.HTTPError(request.full_url, status, "Refused", {}, body)
+
+    monkeypatch.setattr(assistant_ai.urllib.request, "urlopen", refuse)
+    with pytest.raises(ProviderError) as error:
+        configured_provider({"GROQ_API_KEY": "secret-key"}).interpret("washer", CONTEXT)
+    assert len(calls) == 1
+    # The provider's message is logged for diagnosis, with the key removed.
+    assert str(error.value) == f"Groq returned HTTP {status}: nope for <key>"
