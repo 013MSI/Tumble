@@ -16,6 +16,31 @@
   gap: 12px;
 }
 
+.current-outage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 16px;
+  margin-bottom: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  font-size: 14px;
+}
+
+.current-outage p {
+  margin-top: 4px;
+}
+
+.current-outage a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
 .current-bookings-empty {
   padding: 16px 20px;
   border: 1px dashed var(--color-border-strong);
@@ -39,7 +64,7 @@
 }
 
 .current-bookings-retry {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--color-danger);
   border-radius: var(--radius-control);
@@ -58,6 +83,7 @@
 
 .current-booking-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -104,6 +130,11 @@
   width: 100%;
 }
 
+.current-booking-action .current-bookings-message {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
 /* The status badge: grey by default, colored by phase */
 .current-booking-status {
   display: inline-flex;
@@ -146,6 +177,7 @@
 /* Countdown */
 .current-booking-timer {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;

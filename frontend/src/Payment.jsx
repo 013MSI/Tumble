@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getMachineCatalog, getSlotAvailability, getTumblePoints, submitCheckout } from './api'
 import BookingReceipt, { BookingSummary } from './BookingReceipt'
 import { bookingStartAt } from './bookingTimes'
-import { checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { cartCheckoutKey, checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { useCart } from './cart'
 import PaymentCard from './PaymentCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { prefilledTestCard, validateTestCard } from './testCard'
@@ -47,20 +48,24 @@ async function loadReview(machineId, dryerId, startAt) {
 
 function Payment() {
   const { user } = useUser()
+  const cart = useCart()
   const [checkoutResidentId] = useState(user.id)
   const search = window.location.search
   const params = new URLSearchParams(search)
+  const cartId = params.get('cart')
   const machineId = Number(params.get('machine'))
   const dryerParam = params.get('dryer')
   const dryerId = !dryerParam || dryerParam === 'false' ? null : Number(dryerParam)
   const date = params.get('date')
   const time = params.get('time')
   const startAt = bookingStartAt(date, time)
-  const validSelection = Number.isSafeInteger(machineId) && machineId > 0 && startAt !== null &&
+  const legacySelection = Number.isSafeInteger(machineId) && machineId > 0 && startAt !== null &&
     (dryerId === null || (Number.isSafeInteger(dryerId) && dryerId > 0))
-  const storageKey = checkoutStorageKey(checkoutResidentId, machineId, dryerId, date, time)
-  const bookingPath = '/book' + search
-  const [checkout, setCheckout] = useState(() => validSelection ? readCheckout(storageKey) : null)
+  const validSelection = cartId ? cartId === cart.id && cart.items.length > 0 : legacySelection
+  const storageKey = cartId ? cartCheckoutKey(checkoutResidentId, cartId)
+    : checkoutStorageKey(checkoutResidentId, machineId, dryerId, date, time)
+  const bookingPath = cartId ? '/cart' : '/book' + search
+  const [checkout, setCheckout] = useState(() => (cartId || validSelection) ? readCheckout(storageKey) : null)
   const [quote, setQuote] = useState(null)
   const [quoteError, setQuoteError] = useState(null)
   const [requestVersion, setRequestVersion] = useState(0)
@@ -73,7 +78,10 @@ function Payment() {
   const [paying, setPaying] = useState(false)
   const inFlight = useRef(false)
   const hasAttempt = Boolean(checkout?.request)
-  const review = checkout?.review ?? quote
+  const cartReady = validSelection && !cart.loading && !cart.error && !cart.expired && !cart.notice
+  const cartReview = cartReady ? { bookings: cart.items, total: cart.total } : null
+  const review = checkout?.review ?? (cartId ? cartReview : quote)
+
   const grossCents = Math.round(Number(review?.total ?? 0) * 100)
   const availablePoints = Math.max(0, wallet?.balance ?? 0)
   const selectedPoints = checkout?.request
@@ -99,14 +107,14 @@ function Payment() {
   }, [storageKey, bookingPath])
 
   useEffect(() => {
-    if (!validSelection || hasAttempt || checkout?.receipt) return
+    if (cartId || !validSelection || hasAttempt || checkout?.receipt) return
 
     let active = true
     loadReview(machineId, dryerId, startAt)
       .then((next) => { if (active) setQuote(next) })
       .catch((error) => { if (active) setQuoteError(error) })
     return () => { active = false }
-  }, [validSelection, hasAttempt, checkout?.receipt, machineId, dryerId, startAt, requestVersion])
+  }, [cartId, validSelection, hasAttempt, checkout?.receipt, machineId, dryerId, startAt, requestVersion])
 
   const rejected = rejectedStatuses.includes(paymentError?.status)
   const expired = paymentError?.status === 401
@@ -145,9 +153,9 @@ function Payment() {
       const attempt = checkout ?? {
         request: {
           checkout_id: crypto.randomUUID(),
-          machine_id: machineId,
-          dryer_id: dryerId,
-          start_at: startAt,
+          ...(cartId
+            ? { cart_id: cartId, items: review.bookings }
+            : { machine_id: machineId, dryer_id: dryerId, start_at: startAt }),
           expected_total: review.total,
           points_to_redeem: selectedPoints,
         },
@@ -159,10 +167,18 @@ function Payment() {
       if (!receipt.bookings?.length) throw new Error('The booking confirmation could not be read.')
       const confirmed = { ...attempt, receipt }
       saveCheckout(storageKey, confirmed)
+      if (cartId) cart.paid(cartId)
       setCheckout(confirmed)
     } catch (error) {
       const keepPendingAttempt = hasAttempt && error.code === 'checkout_account_changed'
       if (!keepPendingAttempt && rejectedStatuses.includes(error.status)) saveCheckout(storageKey, null)
+      if (error.code === 'checkout_partially_cancelled' || error.code === 'checkout_cancelled') {
+        // A lost payment response can be retried after a machine goes offline.
+        // The checkout already succeeded, so never offer a second payment.
+        if (cartId) cart.paid(cartId)
+        const checkoutId = checkout?.request?.checkout_id
+        window.location.replace(checkoutId ? '/history?checkout=' + encodeURIComponent(checkoutId) : '/history')
+      }
       setPaymentError(error)
     } finally {
       inFlight.current = false
@@ -182,7 +198,12 @@ function Payment() {
           <h1>Review &amp; pay</h1>
           {accountChanged ? (
             <p className="form-message" role="alert">{paymentError.message}</p>
-          ) : !validSelection ? (
+          ) : cartId && !cart.loading ? (
+            <p className="form-message" role="alert">
+              {cart.error || cart.notice || (cart.expired ? 'Your hold expired. Check availability again in your cart.'
+                : 'Your cart has changed. Review your selections before paying.')}
+            </p>
+          ) : !validSelection && !cartId ? (
             <p>Select a machine and time to continue.</p>
           ) : quoteError ? (
             <>
@@ -203,7 +224,7 @@ function Payment() {
           ) : <p role="status">Checking your booking details…</p>}
         </section>
         <a className="payment-history-link" href={bookingPath}>
-          {accountChanged ? 'Review booking again' : 'Back to booking'}
+          {accountChanged ? 'Review booking again' : cartId ? 'Back to cart' : 'Back to booking'}
         </a>
         <ResidentNav active="book" />
       </main>
@@ -284,12 +305,14 @@ function Payment() {
         {paymentError && (
           <p className="payment-notice" role="alert">
             {paymentError.code === 'price_changed'
-              ? 'The total changed. Return to booking to review the new price.'
+              ? 'A price changed. Review the updated prices before paying.'
               : paymentError.message}
             {expired && <> <a href="/login">Log in again</a></>}
           </p>
         )}
-        {canChangeBooking && <a className="payment-history-link" href={bookingPath}>Back to booking</a>}
+        {canChangeBooking && <a className="payment-history-link" href={bookingPath}>
+          {cartId ? 'Back to cart' : 'Back to booking'}
+        </a>}
       </div>
       <ResidentNav active="book" />
     </main>

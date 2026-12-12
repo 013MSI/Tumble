@@ -100,6 +100,10 @@ def test_database():
       (3, 1, 'dryer', 2.00, 45, 'available'),
       (4, 1, 'dryer', 2.00, 45, 'out_of_order'),
       (5, 2, 'washer', 3.00, 30, 'available');
+
+    -- Open around the clock so tests can book at any time of day. Hours tests set their own.
+    ALTER TABLE machine ALTER open_hour SET DEFAULT 0, ALTER close_hour SET DEFAULT 24;
+    UPDATE machine SET open_hour = 0, close_hour = 24;
     """
 
     with mysql.connector.connect(**settings) as admin, admin.cursor() as cursor:
@@ -1271,6 +1275,32 @@ def test_stale_refund_quote_does_not_cancel(database, future_start):
     assert resident.post(url + "/cancel", json={"expected_refund_total": "1.25"}).status_code == 200
 
 
+def test_group_refund_rounds_once_and_persists_the_quoted_split(database):
+    resident = signed_in_client()
+    start = datetime.now(timezone.utc) + timedelta(hours=2)
+    checkout = resident.post("/api/checkout", json=checkout_body(start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    database.execute(
+        "UPDATE payment SET amount = 2.51 WHERE booking_id IN (%s, %s)",
+        (washer["booking_id"], dryer["booking_id"]),
+    )
+
+    quote = resident.get(f"/api/resident/bookings/{dryer['booking_id']}/cancellation-quote").json
+    assert quote["paid_total"] == "5.02"
+    assert quote["refund_percent"] == 50
+    assert quote["refund_total"] == "2.51"
+    split = {item["booking_id"]: item["refund_amount"] for item in quote["bookings"]}
+    assert sorted(split.values()) == ["1.25", "1.26"]
+    cancelled = resident.post(
+        f"/api/resident/bookings/{washer['booking_id']}/cancel",
+        json={"expected_refund_total": quote["refund_total"]},
+    )
+    assert cancelled.status_code == 200
+    database.execute("SELECT booking_id, refund_amount FROM booking_cancellation")
+    assert {row["booking_id"]: str(row["refund_amount"]) for row in database.fetchall()} == split
+
+
 def test_pair_refund_uses_washer_start_and_releases_both_slots(database, future_start):
     resident = signed_in_client()
     checkout = resident.post(
@@ -1382,7 +1412,7 @@ def machine_manager(database):
     )
     manager_id = database.lastrowid
     database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)", (manager_id,))
-    database.execute("SELECT machine_id, type, cost, duration_min, status FROM machine")
+    database.execute("SELECT machine_id, type, cost, duration_min, status, open_hour, close_hour FROM machine")
     original = database.fetchall()
     try:
         yield signed_in_client(role="manager", account_id=manager_id)
@@ -1391,8 +1421,15 @@ def machine_manager(database):
         database.execute("DELETE FROM machine WHERE machine_id > 5")
         for machine in original:
             database.execute(
-                "UPDATE machine SET type = %s, cost = %s, duration_min = %s, status = %s WHERE machine_id = %s",
-                (machine["type"], machine["cost"], machine["duration_min"], machine["status"], machine["machine_id"]),
+                """
+                UPDATE machine SET type = %s, cost = %s, duration_min = %s, status = %s,
+                                   open_hour = %s, close_hour = %s
+                WHERE machine_id = %s
+                """,
+                (
+                    machine["type"], machine["cost"], machine["duration_min"], machine["status"],
+                    machine["open_hour"], machine["close_hour"], machine["machine_id"],
+                ),
             )
         database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
 
@@ -1414,6 +1451,7 @@ def test_manager_adds_edits_and_removes_a_machine(database, machine_manager):
     assert added.json == {
         "machine_id": machine_id, "building_id": 1, "type": "dryer",
         "cost": "3.25", "duration_min": 50, "status": "available",
+        "open_hour": 7, "close_hour": 22,
     }
 
     edited = machine_manager.patch(f"/api/manager/machines/{machine_id}", json={"cost": 4, "status": "maintenance"})

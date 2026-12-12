@@ -9,6 +9,7 @@ DROP TABLE IF EXISTS tenant_points_ledger;
 DROP TABLE IF EXISTS booking_cancellation;
 DROP TABLE IF EXISTS payment;
 DROP TABLE IF EXISTS booking;
+DROP TABLE IF EXISTS booking_hold;
 DROP TABLE IF EXISTS machine;
 DROP TABLE IF EXISTS tenant;
 DROP TABLE IF EXISTS manager_building;

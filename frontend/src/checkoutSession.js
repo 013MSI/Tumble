@@ -15,7 +15,17 @@ export function saveCheckout(key, checkout) {
   try {
     if (checkout) window.sessionStorage.setItem(key, JSON.stringify(checkout))
     else window.sessionStorage.removeItem(key)
+    return true
   } catch {
     // The current page can still retain the checkout attempt in memory.
+    return false
   }
+}
+
+export function cartStorageKey(userId) {
+  return 'tumble-cart:' + userId
+}
+
+export function cartCheckoutKey(userId, cartId) {
+  return 'tumble-checkout:' + JSON.stringify([userId, cartId])
 }

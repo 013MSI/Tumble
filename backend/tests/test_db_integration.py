@@ -12,11 +12,12 @@ integration tests in test_bookings.py. With Docker Compose running:
     TUMBLE_TEST_MYSQL_PORT=3307 TUMBLE_TEST_MYSQL_PASSWORD=<MYSQL_ROOT_PASSWORD> \
         python -m pytest backend/tests/test_db_integration.py -v
 
-Each test runs inside a transaction that is rolled back, and the whole test
-database is dropped at the end, so the real `tumble` database is never touched.
+The test databases are dropped at the end. Tests that change the schema
+use their own database, since MySQL commits schema changes immediately.
 """
 
 import os
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -26,7 +27,8 @@ import mysql.connector
 import pytest
 from werkzeug.security import check_password_hash
 
-from backend.migrate_db import pending_migrations
+from backend.migrate_db import migrate_database, pending_migrations
+from backend.outages import cancel_machine_bookings
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "db" / "schema.sql"
 
@@ -46,8 +48,8 @@ SEED_TABLE_COUNTS = {
 DEMO_PASSWORD = "password123"
 
 
-@pytest.fixture(scope="module")
-def schema_database():
+@contextmanager
+def disposable_schema():
     """Create a throwaway database, load db/schema.sql (tables + seed data) into it, drop it afterwards."""
     port = os.environ.get("TUMBLE_TEST_MYSQL_PORT")
     if not port:
@@ -74,6 +76,12 @@ def schema_database():
             yield settings, database
         finally:
             cursor.execute(f"DROP DATABASE `{database}`")
+
+
+@pytest.fixture(scope="module")
+def schema_database():
+    with disposable_schema() as initialized:
+        yield initialized
 
 
 @pytest.fixture
@@ -402,6 +410,7 @@ def test_seed_payments_match_machine_price_and_booking_status(db):
 
 
 def test_seed_residents_are_within_booking_capacity(db):
+    assert scalar(db, "SELECT COUNT(*) FROM tenant WHERE booking_capacity <> 5") == 0
     over_capacity = scalar(
         db,
         """
@@ -440,3 +449,127 @@ def test_fresh_schema_needs_no_migrations(schema_database):
     settings, database = schema_database
     with mysql.connector.connect(**settings, database=database) as connection, connection.cursor() as cursor:
         assert pending_migrations(cursor) == []
+
+
+@pytest.fixture
+def upgrade_db(monkeypatch):
+    with disposable_schema() as (settings, name):
+        monkeypatch.setenv("MYSQL_DATABASE", name)
+        for option in ("host", "port", "user", "password"):
+            monkeypatch.setenv("MYSQL_" + option.upper(), str(settings[option]))
+        with mysql.connector.connect(**settings, database=name) as connection, connection.cursor() as cursor:
+            yield cursor
+
+
+def test_outage_migration_can_create_a_missing_cancellation_table(upgrade_db):
+    upgrade_db.execute("DROP TABLE booking_cancellation")
+    assert migrate_database() == ["migrate_booking_cancellation.sql", "migrate_machine_outages.sql"]
+    assert migrate_database() == []
+    assert_rejected(
+        upgrade_db,
+        CHECK_VIOLATED,
+        """
+        INSERT INTO booking_cancellation (booking_id, cancelled_at, reason, refund_percent)
+        SELECT booking_id, UTC_TIMESTAMP(), 'available', 0 FROM booking LIMIT 1
+        """,
+    )
+
+
+def test_outage_migration_reconciles_once_even_after_interrupted_upgrade(upgrade_db, monkeypatch):
+    cursor = upgrade_db
+    cursor.execute("ALTER TABLE booking_cancellation DROP CHECK chk_cancellation_reason, DROP COLUMN reason")
+    cursor.execute(
+        """
+        INSERT INTO booking_cancellation (booking_id, cancelled_at, refund_percent, refund_amount)
+        SELECT booking_id, UTC_TIMESTAMP() - INTERVAL 2 DAY, 50, 1.25 FROM booking WHERE status = 'cancelled' LIMIT 1
+        """
+    )
+    # The seed has an out-of-order dryer (6) and a washer under maintenance (8).
+    cursor.execute(
+        """
+        INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES
+          (1, 6, UTC_TIMESTAMP() + INTERVAL 2 HOUR, UTC_TIMESTAMP() + INTERVAL 3 HOUR),
+          (6, 8, UTC_TIMESTAMP() + INTERVAL 2 HOUR, UTC_TIMESTAMP() + INTERVAL 3 HOUR),
+          (6, 8, UTC_TIMESTAMP() - INTERVAL 8 MINUTE, UTC_TIMESTAMP() + INTERVAL 20 MINUTE),
+          (1, 2, UTC_TIMESTAMP() + INTERVAL 2 HOUR, UTC_TIMESTAMP() + INTERVAL 3 HOUR)
+        """
+    )
+    first = cursor.lastrowid
+    cursor.execute(
+        """
+        INSERT INTO payment (booking_id, amount, payment_status, paid_at)
+        SELECT booking_id, 2.51, 'paid', UTC_TIMESTAMP() FROM booking WHERE booking_id >= %s
+        """,
+        (first,),
+    )
+    cursor.execute(
+        """
+        INSERT INTO booking_hold (tenant_id, cart_id, machine_id, start_at, end_at, expires_at)
+        SELECT 2, %s, machine_id, UTC_TIMESTAMP() + INTERVAL 4 HOUR, UTC_TIMESTAMP() + INTERVAL 5 HOUR,
+               UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE FROM machine WHERE machine_id IN (2, 6)
+        """,
+        (str(uuid4()),),
+    )
+    assert pending_migrations(cursor) == ["migrate_machine_outages.sql"]
+
+    def interrupt(*args):
+        cancel_machine_bookings(*args)
+        raise RuntimeError("interrupted after first machine")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("backend.migrate_db.cancel_machine_bookings", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            migrate_database()
+    assert pending_migrations(cursor) == []
+    cursor.execute("SELECT COUNT(*) FROM booking_cancellation WHERE reason IS NOT NULL")
+    assert cursor.fetchone() == (0,)
+    cursor.execute("SELECT COUNT(*) FROM booking_hold")
+    assert cursor.fetchone() == (2,)
+
+    for _ in range(2):
+        assert migrate_database() == []
+        cursor.execute(
+            """
+            SELECT b.status, p.payment_status, c.reason, c.refund_percent, c.refund_amount
+            FROM booking b JOIN payment p USING (booking_id) LEFT JOIN booking_cancellation c USING (booking_id)
+            WHERE b.booking_id >= %s ORDER BY b.booking_id
+            """,
+            (first,),
+        )
+        assert cursor.fetchall() == [
+            ("cancelled", "refunded", "out_of_order", 100, Decimal("2.51")),
+            ("cancelled", "refunded", "maintenance", 100, Decimal("2.51")),
+            ("forfeited", "paid", None, None, None),
+            ("booked", "paid", None, None, None),
+        ]
+        cursor.execute("SELECT refund_percent, refund_amount FROM booking_cancellation WHERE reason IS NULL")
+        assert cursor.fetchall() == [(50, Decimal("1.25"))]
+        cursor.execute("SELECT machine_id FROM booking_hold")
+        assert cursor.fetchall() == [(2,)]
+
+
+def test_cart_migration_upgrades_old_limits_once(monkeypatch):
+    with disposable_schema() as (settings, name):
+        monkeypatch.setenv("MYSQL_DATABASE", name)
+        for option in ("host", "port", "user", "password"):
+            monkeypatch.setenv("MYSQL_" + option.upper(), str(settings[option]))
+
+        with mysql.connector.connect(**settings, database=name) as connection, connection.cursor() as cursor:
+            cursor.execute("DROP TABLE booking_hold")
+            cursor.execute("ALTER TABLE tenant ALTER COLUMN booking_capacity SET DEFAULT 2")
+            cursor.execute("UPDATE tenant SET booking_capacity = 1 + MOD(tenant_id, 3)")
+            cursor.execute("SELECT COUNT(*) FROM booking JOIN payment USING (booking_id)")
+            before = cursor.fetchone()
+
+            assert migrate_database() == ["migrate_booking_cart.sql"]
+            assert migrate_database() == []
+            cursor.execute("SELECT COUNT(*) FROM booking JOIN payment USING (booking_id)")
+            assert cursor.fetchone() == before
+            cursor.execute("SELECT COUNT(*) FROM booking_hold")
+            assert cursor.fetchone() == (0,)
+            cursor.execute(
+                "INSERT INTO tenant (building_id, name, email, password_hash)"
+                " VALUES (1, 'New tenant', 'new@tumble.test', 'unused')"
+            )
+            cursor.execute("SELECT DISTINCT booking_capacity FROM tenant")
+            assert cursor.fetchall() == [(5,)]

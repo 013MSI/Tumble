@@ -6,12 +6,15 @@ import Signup from './Signup'
 import Login from './Login'
 import Machines from './Machines'
 import Book from './Book'
+import Cart from './Cart.jsx'
+import CartProvider from './CartProvider'
 import Payment from './Payment'
 import History from './History'
 import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
 import Reports from './Reports'
+import Overview from './Overview'
 
 // Pages for people who are not logged in.
 const publicPages = {
@@ -22,12 +25,14 @@ const publicPages = {
 const residentPages = {
   '/machines': Machines,
   '/book': Book,
+  '/cart': Cart,
   '/pay': Payment,
   '/history': History,
   '/settings': Settings,
 }
 
 const managerPages = {
+  '/manager/overview': Overview,
   '/manager/buildings': Buildings,
   '/manager/machines': ManageMachines,
   '/manager/reports': Reports,
@@ -88,7 +93,7 @@ function App() {
 
   return (
     <UserContext.Provider value={{ user, setUser }}>
-      <Page />
+      {user.role === 'tenant' ? <CartProvider key={user.id}><Page /></CartProvider> : <Page />}
     </UserContext.Provider>
   )
 }

@@ -11,9 +11,8 @@ Lifecycle of a booking (all of it is stored in the `booking` table):
 Booking reads and writes settle the reservations they use. Forfeited and completed
 bookings stop blocking the machine or counting toward the resident's booking capacity.
 
-Check-in deliberately opens at start_at, not before it: POST /api/resident/bookings/<id>/cancel
-refuses a booking once start_at has passed, so a checked-in booking can never be cancelled
-and refunded.
+Residents cannot cancel after start_at. A machine outage can still interrupt a
+checked-in cycle, in which case its cancellation preserves the original check-in.
 """
 
 from datetime import timedelta
@@ -24,12 +23,12 @@ from mysql.connector import Error as MySQLError
 if __package__:
     from .bookings import (
         CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        database_now, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
+        database_now, get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
     )
 else:
     from bookings import (
         CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        database_now, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
+        database_now, get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
     )
 
 current_bookings = Blueprint("current_bookings", __name__, url_prefix="/api/resident/bookings")
@@ -57,10 +56,12 @@ def fetch_booking_rows(cursor, tenant_id, now, booking_id=None):
     """The resident's bookings that should be shown, soonest first, with machine and payment info."""
     query = """
         SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at,
-               b.status, b.checked_in_at, b.cycle_ends_at, p.payment_status
+               b.status, b.checked_in_at, b.cycle_ends_at, p.payment_status,
+               c.cancelled_at, c.reason, c.refund_amount
         FROM booking b
         JOIN machine m ON m.machine_id = b.machine_id
         LEFT JOIN payment p ON p.booking_id = b.booking_id
+        LEFT JOIN booking_cancellation c ON c.booking_id = b.booking_id
         WHERE b.tenant_id = %s
     """
     params = [tenant_id]
@@ -70,10 +71,11 @@ def fetch_booking_rows(cursor, tenant_id, now, booking_id=None):
     else:
         query += """
             AND (b.status = 'booked'
-                 OR (b.status IN ('completed', 'forfeited') AND b.end_at > %s))
+                 OR (b.status IN ('completed', 'forfeited') AND b.end_at > %s)
+                 OR (b.status = 'cancelled' AND c.reason IS NOT NULL AND c.cancelled_at > %s))
         """
-        params.append(now - SHOW_FINISHED_FOR)
-    query += " ORDER BY b.start_at, b.booking_id"
+        params.extend([now - SHOW_FINISHED_FOR, now - SHOW_FINISHED_FOR])
+    query += " ORDER BY c.cancelled_at DESC, b.start_at, b.booking_id"
     cursor.execute(query, tuple(params))
     return cursor.fetchall()
 
@@ -127,7 +129,19 @@ def list_current_bookings():
         # The browser clock can be wrong; the client shifts its timers by (server_time - its own time).
         "server_time": utc_iso(now.replace(microsecond=0)),
         "check_in_window_minutes": int(CHECK_IN_WINDOW.total_seconds() // 60),
-        "bookings": [booking_view(row, now) for row in rows],
+        "bookings": [booking_view(row, now) for row in rows if row["status"] != "cancelled"],
+        "outage_cancellations": [
+            {
+                "booking_id": row["booking_id"],
+                "machine_id": row["machine_id"],
+                "machine_type": row["machine_type"],
+                "start_at": utc_iso(row["start_at"]),
+                "reason": row["reason"],
+                "refund_amount": format(row["refund_amount"], ".2f"),
+                "cancelled_at": utc_iso(row["cancelled_at"]),
+            }
+            for row in rows if row["status"] == "cancelled"
+        ],
     }
 
 
@@ -141,6 +155,16 @@ def check_in(booking_id):
     with booking_transaction() as cursor:
         get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
 
+        # Serialize check-ins with outages in the same tenant, machine, booking lock order as checkout.
+        cursor.execute(
+            "SELECT machine_id FROM booking WHERE booking_id = %s AND tenant_id = %s",
+            (booking_id, tenant_id),
+        )
+        reservation = cursor.fetchone()
+        if reservation is None:
+            raise BookingError("Booking not found", 404)
+        get_booking_machine(cursor, reservation["machine_id"], lock=True)
+
         # Read the clock after locking the row so a queued check-in cannot use an expired window.
         cursor.execute(
             "SELECT booking_id FROM booking WHERE booking_id = %s AND tenant_id = %s FOR UPDATE",
@@ -152,7 +176,9 @@ def check_in(booking_id):
         settle_bookings(cursor, now, booking_id=booking_id)
         row = fetch_booking_rows(cursor, tenant_id, now, booking_id)[0]
 
-        if row["checked_in_at"] is not None:
+        if row["status"] == "cancelled":
+            refusal = "A cancelled booking can't be checked in"
+        elif row["checked_in_at"] is not None:
             pass  # Checking in twice is harmless; report the existing check-in.
         elif row["status"] == "forfeited":
             refusal = "The check-in window closed, so this booking was forfeited"

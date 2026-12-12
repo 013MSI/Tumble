@@ -9,23 +9,25 @@ if __package__:
     from .bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
         get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
-        settle_bookings, utc_iso,
+        settle_bookings, utc_iso, within_machine_hours,
     )
     from .db import get_db
+    from .outages import cancel_machine_bookings
 else:
     from auth import current_account
     from bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
         get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
-        settle_bookings, utc_iso,
+        settle_bookings, utc_iso, within_machine_hours,
     )
     from db import get_db
+    from outages import cancel_machine_bookings
 
 health = Blueprint("health", __name__)
 machines = Blueprint("machines", __name__, url_prefix="/api")
 buildings = Blueprint("buildings", __name__, url_prefix="/api")
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-MACHINE_COLUMNS = "machine_id, building_id, type, cost, duration_min, status"
+MACHINE_COLUMNS = "machine_id, building_id, type, cost, duration_min, status, open_hour, close_hour"
 # What residents and managers see. in_use is never stored: it means a reservation covers the current time.
 MACHINE_STATUSES = ("available", "in_use", "maintenance", "out_of_order")
 # What a manager can set.
@@ -33,6 +35,8 @@ SERVICE_STATUSES = ("available", "maintenance", "out_of_order")
 MACHINE_TYPES = ("washer", "dryer")
 MAX_MACHINE_COST = Decimal("9999.99")
 MAX_CYCLE_MINUTES = 240
+DEFAULT_OPEN_HOUR = 7
+DEFAULT_CLOSE_HOUR = 22
 COST_PATTERN = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", re.ASCII)
 
 machines.register_error_handler(BookingError, booking_error)
@@ -76,9 +80,8 @@ def parse_machine_cost(cost):
     return Decimal(cost.strip())
 
 
-def read_machine_fields(*, partial):
+def read_machine_fields(data, *, partial):
     """Validate a manager's machine fields. Unsupported values are rejected before they reach MySQL."""
-    data = json_object("Invalid machine details")
     fields = {}
 
     if "type" in data or not partial:
@@ -101,9 +104,53 @@ def read_machine_fields(*, partial):
             raise BookingError("status must be available, maintenance, or out_of_order", 400)
         fields["status"] = status
 
+    fields.update(read_hours(data, partial=True))
+    if not partial:
+        fields.setdefault("open_hour", DEFAULT_OPEN_HOUR)
+        fields.setdefault("close_hour", DEFAULT_CLOSE_HOUR)
+
     if not fields:
-        raise BookingError("Provide at least one of type, cost, duration_min, or status", 400)
+        raise BookingError("Provide at least one of type, cost, duration_min, status, open_hour, or close_hour", 400)
     return fields
+
+
+def read_hours(data, *, partial):
+    """Booking hours are whole hours in the building's local time: open 0-23, close 1-24."""
+    hours = {}
+    for field, low, high in (("open_hour", 0, 23), ("close_hour", 1, 24)):
+        if field in data or not partial:
+            value = data.get(field)
+            if type(value) is not int or not low <= value <= high:
+                raise BookingError(f"{field} must be a whole hour from {low} to {high}", 400)
+            hours[field] = value
+    return hours
+
+
+def check_machine_schedule(machine):
+    if machine["open_hour"] >= machine["close_hour"]:
+        raise BookingError("Closing time must be after opening time", 400)
+    if machine["duration_min"] > (machine["close_hour"] - machine["open_hour"]) * 60:
+        raise BookingError(
+            f"A {machine['duration_min']}-minute cycle doesn't fit between opening and closing. Widen the hours.", 400
+        )
+
+
+def bookings_outside_hours(cursor, machines_by_id, now):
+    """Count upcoming paid bookings that fall outside each machine's (new) hours. They stay valid."""
+    if not machines_by_id:
+        return 0
+    placeholders = ", ".join(["%s"] * len(machines_by_id))
+    cursor.execute(
+        f"""
+        SELECT machine_id, start_at, end_at FROM booking
+        WHERE status = 'booked' AND end_at > %s AND machine_id IN ({placeholders})
+        """,
+        (now, *machines_by_id),
+    )
+    return sum(
+        not within_machine_hours(machines_by_id[row["machine_id"]], row["start_at"], row["end_at"])
+        for row in cursor.fetchall()
+    )
 
 
 @health.route("/")
@@ -146,14 +193,15 @@ def building_machine_schedule(cursor, building_id, now):
     return {row["machine_id"]: row for row in cursor.fetchall()}
 
 
-def count_building_open_slots(cursor, building_id, machines, starts, now):
+def count_building_open_slots(cursor, building_id, machines, starts, now, dryer_starts=()):
     future_starts = {start for start in starts if start > now}
+    dryer_options = future_starts.union(start for start in dryer_starts if start > now)
     working_machines = [machine for machine in machines if not machine_out_of_service(machine)]
-    if not future_starts or not working_machines:
+    if not dryer_options or not working_machines:
         return {}
 
-    earliest_start = min(future_starts)
-    latest_start = max(future_starts)
+    earliest_start = min(dryer_options)
+    latest_start = max(dryer_options)
     longest_cycle = max(working_machines, key=lambda machine: machine["duration_min"])
     latest_end = booking_end_at(latest_start, longest_cycle)
     # Fetch the building's booked windows once for all candidate machines and starts.
@@ -164,8 +212,14 @@ def count_building_open_slots(cursor, building_id, machines, starts, now):
         JOIN machine AS m ON m.machine_id = b.machine_id
         WHERE m.building_id = %s AND b.status = 'booked'
           AND b.start_at < %s AND b.end_at > %s
+        UNION ALL
+        SELECT h.machine_id, h.start_at, h.end_at
+        FROM booking_hold AS h
+        JOIN machine AS m ON m.machine_id = h.machine_id
+        WHERE m.building_id = %s AND h.expires_at > %s
+          AND h.start_at < %s AND h.end_at > %s
         """,
-        (building_id, latest_end, earliest_start),
+        (building_id, latest_end, earliest_start, building_id, now, latest_end, earliest_start),
     )
     windows = defaultdict(list)
     for row in cursor.fetchall():
@@ -176,8 +230,11 @@ def count_building_open_slots(cursor, building_id, machines, starts, now):
         machine_id = machine["machine_id"]
         booked_windows = windows[machine_id]
         count = 0
-        for start_at in future_starts:
+        options = dryer_options if machine["type"] == "dryer" else future_starts
+        for start_at in options:
             end_at = booking_end_at(start_at, machine)
+            if not within_machine_hours(machine, start_at, end_at):
+                continue
             if not any(booked_start < end_at and booked_end > start_at for booked_start, booked_end in booked_windows):
                 count += 1
         counts[machine_id] = count
@@ -240,6 +297,8 @@ def list_machines():
 
     start_values = request.args.getlist("start_at")
     starts = parse_availability_starts(start_values) if start_values else None
+    dryer_values = request.args.getlist("dryer_start_at")
+    dryer_starts = parse_availability_starts(dryer_values) if dryer_values else []
 
     query = "SELECT " + MACHINE_COLUMNS + " FROM machine"
     query += " WHERE " + " AND ".join(conditions)
@@ -266,7 +325,7 @@ def list_machines():
             rows = [machine for machine in rows if machine["status"] == status]
 
         if starts is not None:
-            open_slots = count_building_open_slots(cursor, building_id, rows, starts, now)
+            open_slots = count_building_open_slots(cursor, building_id, rows, starts, now, dryer_starts)
             for machine in rows:
                 machine["open_slot_count"] = open_slots.get(machine["machine_id"], 0)
 
@@ -402,6 +461,35 @@ def edit_building(building_id):
     return {"building_id": building_id, "name": name, "address": address}
 
 
+@buildings.put("/manager/buildings/<int:building_id>/machine-hours")
+def set_building_machine_hours(building_id):
+    """Give every machine in the building the same booking hours."""
+    account = require_manager()
+    hours = read_hours(json_object("Invalid booking hours"), partial=False)
+    with manager_transaction() as cursor:
+        if not manager_has_building(cursor, account["id"], building_id):
+            raise BookingError("Building access denied", 403)
+        cursor.execute(
+            f"SELECT {MACHINE_COLUMNS} FROM machine WHERE building_id = %s ORDER BY machine_id FOR UPDATE",
+            (building_id,),
+        )
+        machines_by_id = {machine["machine_id"]: {**machine, **hours} for machine in cursor.fetchall()}
+        check_machine_schedule({"duration_min": 1, **hours})
+        for machine in machines_by_id.values():
+            check_machine_schedule(machine)
+        cursor.execute(
+            "UPDATE machine SET open_hour = %s, close_hour = %s WHERE building_id = %s",
+            (hours["open_hour"], hours["close_hour"], building_id),
+        )
+        outside = bookings_outside_hours(cursor, machines_by_id, database_now(cursor))
+    return {
+        "building_id": building_id,
+        **hours,
+        "machines_updated": len(machines_by_id),
+        "bookings_outside_hours": outside,
+    }
+
+
 def managed_machine(cursor, manager_id, machine_id):
     """Lock and return a machine in one of the manager's buildings."""
     cursor.execute(
@@ -420,6 +508,14 @@ def managed_machine(cursor, manager_id, machine_id):
     return machine
 
 
+def has_active_hold(cursor, machine_id):
+    cursor.execute(
+        "SELECT 1 FROM booking_hold WHERE machine_id = %s AND expires_at > UTC_TIMESTAMP(6) LIMIT 1",
+        (machine_id,),
+    )
+    return cursor.fetchone() is not None
+
+
 def upcoming_reservations(cursor, machine_id):
     cursor.execute(
         """
@@ -428,7 +524,7 @@ def upcoming_reservations(cursor, machine_id):
         """,
         (machine_id,),
     )
-    return cursor.fetchone()["upcoming"]
+    return cursor.fetchone()["upcoming"] or has_active_hold(cursor, machine_id)
 
 
 def machine_response(machine):
@@ -444,14 +540,21 @@ def manager_transaction():
 @machines.post("/manager/machines")
 def add_machine():
     account = require_manager()
-    fields = read_machine_fields(partial=False)
+    fields = read_machine_fields(json_object("Invalid machine details"), partial=False)
+    check_machine_schedule(fields)
     building_id = account["building_id"]
     with manager_transaction() as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
             raise BookingError("Building access denied", 403)
         cursor.execute(
-            "INSERT INTO machine (building_id, type, cost, duration_min, status) VALUES (%s, %s, %s, %s, %s)",
-            (building_id, fields["type"], fields["cost"], fields["duration_min"], fields["status"]),
+            """
+            INSERT INTO machine (building_id, type, cost, duration_min, status, open_hour, close_hour)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                building_id, fields["type"], fields["cost"], fields["duration_min"], fields["status"],
+                fields["open_hour"], fields["close_hour"],
+            ),
         )
         machine = {"machine_id": cursor.lastrowid, "building_id": building_id, **fields}
     return machine_response(machine), 201
@@ -460,18 +563,35 @@ def add_machine():
 @machines.patch("/manager/machines/<int:machine_id>")
 def edit_machine(machine_id):
     account = require_manager()
-    fields = read_machine_fields(partial=True)
+    data = json_object("Invalid machine details")
+    fields = read_machine_fields(data, partial=True)
+    offline = "status" in fields and machine_out_of_service(fields)
+    expected_count = data.get("expected_reservation_count")
+    if "expected_reservation_count" in data:
+        if not offline or type(expected_count) is not int or expected_count < 0:
+            raise BookingError("Provide a nonnegative expected_reservation_count when taking a machine offline", 400)
     with manager_transaction() as cursor:
         machine = managed_machine(cursor, account["id"], machine_id)
+        updated = {**machine, **fields}
+        check_machine_schedule(updated)
         if fields.get("type", machine["type"]) != machine["type"] and upcoming_reservations(cursor, machine_id):
             raise BookingError("This machine has upcoming reservations, so its type can't change", 409)
+        duration_changed = fields.get("duration_min", machine["duration_min"]) != machine["duration_min"]
+        if duration_changed and has_active_hold(cursor, machine_id):
+            raise BookingError("Wait until the resident’s cart hold ends to change the cycle length.", 409)
+        if offline:
+            updated["outage"] = cancel_machine_bookings(cursor, machine, fields["status"], expected_count=expected_count)
         # Column names come from read_machine_fields, never from the request.
         assignments = ", ".join(f"{column} = %s" for column in fields)
         cursor.execute(
             f"UPDATE machine SET {assignments} WHERE machine_id = %s",
             (*fields.values(), machine_id),
         )
-    return machine_response({**machine, **fields})
+        if "open_hour" in fields or "close_hour" in fields:
+            updated["bookings_outside_hours"] = bookings_outside_hours(
+                cursor, {machine_id: updated}, database_now(cursor)
+            )
+    return machine_response(updated)
 
 
 @machines.delete("/manager/machines/<int:machine_id>")
@@ -485,5 +605,7 @@ def remove_machine(machine_id):
             raise BookingError(
                 "This machine has booking history, so it can't be removed. Mark it Unavailable instead.", 409
             )
+        if has_active_hold(cursor, machine_id):
+            raise BookingError("This machine is held in a resident’s cart. Try again after the hold expires.", 409)
         cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
     return {"machine_id": machine_id, "removed": True}
