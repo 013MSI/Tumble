@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assistantCartId, confirmProblem, proposalItem, proposalTimes } from './assistantChat.js'
+import {
+  assistantCartId, confirmProblem, loadConversation, proposalItem, proposalTimes, saveConversation,
+} from './assistantChat.js'
 
 const proposal = {
   machine_id: 2, machine_type: 'washer', amount: '2.50',
@@ -42,4 +44,23 @@ test('only a live cart narrows the search', () => {
   assert.equal(assistantCartId(emptyCart), undefined)
   assert.equal(assistantCartId({ ...emptyCart, id: 'c1', items: [proposal] }), 'c1')
   assert.equal(assistantCartId({ ...emptyCart, id: 'c1', items: [proposal], expired: true }), undefined)
+})
+
+test('the conversation is saved per tab and survives bad storage', () => {
+  const store = new Map()
+  const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
+  assert.deepEqual(loadConversation(storage, 'k'), { open: false, messages: [], previousIntent: null })
+
+  const messages = Array.from({ length: 40 }, (_, index) => ({ role: 'resident', text: 'm' + index }))
+  saveConversation(storage, 'k', { open: true, messages, previousIntent: { action: 'find' } })
+  const loaded = loadConversation(storage, 'k')
+  assert.equal(loaded.open, true)
+  assert.equal(loaded.messages.length, 30)
+  assert.equal(loaded.messages.at(-1).text, 'm39')
+
+  store.set('k', '{not json')
+  assert.deepEqual(loadConversation(storage, 'k').messages, [])
+  const broken = { getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') } }
+  assert.deepEqual(loadConversation(broken, 'k').messages, [])
+  saveConversation(broken, 'k', { open: false, messages: [], previousIntent: null })
 })

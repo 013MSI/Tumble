@@ -45,3 +45,29 @@ export function proposalTimes(proposal) {
 export function assistantCartId(cart) {
   return cart.items.length && !cart.expired && !cart.pending ? cart.id : undefined
 }
+
+const MAX_SAVED_MESSAGES = 30
+const emptyConversation = { open: false, messages: [], previousIntent: null }
+
+// The chat survives page loads within the browser tab (the app reloads on navigation).
+export function loadConversation(storage, key) {
+  try {
+    const saved = JSON.parse(storage.getItem(key))
+    if (!saved || !Array.isArray(saved.messages)) return emptyConversation
+    return {
+      open: saved.open === true,
+      messages: saved.messages.filter((message) => typeof message?.text === 'string'),
+      previousIntent: saved.previousIntent ?? null,
+    }
+  } catch {
+    return emptyConversation
+  }
+}
+
+export function saveConversation(storage, key, { open, messages, previousIntent }) {
+  try {
+    storage.setItem(key, JSON.stringify({ open, messages: messages.slice(-MAX_SAVED_MESSAGES), previousIntent }))
+  } catch {
+    // Without storage the chat just starts fresh on the next page.
+  }
+}
