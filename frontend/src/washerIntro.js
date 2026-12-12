@@ -109,10 +109,38 @@ function animateIntro(title, button, animations) {
   return animate(mascot, frameList, { duration, fill: 'both' })
 }
 
+// Login loads a new document, just like an ordinary Machines link. Carry the
+// successful sign-in across that one navigation in this tab only.
+const loginKey = 'tumble-washer-login'
+
+export function rememberWasherLogin(userId) {
+  try {
+    sessionStorage.setItem(loginKey, String(userId))
+  } catch {
+    // The optional greeting should never block sign-in.
+  }
+}
+
+export function washerIntroReason(userId) {
+  if (document.wasDiscarded) return null
+  const type = performance.getEntriesByType('navigation')[0]?.type
+  if (type === 'reload') return 'refresh'
+  if (type !== 'navigate') return null
+  try {
+    return sessionStorage.getItem(loginKey) === String(userId) ? 'login' : null
+  } catch {
+    return null
+  }
+}
+
 export function startWasherIntro(title, button) {
-  // A normal page visit, history traversal or restored discarded tab isn't a refresh.
-  const navigation = performance.getEntriesByType('navigation')[0]
-  if (navigation?.type !== 'reload' || document.wasDiscarded) return
+  // Consume the sign-in even if reduced motion skips the animation. React
+  // keeps the initial reason for the lifetime of this page.
+  try {
+    sessionStorage.removeItem(loginKey)
+  } catch {
+    // Refresh playback does not need storage.
+  }
 
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   if (motion.matches || document.hidden || !button.animate) return

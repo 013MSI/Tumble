@@ -5,7 +5,7 @@ import {
   saveConversation,
 } from './assistantChat'
 import AssistantMascot from './AssistantMascot'
-import { startWasherIntro } from './washerIntro'
+import { startWasherIntro, washerIntroReason } from './washerIntro'
 import { machineLabel, money, useCart } from './cart'
 import MachineIcon from './MachineIcon'
 import { useUser } from './UserContext'
@@ -57,7 +57,10 @@ export default function AssistantWidget({ introTitle }) {
   const cart = useCart()
   const storageKey = 'tumble-assistant:' + user.id
   const [saved] = useState(() => loadConversation(window.sessionStorage, storageKey))
-  const [open, setOpen] = useState(saved.open)
+  const [intro] = useState(() => introTitle && washerIntroReason(user.id))
+  // Keep the conversation on login, but greet the resident with the panel closed.
+  const restoreOpen = saved.open && intro !== 'login'
+  const [open, setOpen] = useState(restoreOpen)
   const [messages, setMessages] = useState(saved.messages)
   const [previousIntent, setPreviousIntent] = useState(saved.previousIntent)
   const [draft, setDraft] = useState('')
@@ -65,6 +68,7 @@ export default function AssistantWidget({ introTitle }) {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
   const [hintSeen, setHintSeen] = useState(() => {
+    if (intro && !restoreOpen) return false
     try {
       return window.localStorage.getItem('tumble-assistant-hint') === 'seen'
     } catch {
@@ -76,11 +80,10 @@ export default function AssistantWidget({ introTitle }) {
   const launcher = useRef(null)
 
   useLayoutEffect(() => {
-    // Only check for a refresh on entry, never when the chat closes.
-    if (introTitle?.current && !saved.open) {
+    if (intro && introTitle?.current && !restoreOpen) {
       return startWasherIntro(introTitle.current, launcher.current)
     }
-  }, [introTitle, saved.open])
+  }, [intro, introTitle, restoreOpen])
 
   useEffect(() => {
     saveConversation(window.sessionStorage, storageKey, { open, messages, previousIntent })
