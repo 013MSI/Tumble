@@ -13,7 +13,7 @@ function ManagerLayout({ section, children }) {
     <div className="manager-shell">
       <aside className="manager-sidebar">
         <div className="manager-sidebar-top">
-          <div className="manager-logo">Tumble</div>
+          <div className="manager-logo"><img src="/tumble-logo.png" width="28" height="28" alt="" />Tumble</div>
         </div>
 
         <nav className="manager-sidebar-nav" aria-label="Manager navigation">

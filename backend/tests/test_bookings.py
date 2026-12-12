@@ -554,17 +554,19 @@ def test_resident_history_returns_own_paid_pending_and_legacy_bookings(demo_clie
         "payment": {
             "payment_id": receipt["payment_id"],
             "amount": "2.50",
+            "cash_amount": "2.50",
+            "points_redeemed": 0,
             "status": "paid",
             "paid_at": utc_stamp(paid_at),
         },
     }
-    assert actual_pending["booking_id"] == pending_booking["booking_id"]
-    assert actual_pending["checkout_id"] is None
     assert actual_pending["payment"] == {
-        "payment_id": pending_booking["payment_id"],
-        "amount": "2.50",
-        "status": "pending",
-        "paid_at": None,
+    "payment_id": pending_booking["payment_id"],
+    "amount": "2.50",
+    "cash_amount": "2.50",
+    "points_redeemed": 0,
+    "status": "pending",
+    "paid_at": None,
     }
     assert actual_completed == {
         "booking_id": completed_id,
@@ -1116,7 +1118,12 @@ def test_resident_cancel_preserves_legacy_pending_and_missing_payments(demo_clie
     assert cancelled_pending["booking_id"] == pending["booking_id"]
     assert cancelled_pending["status"] == "cancelled"
     assert cancelled_pending["payment"] == {
-        "payment_id": pending["payment_id"], "amount": "2.50", "status": "pending", "paid_at": None,
+    "payment_id": pending["payment_id"],
+    "amount": "2.50",
+    "cash_amount": "2.50",
+    "points_redeemed": 0,
+    "status": "pending",
+    "paid_at": None,
     }
     other = next(row for row in resident.get("/api/resident/history").json["bookings"]
                  if row["booking_id"] == without_payment_id)

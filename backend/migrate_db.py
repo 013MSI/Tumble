@@ -112,6 +112,17 @@ def pending_migrations(cursor):
         migrations.append("migrate_current_bookings.sql")
     if machine_status_upgrade_needed(cursor):
         migrations.append("migrate_machine_maintenance.sql")
+    cursor.execute(
+        """SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'
+        AND COLUMN_NAME = 'points_redeemed'"""
+    )
+    if cursor.fetchone() is None:
+        migrations.append('migrate_tumble_points_payment.sql')
+    if 'tenant_points_ledger' not in tables:
+        migrations.append('migrate_tumble_points_ledger.sql')
+    elif tables['tenant_points_ledger'] != 'BASE TABLE':
+        raise RuntimeError('tenant_points_ledger must be a base table.')
     return migrations
 
 

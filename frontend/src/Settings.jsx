@@ -4,6 +4,7 @@ import ManagerLayout from './ManagerLayout'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { useUser } from './UserContext'
 import RegisterBuilding from './RegisterBuilding'
+import TumblePoints from './TumblePoints'
 
 // Class names differ between the resident (phone) and manager (desktop) styles.
 const styles = {
@@ -149,8 +150,10 @@ function Settings() {
        <h1>Account</h1>
       </section>
 
-      <AccountForm />
-
+      <div className="settings-content">
+        <AccountForm />
+        <TumblePoints />
+      </div>
       <ResidentNav active="account" />
     </main>
   )

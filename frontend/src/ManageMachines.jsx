@@ -3,6 +3,7 @@ import ManagerLayout from './ManagerLayout'
 import { useUser } from './UserContext'
 import { addMachine, deleteMachine, getMachines, updateMachine } from './api'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
+import { formatCents, splitMachinePrice } from './pricing'
 
 const scheduleDate = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -85,6 +86,7 @@ function MachineInventory({ buildingName }) {
   ).length
   const washerCount = machines.filter((machine) => machine.type === 'washer').length
   const dryerCount = machines.filter((machine) => machine.type === 'dryer').length
+  const priceBreakdown = editor ? splitMachinePrice(editor.price) : null
 
   function openEditor(values) {
     setEditor(values)
@@ -95,7 +97,8 @@ function MachineInventory({ buildingName }) {
     openEditor({
       id: null,
       type: 'washer',
-      price: '3.00',
+      price: '3.50',
+      priceTouched: false,
       cycleLength: '45',
       status: 'available',
     })
@@ -323,12 +326,17 @@ function MachineInventory({ buildingName }) {
                 <select
                   id="machine-type"
                   value={editor.type}
-                  onChange={(event) =>
-                    setEditor({
-                      ...editor,
-                      type: event.target.value,
-                    })
-                  }
+                  onChange={(event) => {
+                    const nextType = event.target.value
+                    setEditor((current) => ({
+                      ...current,
+                      type: nextType,
+                      // Update a new machine's default unless the manager changed it.
+                      price: current.id === null && !current.priceTouched
+                        ? (nextType === 'washer' ? '3.50' : '2.50')
+                        : current.price,
+                    }))
+                  }}
                 >
                   <option value="washer">Washer</option>
                   <option value="dryer">Dryer</option>
@@ -346,10 +354,11 @@ function MachineInventory({ buildingName }) {
                     step="0.01"
                     value={editor.price}
                     onChange={(event) =>
-                      setEditor({
-                        ...editor,
+                      setEditor((current) => ({
+                        ...current,
                         price: event.target.value,
-                      })
+                        priceTouched: true,
+                      }))
                     }
                     required
                   />
@@ -377,6 +386,25 @@ function MachineInventory({ buildingName }) {
                 </div>
               </div>
 
+              {editor && (
+                <section className="manager-price-preview" aria-label="Price guidance" aria-live="polite">
+                  <div className="manager-price-preview-title">
+                    <span>Estimated earnings</span>
+                  </div>
+                  {priceBreakdown ? (
+                    <div className="manager-price-preview-split">
+                      <div>
+                        <span>Building · 80%</span>
+                        <strong>${formatCents(priceBreakdown.buildingCents)}</strong>
+                      </div>
+                      <div>
+                        <span>Tumble · 20%</span>
+                        <strong>${formatCents(priceBreakdown.tumbleCents)}</strong>
+                      </div>
+                    </div>
+                  ) : <small>Enter a valid price to preview the split.</small>}
+                </section>
+              )}
               <div className="manager-field">
                 <label htmlFor="machine-status">Status</label>
                 <select
@@ -394,7 +422,6 @@ function MachineInventory({ buildingName }) {
                   ))}
                 </select>
               </div>
-              <p>Residents can't book a machine marked Maintenance or Unavailable. It shows as In use automatically while a reservation is running.</p>
 
               {editorError && <p role="alert">{editorError}</p>}
 

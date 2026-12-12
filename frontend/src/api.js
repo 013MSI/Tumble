@@ -119,6 +119,10 @@ export async function getSlotAvailability({ machineId, dryerId, starts }) {
   return data.slots
 }
 
+export function getTumblePoints() {
+  return request('/api/resident/points', { fallbackError: 'Could not load Tumble Points' })
+}
+
 export function getResidentHistory() {
   return request('/api/resident/history', { fallbackError: 'Could not load your history' })
 }

@@ -119,8 +119,12 @@ function BookingReceipt({ receipt, onUnavailable }) {
         <section className="payment-total">
           <div className="payment-total-row">
             <span>Total paid</span>
-            <strong>{amountFormat.format(total)}</strong>
+            <strong>{amountFormat.format(receipt.cash_paid ?? total)}</strong>
           </div>
+          {receipt.points_redeemed > 0 && (
+            <p>{receipt.points_redeemed.toLocaleString()} Tumble Points applied
+              (−{amountFormat.format(receipt.points_redeemed / 100)}).</p>
+          )}
           <p>Simulated payment.</p>
         </section>
 

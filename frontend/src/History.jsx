@@ -128,7 +128,7 @@ function paymentRecords(bookings) {
       date,
       legacyRefund ? 'refunded' : payment.paid_at ? 'paid' : 'pending',
       legacyRefund ? 'Refunded ' : payment.paid_at ? 'Paid ' : 'Scheduled for ',
-      Math.round(Number(payment.amount) * 100)
+      Math.round(Number(payment.cash_amount ?? payment.amount) * 100)
     )
 
     if (booking.cancellation && payment.paid_at) {

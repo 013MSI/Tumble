@@ -107,11 +107,11 @@ def activity_rows(cursor, building_ids, start_date, end_date):
                -- A cancelled booking with no refund record and a payment still marked paid is legacy
                -- data with an unknown refund, so it is left out of revenue.
                SUM(CASE WHEN b.status = 'cancelled' AND c.booking_id IS NULL AND p.payment_status = 'paid'
-                        THEN 0 ELSE p.amount END) AS payments,
+                        THEN 0 ELSE (p.amount - COALESCE(p.points_redeemed, 0) / 100) END) AS payments,
                SUM(CASE
                    WHEN b.status <> 'cancelled' THEN 0
                    WHEN c.booking_id IS NOT NULL THEN c.refund_amount
-                   WHEN p.payment_status = 'refunded' THEN p.amount
+                   WHEN p.payment_status = 'refunded' THEN p.amount - COALESCE(p.points_redeemed, 0) / 100
                    ELSE 0 END) AS refunds
         FROM machine AS m
         JOIN booking AS b ON b.machine_id = m.machine_id
