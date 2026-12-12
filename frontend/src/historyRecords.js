@@ -41,7 +41,7 @@ export function bookingAmount(booking, eventStatus) {
     const amountCents = cents(booking.cancellation.refund_amount)
     return { amountCents, amountLabel: amountCents ? 'refunded' : 'no refund' }
   }
-  return { amountCents: cents(payment.amount), amountLabel: eventStatus ?? payment.status }
+  return { amountCents: cents(payment.cash_amount ?? payment.amount), amountLabel: eventStatus ?? payment.status }
 }
 
 function checkoutAmount(group) {
@@ -91,7 +91,7 @@ export function receiptDetails(receipt, history) {
     if (amountLabel === 'refunded') refundedCents += amountCents
     bookings.push({ ...current, amount: line.amount })
   }
-  return { bookings, refundedCents, netCents: cents(receipt.total) - refundedCents }
+  return { bookings, refundedCents, netCents: cents(receipt.cash_paid ?? receipt.total) - refundedCents }
 }
 
 export function bookingSections(bookings, filter = 'all', now = new Date()) {

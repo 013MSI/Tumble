@@ -132,6 +132,10 @@ export function askAssistant({ message, previousIntent, cartId }) {
   })
 }
 
+export function getTumblePoints() {
+  return request('/api/resident/points', { fallbackError: 'Could not load Tumble Points' })
+}
+
 export function getCart(cartId) {
   return request('/api/resident/cart/' + encodeURIComponent(cartId), {
     fallbackError: 'Unable to refresh your cart.',
@@ -182,7 +186,8 @@ export function getCancellationQuote(bookingId) {
 export function cancelResidentBooking(
   bookingId,
   expectedRefundTotal,
-  expectedBookingIds
+  expectedBookingIds,
+  expectedPointsRefundTotal
 ) {
   return request(
     `/api/resident/bookings/${bookingId}/cancel`,
@@ -190,7 +195,11 @@ export function cancelResidentBooking(
       method: 'POST',
       body: expectedRefundTotal === undefined
         ? {}
-        : { expected_refund_total: expectedRefundTotal, expected_booking_ids: expectedBookingIds },
+        : {
+          expected_refund_total: expectedRefundTotal,
+          expected_booking_ids: expectedBookingIds,
+          expected_points_refund_total: expectedPointsRefundTotal,
+        },
       fallbackError: 'Could not cancel your booking',
     }
   )

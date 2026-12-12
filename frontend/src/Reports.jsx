@@ -85,7 +85,7 @@ function ReportSummary({ totals, commission }) {
       <article>
         <h2>Building share</h2>
         <strong>{money.format(totals.building_share)}</strong>
-        <p>{100 - commission}% of net revenue</p>
+        <p>{100 - commission}% of retained booking value</p>
       </article>
       <article>
         <h2>Net revenue</h2>
@@ -135,7 +135,7 @@ function MachineBreakdown({ machines, totals, commission }) {
     ['Minutes', 'booked_minutes'],
     ['Refunds', 'refunds', money],
     ['Net revenue', 'revenue', money],
-    [`Tumble ${commission}%`, 'tumble_commission', money],
+    ['Tumble net after rewards', 'tumble_commission', money],
     [`Building ${100 - commission}%`, 'building_share', money],
   ]
 
@@ -149,7 +149,7 @@ function MachineBreakdown({ machines, totals, commission }) {
     <section className="report-panel report-breakdown" aria-labelledby="report-machine-title">
       <header>
         <h2 id="report-machine-title">Revenue by machine</h2>
-        <p>Tumble commission ({commission}%) · {money.format(totals.tumble_commission)}</p>
+        <p>Tumble net after funding rewards · {money.format(totals.tumble_commission)}</p>
       </header>
       <table aria-labelledby="report-machine-title">
         <thead>

@@ -143,6 +143,17 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cart.sql")
     elif tables["booking_hold"] != "BASE TABLE":
         raise RuntimeError("booking_hold must be a base table.")
+    cursor.execute(
+        """SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'
+        AND COLUMN_NAME = 'points_redeemed'"""
+    )
+    if cursor.fetchone() is None:
+        migrations.append('migrate_tumble_points_payment.sql')
+    if 'tenant_points_ledger' not in tables:
+        migrations.append('migrate_tumble_points_ledger.sql')
+    elif tables['tenant_points_ledger'] != 'BASE TABLE':
+        raise RuntimeError('tenant_points_ledger must be a base table.')
     return migrations
 
 

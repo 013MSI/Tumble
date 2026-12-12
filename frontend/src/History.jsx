@@ -128,7 +128,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
                 {amount.amountLabel && <span>Payment #{payment.payment_id}</span>}
                 {reason && <span>{reason}</span>}
                 {showRefund && (
-                  <span>{cancellation.refund_percent}% refund on {amountFormat.format(Number(payment.amount))}</span>
+                  <span>{cancellation.refund_percent}% refund on {amountFormat.format(Number(payment.cash_amount ?? payment.amount))}</span>
                 )}
               </>
             ) : (
@@ -145,7 +145,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
                   {showPayments ? 'Payment #' + payment.payment_id : statusLabels[bookingStatus(booking, now)]}
                   {reason && <small>{reason}</small>}
                   {showRefund && Number(cancellation.refund_percent) < 100 && (
-                    <small>{cancellation.refund_percent}% of {amountFormat.format(Number(payment.amount))}</small>
+                    <small>{cancellation.refund_percent}% of {amountFormat.format(Number(payment.cash_amount ?? payment.amount))}</small>
                   )}
                 </span>
                 <HistoryAmount amountCents={amount.amountCents} amountLabel={showPayments ? null : amount.amountLabel} />
@@ -325,7 +325,10 @@ function CancelBookingDialog({ bookings, changed, onConfirm, onClose }) {
     setError('')
 
     try {
-      await onConfirm(bookingId, quote.refund_total, quote.bookings.map(item => item.booking_id))
+      await onConfirm(
+        bookingId, quote.refund_total, quote.bookings.map(item => item.booking_id),
+        quote.points_refund_total,
+      )
       dialog.current?.close()
     } catch (requestError) {
       if (requestError.code === 'booking_not_cancellable') {
@@ -421,19 +424,21 @@ function CancelBookingDialog({ bookings, changed, onConfirm, onClose }) {
               </div>
 
               <div className="booking-cancel-total">
-                <span>Refund amount</span>
+                <span>Cash refund</span>
                 <strong>
                   {amountFormat.format(Number(quote.refund_total))}
                 </strong>
               </div>
+              <div className="booking-cancel-total">
+                <span>Points returned</span>
+                <strong>{quote.points_refund_total.toLocaleString()} points</strong>
+              </div>
             </div>
 
             <p className="booking-cancel-note">
-              {Number(quote.paid_total) === 0
-                ? 'No payment was collected, so no refund is due.'
-                : Number(quote.refund_total) === 0
-                  ? 'No refund applies this close to your booking time.'
-                  : 'This simulated refund will be recorded in your payment history.'}
+              {Number(quote.refund_total) === 0 && quote.points_refund_total === 0
+                ? 'No cash or points refund applies to this cancellation.'
+                : 'The cash and points refunds above will be recorded with your cancellation.'}
             </p>
           </>
         )}
@@ -549,11 +554,12 @@ function History() {
     cancellationTrigger.current?.focus()
   }
 
-  async function confirmCancellation(bookingId, expectedRefundTotal, expectedBookingIds) {
+  async function confirmCancellation(bookingId, expectedRefundTotal, expectedBookingIds, expectedPointsRefundTotal) {
     const { bookings: updated } = await cancelResidentBooking(
       bookingId,
       expectedRefundTotal,
-      expectedBookingIds
+      expectedBookingIds,
+      expectedPointsRefundTotal
     )
 
     historyRequestId.current += 1
@@ -577,7 +583,10 @@ function History() {
       ? ` ${amountFormat.format(refundCents / 100)} simulated refund recorded.`
       : ' No refund issued.'
 
-    setCancellationNotice(cancelled + refundMessage)
+    const pointsMessage = expectedPointsRefundTotal > 0
+      ? ` ${expectedPointsRefundTotal.toLocaleString()} points returned.`
+      : ''
+    setCancellationNotice(cancelled + refundMessage + pointsMessage)
     notifyBookingUpdate()
   }
 

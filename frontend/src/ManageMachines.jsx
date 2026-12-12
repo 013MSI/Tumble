@@ -10,6 +10,7 @@ import ManagerIcon from './ManagerIcon'
 import ManagerLayout from './ManagerLayout'
 import { useManagerMachines } from './useManagerMachines'
 import { useUser } from './UserContext'
+import { formatCents, splitMachinePrice } from './pricing'
 import './ManageMachines.css'
 
 const filters = { all: 'All', ...machineStatuses }
@@ -226,7 +227,8 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
   // Keep unsaved edits separate from polling. Only submit fields the manager changed.
   const [original] = useState(machine)
   const [type, setType] = useState(original?.type ?? 'washer')
-  const [price, setPrice] = useState(original?.cost ?? '3.00')
+  const [price, setPrice] = useState(original?.cost ?? '3.50')
+  const [priceTouched, setPriceTouched] = useState(false)
   const [cycle, setCycle] = useState(original?.duration_min ?? 45)
   const [status, setStatus] = useState(original?.service_status ?? 'available')
   const [openHour, setOpenHour] = useState(original?.open_hour ?? DEFAULT_OPEN_HOUR)
@@ -243,6 +245,7 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
   if (closeHour !== original?.close_hour) changes.close_hour = closeHour
   const hoursError = hoursProblem(openHour, closeHour, cycle)
   const takingOffline = machine && offlineStatuses.includes(changes.status)
+  const priceBreakdown = splitMachinePrice(price)
 
   function submit(event) {
     event.preventDefault()
@@ -307,7 +310,11 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
         <fieldset disabled={busy}>
           <div className="manager-field">
             <label htmlFor="machine-type">Type</label>
-            <select id="machine-type" value={type} onChange={event => setType(event.target.value)}>
+            <select id="machine-type" value={type} onChange={event => {
+              const nextType = event.target.value
+              setType(nextType)
+              if (!original && !priceTouched) setPrice(nextType === 'washer' ? '3.50' : '2.50')
+            }}>
               <option value="washer">Washer</option>
               <option value="dryer">Dryer</option>
             </select>
@@ -316,7 +323,7 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
             <div className="manager-field">
               <label htmlFor="machine-price">Price ($)</label>
               <input id="machine-price" type="number" required min="0" max="9999.99" step="0.01"
-                value={price} onChange={event => setPrice(event.target.value)} />
+                value={price} onChange={event => { setPrice(event.target.value); setPriceTouched(true) }} />
             </div>
             <div className="manager-field">
               <label htmlFor="machine-cycle">Cycle length (min)</label>
@@ -324,6 +331,21 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
                 value={cycle} onChange={event => setCycle(event.target.value)} />
             </div>
           </div>
+          <section className="manager-price-preview" aria-label="Estimated earnings" aria-live="polite">
+            <div className="manager-price-preview-title">Estimated earnings per cycle</div>
+            {priceBreakdown ? (
+              <div className="manager-price-preview-split">
+                <div>
+                  <span>Building · 80%</span>
+                  <strong>${formatCents(priceBreakdown.buildingCents)}</strong>
+                </div>
+                <div>
+                  <span>Tumble · 20%</span>
+                  <strong>${formatCents(priceBreakdown.tumbleCents)}</strong>
+                </div>
+              </div>
+            ) : <small>Enter a valid price to preview the split.</small>}
+          </section>
           <div className="manager-field">
             <label htmlFor="machine-status">Service status</label>
             <select id="machine-status" value={status} aria-describedby="service-hint"

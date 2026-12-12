@@ -19,7 +19,7 @@ const navItems = [
 function Brand() {
   return (
     <a className="brand manager-brand" href="/manager/overview">
-      <img src="/favicon.svg" width="34" height="34" alt="" /> Tumble
+      <img src="/tumble-logo.png" width="34" height="34" alt="" /> Tumble
     </a>
   )
 }

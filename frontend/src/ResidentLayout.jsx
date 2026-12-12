@@ -9,7 +9,7 @@ export function ResidentHeader() {
   return (
     <header className="signup-header resident-header">
       <div className="brand">
-        <img src="/favicon.svg" width="34" height="34" alt="" />
+        <img src="/tumble-logo.png" width="34" height="34" alt="" />
         Tumble
       </div>
       <div className="resident-actions">

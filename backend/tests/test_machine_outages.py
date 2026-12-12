@@ -174,11 +174,16 @@ def test_partial_outage_preserves_the_dryer_and_requotes_its_own_start(
     assert survivor["payment_status"] == "paid"
     assert resident.get("/api/machines").json["remaining_capacity"] == 4
     quote = resident.get(dryer_url + "/cancellation-quote").json
-    assert quote["bookings"] == [{"booking_id": dryer_id, "refund_amount": dryer_refund}]
+    assert quote["bookings"] == [
+        {"booking_id": dryer_id, "refund_amount": dryer_refund, "points_refund": 0}
+    ]
+    assert quote["points_refund_total"] == 0
     assert quote["paid_total"] == "2.00"
     assert quote["refund_total"] == dryer_refund
     cancelled = resident.post(dryer_url + "/cancel", json={
-        "expected_refund_total": dryer_refund, "expected_booking_ids": [dryer_id],
+        "expected_refund_total": dryer_refund,
+        "expected_points_refund_total": quote["points_refund_total"],
+        "expected_booking_ids": [dryer_id],
     })
     assert cancelled.status_code == 200
     row, = cancelled.json["bookings"]

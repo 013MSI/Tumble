@@ -136,8 +136,12 @@ function BookingReceipt({ receipt, onUnavailable }) {
             <span>{refundedCents ? 'Net paid' : 'Total paid'}</span>
             <strong>{amountFormat.format(netCents / 100)}</strong>
           </div>
+          {receipt.points_redeemed > 0 && (
+            <p>{receipt.points_redeemed.toLocaleString()} Tumble Points applied
+              (−{amountFormat.format(receipt.points_redeemed / 100)}).</p>
+          )}
           {refundedCents > 0 && (
-            <p>{amountFormat.format(receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
+            <p>{amountFormat.format(receipt.cash_paid ?? receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
           )}
           <p>Simulated payment.</p>
         </section>

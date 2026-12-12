@@ -26,7 +26,10 @@ function Login({ serverError = '', onNavigate }) {
     <main className="signup-page login-page auth-page">
       <div className="auth-brand">
         <section className="signup-intro">
-          <h1 className="auth-wordmark">Tumble</h1>
+          <div className="auth-lockup">
+            <img src="/tumble-logo.png" className="auth-symbol" width="100" height="100" alt="" />
+            <h1 className="auth-wordmark">Tumble</h1>
+          </div>
         </section>
       </div>
 
