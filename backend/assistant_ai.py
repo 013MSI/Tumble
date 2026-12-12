@@ -27,6 +27,8 @@ else:
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-20b"
 REQUEST_TIMEOUT_SECONDS = 8
+# Groq sits behind Cloudflare, which rejects Python's default "Python-urllib" agent (error 1010).
+USER_AGENT = "TumbleBookingAssistant/1.0"
 
 # What the model must return. Strict JSON schemas can't use null, so
 # "unspecified" and -1 stand for a missing value.
@@ -121,7 +123,7 @@ class OpenAICompatibleProvider:
             "max_completion_tokens": 1024,
             "response_format": self.response_format(),
         }
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers, method="POST")

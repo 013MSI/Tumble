@@ -63,6 +63,7 @@ def test_groq_request_uses_a_strict_schema_and_maps_the_answer(monkeypatch):
     }
     assert sent["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert sent["headers"]["Authorization"] == "Bearer test-key"
+    assert sent["headers"]["User-agent"] == "TumbleBookingAssistant/1.0"  # Not Python-urllib.
     body = sent["body"]
     assert body["model"] == "openai/gpt-oss-20b" and body["temperature"] == 0
     assert body["response_format"]["type"] == "json_schema"
