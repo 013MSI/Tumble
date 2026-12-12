@@ -1,6 +1,9 @@
-// Booking starts are offered on the hour. Each machine has its own booking
-// hours (open_hour to close_hour, building-local whole hours, default 7 AM to
-// 10 PM), and a cycle must finish by closing unless the machine is open 24 hours.
+import { addDays, buildingDate, buildingInstant } from './buildingTime.js'
+
+// Booking starts are offered on the hour, in the building's time zone (never the
+// browser's). Each machine has its own booking hours (open_hour to close_hour,
+// whole hours of building time, default 7 AM to 10 PM), and a cycle must finish
+// by closing unless the machine is open 24 hours.
 export const DEFAULT_OPEN_HOUR = 7
 export const DEFAULT_CLOSE_HOUR = 22
 const dayHours = Array.from({ length: 24 }, (_, hour) => hour)
@@ -20,16 +23,6 @@ export function hoursLabel(machine) {
   return `${formatHour(machine.open_hour)} – ${formatHour(machine.close_hour)}`
 }
 
-function startAt(date, hour) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) return null
-  const [year, month, day] = date.split('-').map(Number)
-  const start = new Date(year, month - 1, day, hour)
-  if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== day) {
-    return null
-  }
-  return start
-}
-
 function isoStamp(date) {
   return date.toISOString().replace('.000Z', 'Z')
 }
@@ -38,24 +31,19 @@ function isoStamp(date) {
 export function bookingStartAt(date, time) {
   const match = /^(1[0-2]|[1-9]):00 (AM|PM)$/.exec(time ?? '')
   if (!match) return null
-  const start = startAt(date, (Number(match[1]) % 12) + (match[2] === 'PM' ? 12 : 0))
+  const start = buildingInstant(date, (Number(match[1]) % 12) + (match[2] === 'PM' ? 12 : 0))
   return start && isoStamp(start)
 }
 
-export function bookingDates(today = new Date()) {
-  return Array.from({ length: 3 }, (_, index) => {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + index + 1)
-    return [
-      date.getFullYear(),
-      String(date.getMonth() + 1).padStart(2, '0'),
-      String(date.getDate()).padStart(2, '0'),
-    ].join('-')
-  })
+// The next three calendar days at the building.
+export function bookingDates(now = new Date()) {
+  const today = buildingDate(now)
+  return [1, 2, 3].map((days) => addDays(today, days))
 }
 
 // Every hourly start on these dates. The server skips times outside each machine's hours.
 export function bookingStarts(dates = bookingDates()) {
-  return dates.flatMap((date) => dayHours.map((hour) => startAt(date, hour)).filter(Boolean).map(isoStamp))
+  return dates.flatMap((date) => dayHours.map((hour) => buildingInstant(date, hour)).filter(Boolean).map(isoStamp))
 }
 
 // The hourly starts a resident can pick for this machine.
@@ -64,12 +52,11 @@ export function machineStarts(machine, dates = bookingDates()) {
   const close = machine.close_hour ?? DEFAULT_CLOSE_HOUR
   const cycle = machine.duration_min * 60000
   return dates.flatMap((date) => {
-    const closing = startAt(date, 0)
+    const closing = buildingInstant(date, close)
     if (!closing) return []
-    closing.setHours(close)
     return dayHours.filter((hour) => hour >= open && hour < close)
-      .map((hour) => startAt(date, hour))
-      .filter((start) => openAllDay(machine) || start.getTime() + cycle <= closing.getTime())
+      .map((hour) => buildingInstant(date, hour))
+      .filter((start) => start && (openAllDay(machine) || start.getTime() + cycle <= closing.getTime()))
       .map(isoStamp)
   })
 }

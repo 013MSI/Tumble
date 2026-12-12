@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getSlotAvailability } from './api'
 import { bookingDates, bookingStartAt, hoursLabel, machineStarts } from './bookingTimes'
+import { buildingFormat, dateLabelInstant } from './buildingTime'
 import { cartDate, cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, useCart } from './cart'
 import { checkoutStorageKey, readCheckout } from './checkoutSession'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
@@ -9,7 +10,7 @@ import MachineIcon from './MachineIcon'
 import { useMachineCatalog } from './useMachineCatalog'
 import { useUser } from './UserContext'
 
-const dayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+const dayLabel = buildingFormat({ weekday: 'short', month: 'short', day: 'numeric' })
 
 function canChooseMachine(machine) {
   return machine && machine.status !== 'maintenance' && machine.status !== 'out_of_order'
@@ -165,7 +166,7 @@ function ChooseTime({ machine, remaining, retry }) {
       </section>
       <section className="booking-date">
         <h2>{fixedDay ? 'Cart date' : 'Date'}</h2>
-        {fixedDay ? <p>{cartDate.format(new Date(day + 'T12:00:00'))}</p> : (
+        {fixedDay ? <p>{cartDate.format(dateLabelInstant(day))}</p> : (
           <div className="booking-options">
             {dates.map((date) => {
               const soldOut = slots && !starts.some((start) => localDate(start) === date && slots.get(start))
@@ -173,7 +174,7 @@ function ChooseTime({ machine, remaining, retry }) {
                 <button key={date} className={date === day ? 'selected' : ''}
                   disabled={saving || soldOut} aria-pressed={date === day}
                   onClick={() => { setDay(date); setChoice(null); setError('') }}>
-                  {dayLabel.format(new Date(date + 'T12:00:00'))}
+                  {dayLabel.format(dateLabelInstant(date))}
                   {soldOut && <span className="booking-slot-label">Sold out</span>}
                 </button>
               )
@@ -209,7 +210,7 @@ function ChooseTime({ machine, remaining, retry }) {
       <div className="checkout-aside">
         <section className="booking-capacity">
           <h2>Selected cycle</h2>
-          <p>{cartDate.format(new Date(day + 'T12:00:00'))}</p>
+          <p>{cartDate.format(dateLabelInstant(day))}</p>
           <p>{available ? cycleTime.formatRange(new Date(choice), end) : 'Select a start time'}</p>
           <p className="booking-summary-note">
             {cart.expired ? 'Check availability in your cart to hold this time.'
