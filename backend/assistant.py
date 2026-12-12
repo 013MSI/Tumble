@@ -180,8 +180,12 @@ def open_matches(cursor, building_id, machines, starts, now):
         SELECT h.machine_id, h.start_at, h.end_at
         FROM booking_hold AS h JOIN machine AS m ON m.machine_id = h.machine_id
         WHERE m.building_id = %s AND h.expires_at > %s AND h.start_at < %s AND h.end_at > %s
+        UNION ALL
+        SELECT w.machine_id, w.start_at, w.end_at
+        FROM maintenance_window AS w JOIN machine AS m ON m.machine_id = w.machine_id
+        WHERE m.building_id = %s AND w.start_at < %s AND w.end_at > %s
         """,
-        (building_id, latest_end, min(starts), building_id, now, latest_end, min(starts)),
+        (building_id, latest_end, min(starts), building_id, now, latest_end, min(starts), building_id, latest_end, min(starts)),
     )
     taken = {}
     for row in cursor.fetchall():

@@ -1,3 +1,4 @@
+import MaintenancePanel from './MaintenancePanel'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { addMachine, deleteMachine, setBuildingMachineHours, updateMachine } from './api'
 import { closingHours, DEFAULT_CLOSE_HOUR, DEFAULT_OPEN_HOUR, hoursLabel, openingHours } from './bookingTimes'
@@ -483,6 +484,7 @@ function MachineInventory({ buildingId, building, view, onViewChange }) {
       </>
     }>
       <div className="inventory">
+        {machines && <MaintenancePanel machines={machines} refresh={refresh} />}
         {!machines && !error && <p role="status">Loading machines…</p>}
         {error && (
           <div className="inventory-notice">

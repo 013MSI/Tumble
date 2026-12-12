@@ -143,6 +143,8 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cart.sql")
     elif tables["booking_hold"] != "BASE TABLE":
         raise RuntimeError("booking_hold must be a base table.")
+    if not {"maintenance_window", "announcement"}.issubset(tables):
+        migrations.append("migrate_scheduled_maintenance.sql")
     return migrations
 
 

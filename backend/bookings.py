@@ -339,9 +339,12 @@ def machine_slot_taken(cursor, machine_id, start_at, end_at, now, *, exclude_hol
         SELECT 1 FROM booking_hold
         WHERE machine_id = %s AND expires_at > %s AND start_at < %s AND end_at > %s
           AND (%s IS NULL OR tenant_id <> %s OR cart_id <> %s)
+        UNION ALL
+        SELECT 1 FROM maintenance_window
+        WHERE machine_id = %s AND start_at < %s AND end_at > %s
         LIMIT 1
         """,
-        (machine_id, end_at, start_at, machine_id, now, end_at, start_at, cart_id, tenant_id, cart_id),
+        (machine_id, end_at, start_at, machine_id, now, end_at, start_at, cart_id, tenant_id, cart_id, machine_id, end_at, start_at),
     )
     return cursor.fetchone() is not None
 
