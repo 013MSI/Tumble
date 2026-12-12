@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getSlotAvailability } from './api'
-import { bookingDates, bookingStartAt, bookingStarts } from './bookingTimes'
+import { bookingDates, bookingStartAt, hoursLabel, machineStarts } from './bookingTimes'
 import { cartDate, cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, useCart } from './cart'
 import { checkoutStorageKey, readCheckout } from './checkoutSession'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
@@ -85,15 +85,17 @@ function ChooseTime({ machine, remaining, retry }) {
   const full = !existing && (remaining === 0 || items.length >= cartLimit)
   const blocked = cart.loading || full || cart.pending || (cart.expired && !existing)
 
+  const { type: machineType, open_hour: openHour, close_hour: closeHour, duration_min: cycleMinutes } = machine
   const starts = useMemo(() => {
-    const options = new Set(bookingStarts(fixedDay ? [day] : dates))
-    if (machine.type === 'dryer') {
+    const hours = { open_hour: openHour, close_hour: closeHour, duration_min: cycleMinutes }
+    const options = new Set(machineStarts(hours, fixedDay ? [day] : dates))
+    if (machineType === 'dryer') {
       for (const end of dryerStarts(items)) options.add(end)
     }
     // Independently chosen times stay editable if a washer is later removed.
     if (existing) options.add(existing.start_at)
     return [...options].sort()
-  }, [dates, day, existing, fixedDay, items, machine.type])
+  }, [closeHour, cycleMinutes, dates, day, existing, fixedDay, items, machineType, openHour])
 
   useEffect(() => {
     if (blocked) return
@@ -158,6 +160,7 @@ function ChooseTime({ machine, remaining, retry }) {
         <div>
           <h2>{machineLabel(machine)}</h2>
           <p>Building {machine.building_id} · {machine.duration_min} min · {money.format(machine.cost)}</p>
+          {hoursLabel(machine) && <p>Booking hours: {hoursLabel(machine)}</p>}
         </div>
       </section>
       <section className="booking-date">

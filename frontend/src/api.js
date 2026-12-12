@@ -241,7 +241,8 @@ export async function updateBuildingDetails(buildingId, details) {
   })
 }
 
-// details: { type: 'washer' | 'dryer', cost: '2.50', duration_min: 35, status: 'available' | 'maintenance' | 'out_of_order' }
+// details: { type: 'washer' | 'dryer', cost: '2.50', duration_min: 35, status: 'available' | 'maintenance' | 'out_of_order',
+//   open_hour: 7, close_hour: 22 } (hours are optional and default to 7 AM to 10 PM)
 export async function addMachine(details) {
   return request('/api/manager/machines', {
     method: 'POST',
@@ -255,6 +256,15 @@ export async function updateMachine(machineId, changes) {
     method: 'PATCH',
     body: changes,
     fallbackError: 'Could not save the machine',
+  })
+}
+
+// Gives every machine in the building the same booking hours (whole hours, close 1-24).
+export async function setBuildingMachineHours(buildingId, openHour, closeHour) {
+  return request(`/api/manager/buildings/${buildingId}/machine-hours`, {
+    method: 'PUT',
+    body: { open_hour: openHour, close_hour: closeHour },
+    fallbackError: 'Could not save the booking hours',
   })
 }
 

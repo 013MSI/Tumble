@@ -284,6 +284,27 @@ body:has(.inventory-editor[open]) {
   color: var(--color-danger);
 }
 
+.inventory-hours-field {
+  gap: 8px;
+}
+
+.inventory-hours-field .manager-field-label {
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inventory-hours-intro {
+  margin: 0;
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+.inventory-hours {
+  display: block;
+  font-size: 13px;
+}
+
 .inventory-editor .manager-form-actions button {
   flex-grow: 1;
 }

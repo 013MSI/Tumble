@@ -52,6 +52,10 @@ def test_database():
         (1, 1, 'washer', 2.50, 35, 'available'),
         (2, 1, 'washer', 2.50, 35, 'available'),
         (3, 1, 'dryer', 2.00, 45, 'available');
+
+    -- Open around the clock so tests can book at any time of day. Hours tests set their own.
+    ALTER TABLE machine ALTER open_hour SET DEFAULT 0, ALTER close_hour SET DEFAULT 24;
+    UPDATE machine SET open_hour = 0, close_hour = 24;
     """
 
     with mysql.connector.connect(**settings) as admin, admin.cursor() as cursor:

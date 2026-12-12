@@ -77,6 +77,22 @@ def machine_status_upgrade_needed(cursor):
     return "maintenance" not in row[0]
 
 
+def machine_hours_upgrade_needed(cursor):
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'machine'
+        AND COLUMN_NAME IN ('open_hour', 'close_hour')
+        """
+    )
+    found = {name.lower() for (name,) in cursor.fetchall()}
+    if not found:
+        return True
+    if found != {"open_hour", "close_hour"}:
+        raise RuntimeError("machine must have both open_hour and close_hour, or neither.")
+    return False
+
+
 def manager_links_missing(cursor):
     cursor.execute(
         """
@@ -121,6 +137,8 @@ def pending_migrations(cursor):
         migrations.append("migrate_current_bookings.sql")
     if machine_status_upgrade_needed(cursor):
         migrations.append("migrate_machine_maintenance.sql")
+    if machine_hours_upgrade_needed(cursor):
+        migrations.append("migrate_machine_hours.sql")
     if "booking_hold" not in tables:
         migrations.append("migrate_booking_cart.sql")
     elif tables["booking_hold"] != "BASE TABLE":
