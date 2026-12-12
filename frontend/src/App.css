@@ -1551,9 +1551,22 @@ a.machines-nav-item:hover {
   .cart-page .payment-summary {
     padding: 16px;
   }
+}
 
+/* The item layout follows the width of the cart box, not the screen: on
+   desktop the sidebar and the checkout column can make the box narrow. */
+.cart-page .payment-summary {
+  container-type: inline-size;
+}
+
+.cart-item-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 459px) {
   .cart-item {
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     padding: 14px 0 4px;
   }
