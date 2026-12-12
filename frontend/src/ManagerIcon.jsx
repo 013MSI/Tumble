@@ -1,4 +1,6 @@
 const icons = {
+  cards: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  list: 'M3 5h1m-1 7h1m-1 7h1M9 5h12M9 12h12M9 19h12',
   home: 'M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
   machines: 'M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 4h6m4 0h.1M17 14a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-10 0c3-3 6 3 10 0',
   building: 'M3 22V7h5V2h9v5h4v15h-7v-4h-4v4H3Zm4-12v1m5-1v1m5-1v1M7 14v1m5-1v1m5-1v1M11 6h.1M14 6h.1',

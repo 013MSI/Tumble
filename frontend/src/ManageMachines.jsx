@@ -12,6 +12,15 @@ import { useUser } from './UserContext'
 import './ManageMachines.css'
 
 const filters = { all: 'All', ...machineStatuses }
+const views = { cards: 'Cards', list: 'List' }
+
+function savedView(key) {
+  try {
+    return window.localStorage.getItem(key) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
 
 function matches(filter, status) {
   if (filter === 'offline') return offlineStatuses.includes(status)
@@ -41,7 +50,46 @@ function InventoryCard({ machine, onOpen }) {
   )
 }
 
-function InventoryToolbar({ machines, filter, setFilter, count }) {
+function InventoryList({ machines, onOpen }) {
+  return (
+    <div className="inventory-list">
+      <div className="inventory-columns" aria-hidden="true">
+        <span>Machine</span>
+        <span>Status</span>
+        <span>Price per cycle</span>
+        <span>Cycle length</span>
+        <span>Schedule</span>
+      </div>
+      <ul aria-label="Machines">
+        {machines.map(machine => {
+          const name = machineName(machine)
+          const id = 'machine-' + machine.machine_id
+          return (
+            <li key={machine.machine_id}>
+              <button type="button" className="inventory-row" aria-haspopup="dialog"
+                aria-label={'Manage ' + name} aria-describedby={`${id}-status ${id}-specs ${id}-schedule`}
+                onClick={() => onOpen(String(machine.machine_id))}>
+                <MachineIcon type={machine.type} />
+                <strong>{name}</strong>
+                <span className="machine-status" id={id + '-status'} data-status={machine.status}>
+                  {machineStatuses[machine.status]}
+                </span>
+                <span className="inventory-specs" id={id + '-specs'}>
+                  <span>{money.format(machine.cost)}</span>
+                  <span>{machine.duration_min} min</span>
+                </span>
+                <span className="inventory-schedule" id={id + '-schedule'}>{schedule(machine)}</span>
+                <span className="inventory-manage"><span>Manage</span><ManagerIcon name="chevron-right" size={16} /></span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function InventoryToolbar({ machines, filter, setFilter, view, onViewChange, count }) {
   return (
     <div className="inventory-toolbar">
       <div className="machine-filters inventory-filters" role="group" aria-label="Filter machines by status">
@@ -56,6 +104,14 @@ function InventoryToolbar({ machines, filter, setFilter, count }) {
         })}
       </div>
       <span className="machine-result-count" role="status">{count} {count === 1 ? 'machine' : 'machines'}</span>
+      <div className="machine-filters inventory-view" role="group" aria-label="Machine view">
+        {Object.entries(views).map(([value, label]) => (
+          <button type="button" key={value} className={view === value ? 'selected' : ''}
+            aria-pressed={view === value} onClick={() => onViewChange(value)}>
+            <ManagerIcon name={value} size={17} /> {label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -256,7 +312,7 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
   )
 }
 
-function MachineInventory({ building }) {
+function MachineInventory({ building, view, onViewChange }) {
   const { machines, error, refresh } = useManagerMachines()
   const [filter, setFilter] = useState(() => {
     const status = new URLSearchParams(window.location.search).get('status')
@@ -325,9 +381,13 @@ function MachineInventory({ building }) {
         {machines && (
           <>
             {machines.length > 0 && (
-              <InventoryToolbar machines={machines} filter={filter} setFilter={setFilter} count={visible.length} />
+              <InventoryToolbar machines={machines} filter={filter} setFilter={setFilter}
+                view={view} onViewChange={onViewChange} count={visible.length} />
             )}
-            {visible.length > 0 && (
+            {visible.length > 0 && view === 'list' && (
+              <InventoryList machines={visible} onOpen={setSelection} />
+            )}
+            {visible.length > 0 && view === 'cards' && (
               <div className="machine-list inventory-grid">
                 {visible.map(machine => <InventoryCard key={machine.machine_id} machine={machine}
                   onOpen={() => setSelection(String(machine.machine_id))} />)}
@@ -367,5 +427,17 @@ function MachineInventory({ building }) {
 
 export default function ManageMachines() {
   const { user } = useUser()
-  return <MachineInventory key={user.building_id} building={user.building_name} />
+  const viewKey = 'tumble-manager-machine-view:' + user.id
+  const [view, setView] = useState(() => savedView(viewKey))
+
+  function changeView(next) {
+    setView(next)
+    try {
+      window.localStorage.setItem(viewKey, next)
+    } catch {
+      // Keep the current choice in memory when browser storage is unavailable.
+    }
+  }
+
+  return <MachineInventory key={user.building_id} building={user.building_name} view={view} onViewChange={changeView} />
 }

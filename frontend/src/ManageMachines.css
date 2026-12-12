@@ -11,6 +11,15 @@
   align-items: center;
 }
 
+.inventory-toolbar .machine-result-count {
+  display: none;
+}
+
+.inventory-view button {
+  gap: 7px;
+  padding-inline: 13px;
+}
+
 .inventory-filters {
   justify-self: start;
   grid-auto-columns: auto;
@@ -39,6 +48,93 @@
 
 .inventory-card .machine-openings {
   flex: 1 1 110px;
+}
+
+.inventory-list {
+  overflow: hidden;
+  border: 1px solid var(--mgr-line);
+  border-radius: var(--mgr-radius);
+  background: var(--mgr-surface);
+}
+
+.inventory-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inventory-columns,
+.inventory-row {
+  display: grid;
+  grid-template-columns: 34px 1.1fr minmax(106px, 1.1fr) 1fr 1fr 1.6fr 84px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px clamp(14px, 2cqi, 22px);
+}
+
+.inventory-columns {
+  color: var(--mgr-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.inventory-columns span:first-child {
+  grid-column: span 2;
+}
+
+.inventory-row {
+  width: 100%;
+  min-height: 68px;
+  border: 0;
+  border-top: 1px solid var(--mgr-line);
+  text-align: left;
+  font-size: 14px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--duration) var(--ease);
+}
+
+.inventory-row:hover {
+  background: var(--color-surface-2);
+}
+
+.inventory-row:focus-visible {
+  outline-offset: -3px;
+}
+
+.inventory-row .machine-icon {
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  border-radius: 8px;
+}
+
+.inventory-row strong {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.inventory-row .machine-status {
+  justify-self: start;
+  margin: 0;
+}
+
+.inventory-specs {
+  display: contents;
+}
+
+.inventory-schedule {
+  color: var(--mgr-muted);
+}
+
+.inventory-manage {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .inventory-empty {
@@ -254,6 +350,46 @@ body:has(.inventory-editor[open]) {
     grid-column: 1 / -1;
     justify-self: stretch;
   }
+
+  .inventory-toolbar .machine-result-count {
+    display: block;
+  }
+
+  .inventory-columns,
+  .inventory-manage span {
+    display: none;
+  }
+
+  .inventory-list li:first-child .inventory-row {
+    border-top: 0;
+  }
+
+  .inventory-row {
+    grid-template-columns: auto 1fr 110px 1fr 16px;
+    grid-template-areas:
+      "icon name status schedule action"
+      "icon specs status schedule action";
+    gap: 3px 12px;
+  }
+
+  .inventory-row .machine-icon { grid-area: icon; }
+  .inventory-row strong { grid-area: name; }
+  .inventory-row .machine-status { grid-area: status; }
+  .inventory-schedule { grid-area: schedule; font-size: 13px; }
+  .inventory-manage { grid-area: action; }
+
+  .inventory-specs {
+    grid-area: specs;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    font-size: 13px;
+  }
+
+  .inventory-specs span + span::before {
+    content: '·';
+    margin-right: 6px;
+  }
 }
 
 @container inventory (width < 610px) {
@@ -273,8 +409,36 @@ body:has(.inventory-editor[open]) {
   .inventory-filters button:nth-child(n+4) { grid-column: span 5; }
 }
 
+@container inventory (width < 520px) {
+  .inventory-row {
+    grid-template-columns: auto 1fr auto 16px;
+    grid-template-areas:
+      "icon name status action"
+      "icon specs specs action"
+      "icon schedule schedule action";
+    gap: 2px 8px;
+  }
+
+  .inventory-row strong {
+    font-size: 14px;
+  }
+
+  .inventory-view button {
+    padding-inline: 10px;
+  }
+}
+
 @container inventory (width < 330px) {
   .inventory-filters button { font-size: 13px; }
+
+  .inventory-row {
+    padding-inline: 10px;
+    column-gap: 6px;
+  }
+
+  .inventory-row .machine-status {
+    padding-inline: 6px;
+  }
 }
 
 @media (max-width: 600px) {
