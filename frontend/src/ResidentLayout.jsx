@@ -1,4 +1,5 @@
 import LogoutButton from './LogoutButton'
+import NotificationsBell from './NotificationsBell'
 import ManagerIcon from './ManagerIcon'
 import { useCart } from './cart'
 import { initials } from './managerData'
@@ -27,6 +28,7 @@ export function ResidentHeader() {
             </span>
           )}
         </a>
+        <NotificationsBell />
         <LogoutButton className="resident-account-link" />
       </div>
     </header>
