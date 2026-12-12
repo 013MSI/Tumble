@@ -6,6 +6,7 @@ import Signup from './Signup'
 import Login from './Login'
 import Machines from './Machines'
 import Book from './Book'
+import AssistantWidget from './Assistant'
 import Cart from './Cart.jsx'
 import CartProvider from './CartProvider'
 import Payment from './Payment'
@@ -93,7 +94,13 @@ function App() {
 
   return (
     <UserContext.Provider value={{ user, setUser }}>
-      {user.role === 'tenant' ? <CartProvider key={user.id}><Page /></CartProvider> : <Page />}
+      {user.role === 'tenant' ? (
+        <CartProvider key={user.id}>
+          <Page />
+          {/* The booking helper floats on resident pages, but not during payment. */}
+          {path !== '/pay' && <AssistantWidget />}
+        </CartProvider>
+      ) : <Page />}
     </UserContext.Provider>
   )
 }
