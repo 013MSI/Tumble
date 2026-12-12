@@ -1,193 +1,97 @@
+function addressFields(address) {
+  // Sign-up also accepts a single street line. Keep it intact if it has no city or zip.
+  const parts = address.split(',').map((part) => part.trim())
+  if (parts.length !== 3) return { street: address }
+  const [, state, postalCode] = parts[2].match(/^(.*?)\s*(\d{5}(?:-\d{4})?)?$/)
+  return { street: parts[0], city: parts[1], state, postalCode }
+}
 
-import { useState } from 'react'
-import ManagerLayout from './ManagerLayout'
-import { registerBuilding } from './api'
+function RegisterBuilding({ building, busy, error, onCancel, onSave }) {
+  const { street, city, state, postalCode } = addressFields(building?.address ?? '')
 
-function RegisterBuilding({ embedded = false }) {
-  const [message, setMessage] = useState('')
-
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function handleSubmit(event) {
+  function handleSubmit(event) {
     event.preventDefault()
-    const form = event.currentTarget
-    const data = new FormData(form)
+    const data = new FormData(event.currentTarget)
     const address = [
-      data.get('streetAddress'),
-      data.get('city'),
-      [data.get('state'), data.get('postalCode')].join(' '),
-    ].join(', ')
+      data.get('streetAddress').trim(),
+      data.get('city').trim(),
+      [data.get('state').trim(), data.get('postalCode').trim()].filter(Boolean).join(' '),
+    ].filter(Boolean).join(', ')
 
-    setMessage('')
-    setError('')
-    setBusy(true)
-
-    try {
-      await registerBuilding({ name: data.get('buildingName'), address })
-      form.reset()
-      setMessage('Building registered successfully.')
-    } catch (error) {
-      setError(error.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const buildingForm = (
-    <section className={embedded ? 'manager-form-panel manager-account-register' : 'manager-form-panel'}>
-      <h2>{embedded ? 'Register a Building' : 'Building details'}</h2>
-      <form
-        className="manager-building-form"
-        onSubmit={handleSubmit}
-      >
-        <div className="manager-field">
-          <label htmlFor="building-name">
-            Building name
-          </label>
-          <input
-            id="building-name"
-            name="buildingName"
-            type="text"
-            placeholder="Maple House"
-            maxLength={100}
-            required
-          />
-        </div>
-
-        <div className="manager-field">
-          <label htmlFor="building-address">
-            Street address
-          </label>
-          <input
-            id="building-address"
-            name="streetAddress"
-            type="text"
-            placeholder="24 Maple Street"
-            required
-          />
-        </div>
-
-        <div className="manager-form-row">
-          <div className="manager-field">
-            <label htmlFor="building-city">
-              City
-            </label>
-            <input
-              id="building-city"
-              name="city"
-              type="text"
-              placeholder="Portland"
-              required
-            />
-          </div>
-
-          <div className="manager-field">
-            <label htmlFor="building-state">
-              State / region
-            </label>
-            <input
-              id="building-state"
-              name="state"
-              type="text"
-              placeholder="Oregon"
-              required
-            />
-          </div>
-        </div>
-
-        <div className="manager-form-row">
-          <div className="manager-field">
-            <label htmlFor="building-postal">
-              Postal code
-            </label>
-            <input
-              id="building-postal"
-              name="postalCode"
-              type="text"
-              placeholder="97205"
-              required
-            />
-          </div>
-        </div>
-
-        <div className="manager-form-actions">
-          <button
-            type="submit"
-            className="manager-primary-button"
-            disabled={busy}
-          >
-            {busy ? 'Please wait...' : 'Register building'}
-          </button>
-        </div>
-
-        {message && (
-          <p className="manager-form-message" role="status">{message}</p>
-        )}
-        {error && (
-          <p className="manager-form-message" role="alert">{error}</p>
-        )}
-      </form>
-    </section>
-  )
-
-  if (embedded) {
-    return buildingForm
+    onSave({ name: data.get('buildingName').trim(), address })
   }
 
   return (
-    <ManagerLayout section="Buildings">
-      <section className="manager-page-heading">
-        <h1>Register a building</h1>
-      </section>
-
-      <div className="manager-registration-grid">
-        {buildingForm}
-
-        <aside className="manager-setup-panel">
-          <h2>A simple setup</h2>
-
-          <div className="manager-setup-steps">
-            <div className="manager-setup-step">
-              <span className="manager-step-number">
-                01
-              </span>
-
-              <div>
-                <h3>Register your building</h3>
-                <p>Give your residents a shared home.</p>
-              </div>
-            </div>
-
-            <div className="manager-setup-step">
-              <span className="manager-step-number">
-                02
-              </span>
-
-              <div>
-                <h3>Add your machines</h3>
-                <p>Set cycle times and pricing.</p>
-              </div>
-            </div>
-
-            <div className="manager-setup-step">
-              <span className="manager-step-number">
-                03
-              </span>
-
-              <div>
-                <h3>Open for bookings</h3>
-                <p>Residents choose and pay for a slot.</p>
-              </div>
-            </div>
-          </div>
-        </aside>
+    <form className="property-form" onSubmit={handleSubmit}>
+      <div className="manager-field">
+        <label htmlFor="building-name">Building name</label>
+        <input
+          id="building-name"
+          name="buildingName"
+          type="text"
+          defaultValue={building?.name}
+          maxLength={100}
+          required
+        />
       </div>
-
-      <p className="manager-page-footnote">
-        Building information is visible to residents during sign up.
-      </p>
-    </ManagerLayout>
+      <div className="manager-field">
+        <label htmlFor="building-address">Street address</label>
+        <input
+          id="building-address"
+          name="streetAddress"
+          type="text"
+          defaultValue={street}
+          autoComplete="address-line1"
+          maxLength={255}
+          required
+        />
+      </div>
+      <div className="manager-field">
+        <label htmlFor="building-city">City</label>
+        <input
+          id="building-city"
+          name="city"
+          type="text"
+          defaultValue={city}
+          autoComplete="address-level2"
+          required={!building}
+        />
+      </div>
+      <div className="manager-form-row">
+        <div className="manager-field">
+          <label htmlFor="building-state">State / region</label>
+          <input
+            id="building-state"
+            name="state"
+            type="text"
+            defaultValue={state}
+            autoComplete="address-level1"
+            required={!building}
+          />
+        </div>
+        <div className="manager-field">
+          <label htmlFor="building-postal">Postal code</label>
+          <input
+            id="building-postal"
+            name="postalCode"
+            type="text"
+            defaultValue={postalCode}
+            autoComplete="postal-code"
+            required={!building}
+          />
+        </div>
+      </div>
+      <p>Residents see this name and address when they sign up.</p>
+      {error && <p className="manager-form-message" role="alert">{error}</p>}
+      <div className="manager-form-actions">
+        <button type="button" className="manager-secondary-button" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="manager-primary-button" disabled={busy}>
+          {busy ? 'Saving…' : building ? 'Save changes' : 'Register building'}
+        </button>
+      </div>
+    </form>
   )
 }
 

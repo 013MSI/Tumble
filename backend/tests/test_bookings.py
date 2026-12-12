@@ -1264,6 +1264,32 @@ def test_stale_refund_quote_does_not_cancel(database, future_start):
     assert resident.post(url + "/cancel", json={"expected_refund_total": "1.25"}).status_code == 200
 
 
+def test_group_refund_rounds_once_and_persists_the_quoted_split(database):
+    resident = signed_in_client()
+    start = datetime.now(timezone.utc) + timedelta(hours=2)
+    checkout = resident.post("/api/checkout", json=checkout_body(start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    database.execute(
+        "UPDATE payment SET amount = 2.51 WHERE booking_id IN (%s, %s)",
+        (washer["booking_id"], dryer["booking_id"]),
+    )
+
+    quote = resident.get(f"/api/resident/bookings/{dryer['booking_id']}/cancellation-quote").json
+    assert quote["paid_total"] == "5.02"
+    assert quote["refund_percent"] == 50
+    assert quote["refund_total"] == "2.51"
+    split = {item["booking_id"]: item["refund_amount"] for item in quote["bookings"]}
+    assert sorted(split.values()) == ["1.25", "1.26"]
+    cancelled = resident.post(
+        f"/api/resident/bookings/{washer['booking_id']}/cancel",
+        json={"expected_refund_total": quote["refund_total"]},
+    )
+    assert cancelled.status_code == 200
+    database.execute("SELECT booking_id, refund_amount FROM booking_cancellation")
+    assert {row["booking_id"]: str(row["refund_amount"]) for row in database.fetchall()} == split
+
+
 def test_pair_refund_uses_washer_start_and_releases_both_slots(database, future_start):
     resident = signed_in_client()
     checkout = resident.post(

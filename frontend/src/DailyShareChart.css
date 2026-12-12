@@ -1,0 +1,71 @@
+.daily-share-chart {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: auto;
+  padding: 52px 0 38px;
+}
+
+.daily-share-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+  height: var(--mgr-chart-height, 144px);
+  min-width: 43px;
+  font-size: 13px;
+}
+
+.daily-share-column strong {
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.daily-share-column span {
+  flex: none;
+  width: min(80%, 62px);
+  background: var(--mgr-chart-fill, #287a73);
+  border-radius: 6px 6px 3px 3px;
+}
+
+.daily-share-column time {
+  position: absolute;
+  top: calc(100% + 8px);
+  white-space: nowrap;
+  color: var(--mgr-muted);
+}
+
+.daily-share-chart.is-compact {
+  --mgr-chart-height: 120px;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow: visible;
+  padding: 16px 0 30px;
+}
+
+.is-compact .daily-share-column {
+  min-width: 0;
+}
+
+.daily-share-chart.is-dense { gap: 1px; }
+.is-dense .daily-share-column span { width: 100%; }
+.is-dense .daily-share-column:first-child time { left: 0; }
+.is-dense .daily-share-column:last-child time { right: 0; }
+
+.daily-share-empty {
+  display: grid;
+  place-items: center;
+  min-height: 115px;
+  flex: 1;
+  text-align: center;
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+@container (max-width: 540px) {
+  .daily-share-chart:not(.is-dense) { gap: 4px; }
+  .daily-share-column { min-width: 30px; font-size: 12px; }
+}

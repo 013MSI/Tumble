@@ -55,6 +55,12 @@ Tumble allows:
 - View laundry usage
 - View revenue and payment reports
 
+### Machine outages
+
+When a manager marks a machine **Maintenance** or **Unavailable**, Tumble cancels all upcoming bookings and unfinished cycles on that machine, including checked-in cycles. Residents get a full simulated refund of the original charge. Other machines in the same checkout keep their reservations. Unpaid holds on the affected machine are released immediately.
+
+Residents see a notice in **Book → Current bookings** for 24 hours. **History** keeps the cancellation reason and refund. Restoring a machine opens it for new bookings without reinstating cancelled ones.
+
 
 ## Run the demo with Docker
 
@@ -68,7 +74,7 @@ Tumble allows:
 
 4. Open [Tumble](http://localhost:8080). For a fresh database, sign in as `james@tumble.test` or `manager1@tumble.test` with the demo password `password123`. The checkout accepts simulated payments.
 
-Compose starts MySQL, runs the database upgrades, and serves the built frontend with Flask behind the same `/api` URL. For an existing database, run from the same Compose project so it uses the existing `tumble_db_data` volume. The upgrade adds the missing booking and manager-building schema while preserving stored data.
+Compose starts MySQL, runs the database upgrades, and serves the built frontend with Flask behind the same `/api` URL. For an existing database, run from the same Compose project so it uses the existing `tumble_db_data` volume. The upgrade also cancels and refunds eligible bookings on machines already offline. Running it again won't duplicate refunds.
 
 Use `docker compose ps` to check service health, `docker compose logs migrate api web` to troubleshoot startup, and `docker compose down` to stop the stack and keep the database volume.
 
@@ -84,12 +90,12 @@ The default web binding is localhost. For a hosted demo, put the web service beh
    GRANT ALL PRIVILEGES ON tumble.* TO 'tumble_app'@'localhost';
    SOURCE db/schema.sql;
    ```
-   For an existing database, apply each missing upgrade from `db/migrate_manager_buildings.sql` and `db/migrate_booking_checkout.sql`.
-3. **Start the backend** (http://127.0.0.1:5000):
+   Skip this step if the database already exists.
+3. **Apply database upgrades and start the backend** from the repository root (http://127.0.0.1:5000).
    ```
-   cd backend
-   pip install -r requirements.txt
-   python app.py
+   python -m pip install -r backend/requirements.txt
+   python -m backend.migrate_db
+   python -m backend.app
    ```
 4. **Start the frontend** in a second terminal (http://localhost:5173):
    ```

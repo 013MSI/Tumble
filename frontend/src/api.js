@@ -70,22 +70,24 @@ export async function updateMe(changes) {
 }
 
 export function homePathFor(user) {
-  return user.role === 'manager' ? '/manager/machines' : '/machines'
+  return user.role === 'manager' ? '/manager/overview' : '/machines'
 }
 
 export function settingsPathFor(user) {
   return user.role === 'manager' ? '/manager/settings' : '/settings'
 }
 
-export function getMachineCatalog(starts = []) {
+export function getMachineCatalog(starts = [], dryerStarts = [], buildingId) {
   const query = new URLSearchParams()
+  if (buildingId != null) query.set('building_id', buildingId)
   for (const start of starts) query.append('start_at', start)
+  for (const start of dryerStarts) query.append('dryer_start_at', start)
   const path = query.size ? '/api/machines?' + query : '/api/machines'
   return request(path, { fallbackError: 'Failed to load machines' })
 }
 
-export async function getMachines() {
-  const { machines } = await getMachineCatalog()
+export async function getMachines(buildingId) {
+  const { machines } = await getMachineCatalog([], [], buildingId)
   return machines
 }
 
@@ -108,15 +110,49 @@ export function getManagerReport({ startDate, endDate, buildingId = 'all' } = {}
   return request('/api/manager/reports?' + query, { fallbackError: 'Could not load the report' })
 }
 
-export async function getSlotAvailability({ machineId, dryerId, starts }) {
+export async function getSlotAvailability({ machineId, dryerId, starts, cartId }) {
   const query = new URLSearchParams({ machine_id: String(machineId) })
   if (dryerId != null) query.set('dryer_id', String(dryerId))
+  if (cartId) query.set('cart_id', cartId)
   for (const start of starts) query.append('start_at', start)
 
   const data = await request('/api/resident/availability?' + query, {
     fallbackError: 'Could not check time-slot availability',
   })
   return data.slots
+}
+
+export function getCart(cartId) {
+  return request('/api/resident/cart/' + encodeURIComponent(cartId), {
+    fallbackError: 'Unable to refresh your cart.',
+  })
+}
+
+function cartSelection(items) {
+  return items.map(({ machine_id, start_at }) => ({ machine_id, start_at }))
+}
+
+export function updateCart(userId, cartId, items, expiresAt, previous) {
+  return request('/api/resident/cart/' + encodeURIComponent(cartId), {
+    method: 'PUT',
+    headers: { 'X-Checkout-Resident-ID': String(userId) },
+    body: {
+      items: cartSelection(items),
+      expected_items: cartSelection(previous),
+      expires_at: expiresAt,
+    },
+    fallbackError: 'Unable to hold these times.',
+  })
+}
+
+export function removeFromCart(userId, cartId, machineId, previous) {
+  const suffix = machineId == null ? '' : '/' + encodeURIComponent(machineId)
+  return request('/api/resident/cart/' + encodeURIComponent(cartId) + suffix, {
+    method: 'DELETE',
+    headers: { 'X-Checkout-Resident-ID': String(userId) },
+    body: previous ? { expected_items: cartSelection(previous.items), expires_at: previous.expires_at } : undefined,
+    fallbackError: 'Unable to release these times.',
+  })
 }
 
 export function getResidentHistory() {
@@ -135,7 +171,8 @@ export function getCancellationQuote(bookingId) {
 
 export function cancelResidentBooking(
   bookingId,
-  expectedRefundTotal
+  expectedRefundTotal,
+  expectedBookingIds
 ) {
   return request(
     `/api/resident/bookings/${bookingId}/cancel`,
@@ -143,7 +180,7 @@ export function cancelResidentBooking(
       method: 'POST',
       body: expectedRefundTotal === undefined
         ? {}
-        : { expected_refund_total: expectedRefundTotal },
+        : { expected_refund_total: expectedRefundTotal, expected_booking_ids: expectedBookingIds },
       fallbackError: 'Could not cancel your booking',
     }
   )
@@ -228,7 +265,7 @@ export async function deleteMachine(machineId) {
   })
 }
 
-// Current bookings for the logged-in resident: { server_time, check_in_window_minutes, bookings }.
+// The resident's active and recently finished bookings plus recent outage cancellations.
 export async function getCurrentBookings() {
   return request('/api/resident/bookings/current', {
     fallbackError: 'Unable to load your bookings.',

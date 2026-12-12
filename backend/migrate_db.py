@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from mysql.connector import Error as MySQLError
 
 from .db import connect_db
+from .outages import cancel_machine_bookings
 
 
 SQL_DIR = Path(__file__).resolve().parents[1] / "db"
@@ -108,10 +109,22 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cancellation.sql")
     elif tables["booking_cancellation"] != "BASE TABLE":
         raise RuntimeError("booking_cancellation must be a base table.")
+    cursor.execute(
+        """
+        SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking_cancellation' AND COLUMN_NAME = 'reason'
+        """
+    )
+    if cursor.fetchone() is None:
+        migrations.append("migrate_machine_outages.sql")
     if current_bookings_upgrade_needed(cursor):
         migrations.append("migrate_current_bookings.sql")
     if machine_status_upgrade_needed(cursor):
         migrations.append("migrate_machine_maintenance.sql")
+    if "booking_hold" not in tables:
+        migrations.append("migrate_booking_cart.sql")
+    elif tables["booking_hold"] != "BASE TABLE":
+        raise RuntimeError("booking_hold must be a base table.")
     return migrations
 
 
@@ -131,6 +144,21 @@ def migrate_database():
                 cursor.execute((SQL_DIR / name).read_text(encoding="utf-8"))
                 while cursor.nextset():
                     pass
+        connection.commit()
+
+        # DDL commits independently in MySQL. Retry reconciliation even if the
+        # schema was upgraded on a previous attempt that stopped before refunds.
+        connection.start_transaction(isolation_level="READ COMMITTED")
+        with connection.cursor(dictionary=True) as cursor:
+            cursor.execute(
+                """
+                SELECT machine_id, status FROM machine
+                WHERE status IN ('maintenance', 'out_of_order')
+                ORDER BY machine_id FOR UPDATE
+                """
+            )
+            for machine in cursor.fetchall():
+                cancel_machine_bookings(cursor, machine, machine["status"])
         connection.commit()
     return migrations
 

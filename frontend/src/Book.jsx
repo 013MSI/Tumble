@@ -1,410 +1,267 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { getMachineCatalog, getSlotAvailability } from './api'
-import BookingReceipt from './BookingReceipt'
-import { bookingDates, bookingStarts, bookingStartAt, bookingTimes } from './bookingTimes'
-import { subscribeToBookingUpdates } from './bookingUpdates'
-import { checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { useEffect, useMemo, useState } from 'react'
+import { getSlotAvailability } from './api'
+import { bookingDates, bookingStartAt, bookingStarts } from './bookingTimes'
+import { cartDate, cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, useCart } from './cart'
+import { checkoutStorageKey, readCheckout } from './checkoutSession'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import CurrentBookings from './CurrentBookings'
+import MachineIcon from './MachineIcon'
+import { useMachineCatalog } from './useMachineCatalog'
 import { useUser } from './UserContext'
 
-const bookingLimitMessage = 'You’ve reached your booking limit.'
-const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const dateFormat = new Intl.DateTimeFormat('en-US', {
-  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-})
-
-function machineLabel(type, id) {
-  return (type === 'dryer' ? 'Dryer ' : 'Washer ') + id
-}
+const dayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 
 function canChooseMachine(machine) {
-  // "In use" machines can still be booked for a later time.
-  return machine && machine.status !== 'out_of_order' && machine.status !== 'maintenance'
+  return machine && machine.status !== 'maintenance' && machine.status !== 'out_of_order'
 }
 
-function chooseMachines(catalog, machineId, dryerChoice) {
-  const machines = catalog?.machines ?? []
-  const machine = machines.find((item) => item.machine_id === machineId)
-  const dryers = machines.filter((item) =>
-    item.type === 'dryer' && canChooseMachine(item) && item.building_id === machine?.building_id
+function MachinePicker({ catalog, missing }) {
+  const cart = useCart()
+  const remaining = catalog?.remaining_capacity
+  const full = remaining === 0 || cart.items.length >= cartLimit
+  const machines = (catalog?.machines ?? []).filter((machine) =>
+    canChooseMachine(machine) && machine.open_slot_count > 0 &&
+    !cart.items.some((item) => item.machine_id === machine.machine_id)
   )
-  const selectedDryer = machine?.type === 'washer'
-    ? dryers.find((item) => item.machine_id === dryerChoice)
-    : null
-  const dryer = selectedDryer ?? dryers[0]
-  const dryerUnavailable = machine?.type === 'washer' && dryerChoice !== null && !selectedDryer
-  const selectedMachineId = canChooseMachine(machine) ? machine.machine_id : null
-  const selectedDryerId = selectedDryer?.machine_id ?? null
-  const remainingCapacity = catalog?.remaining_capacity
-  const roomForSelection = remainingCapacity === null ||
-    remainingCapacity >= (selectedDryerId === null ? 1 : 2)
-  const canCheckSelection = selectedMachineId !== null && !dryerUnavailable && roomForSelection
-
-  return { machine, dryer, dryerUnavailable, selectedMachineId, selectedDryerId, canCheckSelection }
-}
-
-function selectionKeyFor(machineId, dryerId) {
-  return JSON.stringify([machineId, dryerId])
-}
-
-async function readAvailability(machineId, dryerId, starts) {
-  const slots = await getSlotAvailability({ machineId, dryerId, starts })
-  if (!Array.isArray(slots)) throw new Error('Start-time availability could not be checked.')
-  const availability = new Map(slots.map((slot) => [slot?.start_at, slot?.available]))
-
-  if (starts.some((start) => typeof availability.get(start) !== 'boolean')) {
-    throw new Error('Some start times could not be checked.')
-  }
-  return availability
-}
-
-function storedCheckout(userId, machineId, dryerId, date, time) {
-  if (!machineId || !bookingStartAt(date, time)) return null
-  const key = checkoutStorageKey(userId, machineId, dryerId, date, time)
-  const checkout = readCheckout(key)
-  return checkout?.request ? { key, checkout } : null
-}
-
-function Book() {
-  const { user } = useUser()
-  const params = new URLSearchParams(window.location.search)
-  const machineId = Number(params.get('machine'))
-  const requestedDate = params.get('date')
-  const requestedTime = params.get('time')
-  const requestedDryer = Number(params.get('dryer')) || null
-
-  const [dates] = useState(bookingDates)
-  const [catalog, setCatalog] = useState(null)
-  const [error, setError] = useState('')
-  const [refreshVersion, setRefreshVersion] = useState(0)
-  const [date, setDate] = useState(dates.includes(requestedDate) ? requestedDate : dates[0])
-  const [time, setTime] = useState(bookingTimes.includes(requestedTime) ? requestedTime : bookingTimes[0])
-  const [dryerChoice, setDryerChoice] = useState(requestedDryer)
-  const [availability, setAvailability] = useState(null)
-  const [savedCheckout, setSavedCheckout] = useState(() =>
-    storedCheckout(user.id, machineId, requestedDryer, requestedDate, requestedTime)
-  )
-  const requestIdRef = useRef(0)
-  const hasSavedCheckout = Boolean(savedCheckout)
-  const needsPaymentReview = hasSavedCheckout && !savedCheckout.checkout.receipt
-
-  const returnToBooking = useCallback(() => {
-    saveCheckout(savedCheckout.key, null)
-    setSavedCheckout(null)
-    setAvailability(null)
-  }, [savedCheckout])
-
-  useEffect(() => {
-    if (needsPaymentReview) window.location.replace('/pay' + window.location.search)
-  }, [needsPaymentReview])
-
-  useEffect(() => {
-    if (hasSavedCheckout) return
-
-    let mounted = true
-    const starts = bookingStarts(dates)
-
-    async function refresh() {
-      const requestId = ++requestIdRef.current
-      let nextCatalog
-
-      try {
-        nextCatalog = await getMachineCatalog(starts)
-      } catch (failure) {
-        if (mounted && requestIdRef.current === requestId) {
-          if (failure.status === 401) {
-            setCatalog(null)
-            setAvailability(null)
-          }
-          setError('Unable to load machine details.')
-        }
-        return
-      }
-
-      if (!mounted || requestIdRef.current !== requestId) return
-      setCatalog(nextCatalog)
-      setError('')
-
-      const nextSelection = chooseMachines(nextCatalog, machineId, dryerChoice)
-      if (!nextSelection.canCheckSelection) return
-
-      const { selectedMachineId, selectedDryerId } = nextSelection
-      const key = selectionKeyFor(selectedMachineId, selectedDryerId)
-
-      try {
-        const slots = await readAvailability(selectedMachineId, selectedDryerId, starts)
-        if (mounted && requestIdRef.current === requestId) setAvailability({ key, slots })
-      } catch (failure) {
-        if (mounted && requestIdRef.current === requestId) setAvailability({ key, error: failure })
-      }
-    }
-
-    void refresh()
-    const unsubscribe = subscribeToBookingUpdates(refresh)
-    return () => {
-      mounted = false
-      unsubscribe()
-    }
-  }, [machineId, dates, dryerChoice, refreshVersion, hasSavedCheckout])
-
-  const machines = catalog?.machines ?? []
-  const remainingCapacity = catalog?.remaining_capacity
-  const capacityFull = remainingCapacity === 0
-  const { machine, dryer, dryerUnavailable, selectedMachineId, selectedDryerId, canCheckSelection } =
-    chooseMachines(catalog, machineId, dryerChoice)
-  const isDryer = machine?.type === 'dryer'
-  const dryerSelected = selectedDryerId !== null
-  const selectionKey = selectionKeyFor(selectedMachineId, selectedDryerId)
-  const currentAvailability = availability?.key === selectionKey ? availability : null
-  const capacityConflict = currentAvailability?.error?.code === 'booking_capacity'
-  const slots = currentAvailability?.slots
-  const selectedStart = bookingStartAt(date, time)
-  const selectedSlotAvailable = slots?.get(selectedStart) === true
-  const total = Number(machine?.cost) + (dryerSelected ? Number(dryer.cost) : 0)
-
-  function refreshAvailability() {
-    setRefreshVersion((version) => version + 1)
-  }
-
-  function selectDryer(id) {
-    setDryerChoice(id)
-    setAvailability(null)
-  }
-
-  function continueToPayment() {
-    const query = new URLSearchParams({
-      machine: String(selectedMachineId),
-      date,
-      time,
-      dryer: selectedDryerId === null ? 'false' : String(selectedDryerId),
-    })
-    window.location.assign('/pay?' + query.toString())
-  }
-
-  if (savedCheckout?.checkout.receipt) {
-    return <BookingReceipt receipt={savedCheckout.checkout.receipt} onUnavailable={returnToBooking} />
-  }
-  if (needsPaymentReview) return <p role="status">Opening payment…</p>
-
-  if (!catalog && !error) {
-    return <p role="status">Loading machine details...</p>
-  }
-
-  // Show the machine picker for the Book tab or a machine that cannot be booked.
-  if (!catalog || selectedMachineId === null) {
-    const available = capacityFull ? [] : machines.filter((item) => canChooseMachine(item) && item.open_slot_count > 0)
-    const groups = [
-      { label: 'Washers', items: available.filter((item) => item.type === 'washer') },
-      { label: 'Dryers', items: available.filter((item) => item.type === 'dryer') },
-    ].filter((group) => group.items.length > 0)
-
-    let notice = ''
-    if (!catalog) notice = error
-    else if (capacityFull) notice = bookingLimitMessage
-    else if (machineId) notice = 'That machine isn’t available to book right now. Pick another one below.'
-
-    return (
-      <main className="signup-page book-page book-picker-page">
-        <ResidentHeader />
-
-        <section className="signup-intro">
-          <h1>Book a machine</h1>
-          {remainingCapacity === null && <p>Unlimited demo bookings</p>}
-          {remainingCapacity != null && (
-            <p>{remainingCapacity} {remainingCapacity === 1 ? 'booking' : 'bookings'} remaining</p>
-          )}
-        </section>
-
-        <CurrentBookings />
-
-        {notice && (
-          <p className="book-picker-notice" role="alert">
-            {notice}
-            {capacityFull && <> <a href="/history">View booking history</a></>}
-          </p>
-        )}
-
-        {!catalog && error && (
-          <button type="button" className="booking-availability-retry" onClick={refreshAvailability}>
-            Retry availability
-          </button>
-        )}
-
-        {catalog && !capacityFull && groups.length === 0 && (
-          <div className="book-picker-empty">
-            <p>No machines have open booking times.</p>
-            <a href="/machines">See all machines</a>
-          </div>
-        )}
-
-        {groups.map(({ label, items }) => (
-          <section className="book-picker-group" key={label} aria-label={label}>
-            <h2>{label}</h2>
+  return (
+    <>
+      <section className="signup-intro">
+        <h1>Book a machine</h1>
+        {remaining != null && <p>{remaining} {remaining === 1 ? 'booking' : 'bookings'} left</p>}
+      </section>
+      <CurrentBookings />
+      {missing && <p className="book-picker-notice" role="alert">This machine is unavailable.</p>}
+      {cart.items.length > 0 && (
+        <a className="cart-preview" href="/cart">
+          {cart.pending ? 'Review payment' : cart.expired ? 'Review expired cart' : 'View cart'}
+          <span>{cart.items.length} selected · {money.format(cart.total)} →</span>
+        </a>
+      )}
+      {full && <p className="book-picker-notice" role="status">
+        You’ve reached your booking limit. <a href="/history">View booking history</a>
+      </p>}
+      {!full && !cart.expired && !cart.pending && ['washer', 'dryer'].map((type) => {
+        const group = machines.filter((item) => item.type === type)
+        if (!group.length) return null
+        return (
+          <section key={type} className="book-picker-group">
+            <h2>{type === 'dryer' ? 'Dryers' : 'Washers'}</h2>
             <div className="book-picker-list">
-              {items.map((item) => (
-                <a className="book-picker-item" href={'/book?machine=' + item.machine_id} key={item.machine_id}>
-                  <span className="book-picker-name">{machineLabel(item.type, item.machine_id)}</span>
-                  <span className="book-picker-meta">
-                    {amountFormat.format(item.cost)} · {item.duration_min} min · Building {item.building_id}
-                  </span>
+              {group.map((item) => (
+                <a href={'/book?machine=' + item.machine_id} className="book-picker-item" key={item.machine_id}>
+                  <span className="book-picker-name">{machineLabel(item)}</span>
+                  <span className="book-picker-meta">{money.format(item.cost)} · {item.duration_min} min</span>
                   <span className="book-picker-arrow" aria-hidden="true">→</span>
                 </a>
               ))}
             </div>
           </section>
-        ))}
+        )
+      })}
+      {!full && !cart.items.length && !machines.length && (
+        <p className="book-picker-empty">No machines have open booking times. <a href="/machines">See all machines</a></p>
+      )}
+    </>
+  )
+}
 
-        <ResidentNav active="book" />
-      </main>
-    )
+function ChooseTime({ machine, remaining, retry }) {
+  const cart = useCart()
+  const { items, id: cartId } = cart
+  const machineId = machine.machine_id
+  const existing = items.find((item) => item.machine_id === machineId)
+  const params = new URLSearchParams(window.location.search)
+  const [dates] = useState(bookingDates)
+  const fixedDay = items.some((item) => item.machine_id !== machineId)
+  const [day, setDay] = useState(() => {
+    if (items.length) return localDate(items[0].start_at)
+    const requested = params.get('date')
+    return dates.includes(requested) ? requested : dates[0]
+  })
+  const [choice, setChoice] = useState(() => existing?.start_at ?? bookingStartAt(day, params.get('time')))
+  const [availability, setAvailability] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const full = !existing && (remaining === 0 || items.length >= cartLimit)
+  const blocked = cart.loading || full || cart.pending || (cart.expired && !existing)
+
+  const starts = useMemo(() => {
+    const options = new Set(bookingStarts(fixedDay ? [day] : dates))
+    if (machine.type === 'dryer') {
+      for (const end of dryerStarts(items)) options.add(end)
+    }
+    // Independently chosen times stay editable if a washer is later removed.
+    if (existing) options.add(existing.start_at)
+    return [...options].sort()
+  }, [dates, day, existing, fixedDay, items, machine.type])
+
+  useEffect(() => {
+    if (blocked) return
+    let active = true
+    getSlotAvailability({ machineId, cartId, starts }).then((slots) => {
+      const times = new Map(slots.map((slot) => [slot.start_at, slot.available]))
+      if (starts.some((start) => typeof times.get(start) !== 'boolean')) {
+        throw new Error('Some times could not be checked.')
+      }
+      if (active) setAvailability({ times, starts })
+    }).catch((failure) => {
+      if (active) setAvailability({ error: failure.message, starts })
+    })
+    return () => { active = false }
+  }, [blocked, cartId, machineId, starts, machine])
+
+  const current = availability?.starts === starts ? availability : null
+  const slots = current?.times
+  const dayStarts = starts.filter((start) => localDate(start) === day)
+  const available = Boolean(!blocked && slots?.get(choice) && dayStarts.includes(choice))
+  const end = choice && new Date(Date.parse(choice) + machine.duration_min * 60000)
+  const washers = items.filter((item) => item.machine_type === 'washer')
+  const action = existing ? 'Save time' : 'Add to cart'
+
+  async function add() {
+    if (!available || saving) return
+    setSaving(true)
+    setError('')
+    const item = {
+      machine_id: machineId,
+      machine_type: machine.type,
+      start_at: choice,
+      end_at: end.toISOString().replace('.000Z', 'Z'),
+      amount: Number(machine.cost).toFixed(2),
+    }
+    try {
+      await cart.replace([...items.filter((line) => line.machine_id !== machineId), item])
+      window.location.assign('/cart')
+    } catch (failure) {
+      setError(failure.message)
+      setSaving(false)
+      retry()
+    }
   }
 
-  let slotStatus = ''
-  if (capacityFull || (capacityConflict && !dryerSelected)) slotStatus = bookingLimitMessage
-  else if (dryerUnavailable) slotStatus = 'The selected dryer is unavailable.'
-  else if (dryerSelected && remainingCapacity === 1) {
-    slotStatus = 'You have 1 booking remaining. Deselect the dryer to book the washer.'
-  } else if (capacityConflict) {
-    slotStatus = 'Your booking limit changed. Deselect the dryer to check washer-only times.'
-  } else if (!currentAvailability) slotStatus = error || 'Checking available start times…'
-  else if (currentAvailability.error) slotStatus = currentAvailability.error.message
-  else if (!bookingTimes.some((option) => slots.get(bookingStartAt(date, option)) === true)) {
-    slotStatus = dryerSelected
-      ? 'This date is sold out for the pair. Choose another date or remove the dryer.'
-      : 'This date is sold out. Choose another date to see its start times.'
-  } else if (!selectedSlotAvailable) {
-    slotStatus = dryerSelected
-      ? 'This start time is unavailable for the pair. Choose another time or remove the dryer.'
-      : time + ' is unavailable. Choose another time.'
-  } else if (error) {
-    slotStatus = 'Machine availability could not be refreshed.'
+  let notice = ''
+  if (cart.pending) notice = 'Review your last payment before changing the cart.'
+  else if (full) notice = 'You’ve reached your booking limit.'
+  else if (cart.expired && !existing) notice = 'Your hold expired. Review your cart to hold the times again.'
+  else if (current?.error) notice = current.error
+  else if (!slots) notice = 'Checking start times…'
+  else if (!dayStarts.some((start) => slots.get(start))) notice = 'No open times on this date.'
+  else if (choice && !available) notice = 'That time is unavailable. Choose another time.'
+
+  return (
+    <>
+      <section className="signup-intro">
+        <h1>{existing ? 'Edit your time' : 'Choose a time'}</h1>
+      </section>
+      <section className="booking-summary">
+        <MachineIcon type={machine.type} />
+        <div>
+          <h2>{machineLabel(machine)}</h2>
+          <p>Building {machine.building_id} · {machine.duration_min} min · {money.format(machine.cost)}</p>
+        </div>
+      </section>
+      <section className="booking-date">
+        <h2>{fixedDay ? 'Cart date' : 'Date'}</h2>
+        {fixedDay ? <p>{cartDate.format(new Date(day + 'T12:00:00'))}</p> : (
+          <div className="booking-options">
+            {dates.map((date) => {
+              const soldOut = slots && !starts.some((start) => localDate(start) === date && slots.get(start))
+              return (
+                <button key={date} className={date === day ? 'selected' : ''}
+                  disabled={saving || soldOut} aria-pressed={date === day}
+                  onClick={() => { setDay(date); setChoice(null); setError('') }}>
+                  {dayLabel.format(new Date(date + 'T12:00:00'))}
+                  {soldOut && <span className="booking-slot-label">Sold out</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </section>
+      <section className="booking-times">
+        <h2>Start time</h2>
+        <div className="booking-options">
+          {dayStarts.map((start) => {
+            const open = slots?.get(start)
+            const selected = available && choice === start
+            const finishing = washers.filter((washer) => washer.end_at === start)
+            const handoff = machine.type === 'dryer' && finishing.length > 0
+            return (
+              <button key={start} className={selected ? 'selected' : ''} aria-pressed={selected}
+                disabled={blocked || saving || !open} onClick={() => { setChoice(start); setError('') }}>
+                {cycleTime.format(new Date(start))}
+                {open === false ? <span className="booking-slot-label">Unavailable</span>
+                  : handoff && (
+                    <span className="booking-slot-label">
+                      After {finishing.length === 1 ? machineLabel(finishing[0]) : finishing.length + ' washes'}
+                    </span>
+                  )}
+              </button>
+            )
+          })}
+        </div>
+        {notice && <p className="booking-slot-status" role="status">{notice}</p>}
+        {current?.error && <button className="booking-availability-retry" onClick={retry}>Check again</button>}
+      </section>
+      <div className="checkout-aside">
+        <section className="booking-capacity">
+          <h2>Selected cycle</h2>
+          <p>{cartDate.format(new Date(day + 'T12:00:00'))}</p>
+          <p>{available ? cycleTime.formatRange(new Date(choice), end) : 'Select a start time'}</p>
+          <p className="booking-summary-note">
+            {cart.expired ? 'Check availability in your cart to hold this time.'
+              : items.length ? 'All machines share the same timer.'
+                : 'Your 5-minute hold starts when you add the first machine.'}
+          </p>
+        </section>
+        {error && <p className="payment-notice" role="alert">{error}</p>}
+        <button className="booking-continue" disabled={!available || saving} onClick={add}>
+          {saving ? 'Saving…' : action}
+        </button>
+        <a className="cart-browse" href={items.length ? '/cart' : '/machines'}>
+          {items.length ? 'View cart' : 'Back to machines'}
+        </a>
+      </div>
+    </>
+  )
+}
+
+function Book() {
+  const { user } = useUser()
+  const cart = useCart()
+  const { catalog, error, retry } = useMachineCatalog()
+  const params = new URLSearchParams(window.location.search)
+  const machineId = Number(params.get('machine'))
+  const machine = catalog?.machines.find((item) => item.machine_id === machineId)
+
+  // Complete retries from old single-machine and washer/dryer payment links.
+  const [saved] = useState(() => {
+    if (!machineId || !bookingStartAt(params.get('date'), params.get('time'))) return false
+    const key = checkoutStorageKey(user.id, machineId, params.get('dryer'), params.get('date'), params.get('time'))
+    return Boolean(readCheckout(key)?.request)
+  })
+  useEffect(() => {
+    if (saved) window.location.replace('/pay' + window.location.search)
+  }, [saved])
+
+  let content
+  if (error || cart.error) {
+    content = <div className="book-picker-empty" role="alert">
+      {cart.error || error.message}
+      <button className="booking-availability-retry" onClick={cart.error ? cart.refresh : retry}>Try again</button>
+    </div>
+  } else if (saved || !catalog) {
+    content = <p className="booking-slot-status" role="status">Checking your booking…</p>
+  } else if (!canChooseMachine(machine)) {
+    content = <MachinePicker catalog={catalog} missing={Boolean(machineId)} />
+  } else {
+    content = <ChooseTime machine={machine} remaining={catalog.remaining_capacity} retry={retry} />
   }
 
   return (
     <main className="signup-page book-page">
       <ResidentHeader />
-
-      <section className="signup-intro">
-        <h1>Book a machine</h1>
-      </section>
-
-      <section className="booking-summary">
-        <h2>{machineLabel(machine.type, machine.machine_id)}</h2>
-        <p>
-          Building {machine.building_id} ·
-          {' '}{amountFormat.format(machine.cost)} / {machine.duration_min} min
-        </p>
-      </section>
-
-      <section className="booking-date">
-        <h2>Date</h2>
-        <div className="booking-options">
-          {dates.map((option) => {
-            const soldOut = Boolean(slots) &&
-              bookingTimes.every((startTime) => slots.get(bookingStartAt(option, startTime)) === false)
-            return (
-              <button
-                key={option}
-                type="button"
-                className={date === option ? 'selected' : ''}
-                aria-pressed={date === option}
-                disabled={soldOut}
-                onClick={() => setDate(option)}
-              >
-                {new Date(option + 'T12:00:00').toLocaleDateString(
-                  'en-US',
-                  { weekday: 'short', month: 'short', day: 'numeric' }
-                )}
-                {soldOut && <span className="booking-slot-label">Sold out</span>}
-              </button>
-            )
-          })}
-        </div>
-      </section>
-
-      <section className="booking-times">
-        <h2>Preferred start time</h2>
-        <div className="booking-options">
-          {bookingTimes.map((option) => {
-            const available = slots?.get(bookingStartAt(date, option))
-            const selected = available === true && time === option
-            return (
-              <button
-                key={option}
-                type="button"
-                className={selected ? 'selected' : ''}
-                aria-label={option}
-                aria-description={available === false ? 'Unavailable' : undefined}
-                aria-pressed={selected}
-                disabled={!canCheckSelection || available !== true}
-                onClick={() => setTime(option)}
-              >
-                {option}
-                {available === false && <span className="booking-slot-label">Unavailable</span>}
-              </button>
-            )
-          })}
-        </div>
-        <p className="booking-slot-status" role={currentAvailability?.error || error ? 'alert' : 'status'}>
-          {slotStatus}
-          {(capacityFull || capacityConflict) && <> <a href="/history">View booking history</a></>}
-        </p>
-        {(dryerUnavailable || (dryerSelected && !selectedSlotAvailable)) && (
-          <button type="button" className="booking-availability-retry" onClick={() => selectDryer(null)}>
-            {dryerUnavailable ? 'Remove unavailable dryer' : 'Remove dryer'}
-          </button>
-        )}
-        {(error || (currentAvailability?.error && !capacityConflict)) && (
-          <button type="button" className="booking-availability-retry" onClick={refreshAvailability}>
-            Retry availability
-          </button>
-        )}
-      </section>
-
-      {!isDryer && dryer && (
-        <label className="booking-addon">
-          <input
-            type="checkbox"
-            checked={dryerSelected}
-            onChange={(event) => selectDryer(event.target.checked ? dryer.machine_id : null)}
-          />
-          <span className="addon-check" aria-hidden="true">{dryerSelected ? '✓' : ''}</span>
-          <span className="addon-details">
-            <strong>Add Dryer {dryer.machine_id}</strong>
-            <span>{dryer.duration_min} min · +{amountFormat.format(dryer.cost)}</span>
-          </span>
-        </label>
-      )}
-
-      <div className="checkout-aside">
-        <section className="booking-capacity">
-          <h2>Booking summary</h2>
-          <p>
-            <strong>Machines: </strong>
-            {machineLabel(machine.type, machine.machine_id)}
-            {dryerSelected && (' + Dryer ' + selectedDryerId)}
-          </p>
-          <p><strong>Date: </strong>{dateFormat.format(new Date(date + 'T12:00:00'))}</p>
-          <p><strong>Preferred start: </strong>{selectedSlotAvailable ? time : 'Choose a time'}</p>
-          <p><strong>Machine subtotal: </strong>{amountFormat.format(total)}</p>
-          {remainingCapacity === null && <p role="status">Unlimited demo bookings</p>}
-          {remainingCapacity != null && (
-            <p role="status">{remainingCapacity} {remainingCapacity === 1 ? 'booking' : 'bookings'} remaining</p>
-          )}
-          <p className="booking-summary-note">Availability can change until your reservation is confirmed.</p>
-        </section>
-
-        <button
-          className="booking-continue"
-          type="button"
-          disabled={Boolean(error) || !canCheckSelection || !selectedSlotAvailable}
-          onClick={continueToPayment}
-        >
-          Continue to payment
-        </button>
-      </div>
-
+      {content}
       <ResidentNav active="book" />
     </main>
   )

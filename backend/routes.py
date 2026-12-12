@@ -12,6 +12,7 @@ if __package__:
         settle_bookings, utc_iso,
     )
     from .db import get_db
+    from .outages import cancel_machine_bookings
 else:
     from auth import current_account
     from bookings import (
@@ -20,6 +21,7 @@ else:
         settle_bookings, utc_iso,
     )
     from db import get_db
+    from outages import cancel_machine_bookings
 
 health = Blueprint("health", __name__)
 machines = Blueprint("machines", __name__, url_prefix="/api")
@@ -76,9 +78,8 @@ def parse_machine_cost(cost):
     return Decimal(cost.strip())
 
 
-def read_machine_fields(*, partial):
+def read_machine_fields(data, *, partial):
     """Validate a manager's machine fields. Unsupported values are rejected before they reach MySQL."""
-    data = json_object("Invalid machine details")
     fields = {}
 
     if "type" in data or not partial:
@@ -146,14 +147,15 @@ def building_machine_schedule(cursor, building_id, now):
     return {row["machine_id"]: row for row in cursor.fetchall()}
 
 
-def count_building_open_slots(cursor, building_id, machines, starts, now):
+def count_building_open_slots(cursor, building_id, machines, starts, now, dryer_starts=()):
     future_starts = {start for start in starts if start > now}
+    dryer_options = future_starts.union(start for start in dryer_starts if start > now)
     working_machines = [machine for machine in machines if not machine_out_of_service(machine)]
-    if not future_starts or not working_machines:
+    if not dryer_options or not working_machines:
         return {}
 
-    earliest_start = min(future_starts)
-    latest_start = max(future_starts)
+    earliest_start = min(dryer_options)
+    latest_start = max(dryer_options)
     longest_cycle = max(working_machines, key=lambda machine: machine["duration_min"])
     latest_end = booking_end_at(latest_start, longest_cycle)
     # Fetch the building's booked windows once for all candidate machines and starts.
@@ -164,8 +166,14 @@ def count_building_open_slots(cursor, building_id, machines, starts, now):
         JOIN machine AS m ON m.machine_id = b.machine_id
         WHERE m.building_id = %s AND b.status = 'booked'
           AND b.start_at < %s AND b.end_at > %s
+        UNION ALL
+        SELECT h.machine_id, h.start_at, h.end_at
+        FROM booking_hold AS h
+        JOIN machine AS m ON m.machine_id = h.machine_id
+        WHERE m.building_id = %s AND h.expires_at > %s
+          AND h.start_at < %s AND h.end_at > %s
         """,
-        (building_id, latest_end, earliest_start),
+        (building_id, latest_end, earliest_start, building_id, now, latest_end, earliest_start),
     )
     windows = defaultdict(list)
     for row in cursor.fetchall():
@@ -176,7 +184,8 @@ def count_building_open_slots(cursor, building_id, machines, starts, now):
         machine_id = machine["machine_id"]
         booked_windows = windows[machine_id]
         count = 0
-        for start_at in future_starts:
+        options = dryer_options if machine["type"] == "dryer" else future_starts
+        for start_at in options:
             end_at = booking_end_at(start_at, machine)
             if not any(booked_start < end_at and booked_end > start_at for booked_start, booked_end in booked_windows):
                 count += 1
@@ -240,6 +249,8 @@ def list_machines():
 
     start_values = request.args.getlist("start_at")
     starts = parse_availability_starts(start_values) if start_values else None
+    dryer_values = request.args.getlist("dryer_start_at")
+    dryer_starts = parse_availability_starts(dryer_values) if dryer_values else []
 
     query = "SELECT " + MACHINE_COLUMNS + " FROM machine"
     query += " WHERE " + " AND ".join(conditions)
@@ -266,7 +277,7 @@ def list_machines():
             rows = [machine for machine in rows if machine["status"] == status]
 
         if starts is not None:
-            open_slots = count_building_open_slots(cursor, building_id, rows, starts, now)
+            open_slots = count_building_open_slots(cursor, building_id, rows, starts, now, dryer_starts)
             for machine in rows:
                 machine["open_slot_count"] = open_slots.get(machine["machine_id"], 0)
 
@@ -420,6 +431,14 @@ def managed_machine(cursor, manager_id, machine_id):
     return machine
 
 
+def has_active_hold(cursor, machine_id):
+    cursor.execute(
+        "SELECT 1 FROM booking_hold WHERE machine_id = %s AND expires_at > UTC_TIMESTAMP(6) LIMIT 1",
+        (machine_id,),
+    )
+    return cursor.fetchone() is not None
+
+
 def upcoming_reservations(cursor, machine_id):
     cursor.execute(
         """
@@ -428,7 +447,7 @@ def upcoming_reservations(cursor, machine_id):
         """,
         (machine_id,),
     )
-    return cursor.fetchone()["upcoming"]
+    return cursor.fetchone()["upcoming"] or has_active_hold(cursor, machine_id)
 
 
 def machine_response(machine):
@@ -444,7 +463,7 @@ def manager_transaction():
 @machines.post("/manager/machines")
 def add_machine():
     account = require_manager()
-    fields = read_machine_fields(partial=False)
+    fields = read_machine_fields(json_object("Invalid machine details"), partial=False)
     building_id = account["building_id"]
     with manager_transaction() as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
@@ -460,11 +479,22 @@ def add_machine():
 @machines.patch("/manager/machines/<int:machine_id>")
 def edit_machine(machine_id):
     account = require_manager()
-    fields = read_machine_fields(partial=True)
+    data = json_object("Invalid machine details")
+    fields = read_machine_fields(data, partial=True)
+    offline = "status" in fields and machine_out_of_service(fields)
+    expected_count = data.get("expected_reservation_count")
+    if "expected_reservation_count" in data:
+        if not offline or type(expected_count) is not int or expected_count < 0:
+            raise BookingError("Provide a nonnegative expected_reservation_count when taking a machine offline", 400)
     with manager_transaction() as cursor:
         machine = managed_machine(cursor, account["id"], machine_id)
         if fields.get("type", machine["type"]) != machine["type"] and upcoming_reservations(cursor, machine_id):
             raise BookingError("This machine has upcoming reservations, so its type can't change", 409)
+        duration_changed = fields.get("duration_min", machine["duration_min"]) != machine["duration_min"]
+        if duration_changed and has_active_hold(cursor, machine_id):
+            raise BookingError("Wait until the resident’s cart hold ends to change the cycle length.", 409)
+        if offline:
+            machine["outage"] = cancel_machine_bookings(cursor, machine, fields["status"], expected_count=expected_count)
         # Column names come from read_machine_fields, never from the request.
         assignments = ", ".join(f"{column} = %s" for column in fields)
         cursor.execute(
@@ -485,5 +515,7 @@ def remove_machine(machine_id):
             raise BookingError(
                 "This machine has booking history, so it can't be removed. Mark it Unavailable instead.", 409
             )
+        if has_active_hold(cursor, machine_id):
+            raise BookingError("This machine is held in a resident’s cart. Try again after the hold expires.", 409)
         cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
     return {"machine_id": machine_id, "removed": True}

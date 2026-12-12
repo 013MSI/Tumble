@@ -1,0 +1,227 @@
+/* Buildings */
+.property-grid,
+.profile-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: var(--mgr-gap);
+}
+
+.property-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 22px 10px;
+  border: 1px solid var(--mgr-line);
+  border-radius: var(--mgr-radius);
+  background: var(--mgr-surface);
+  overflow-wrap: anywhere;
+}
+
+.property-card > header,
+.property-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.property-icon {
+  display: grid;
+  place-items: center;
+}
+
+.property-card h2,
+.profile-summary strong {
+  font: 700 20px/1.2 var(--font-heading);
+  letter-spacing: -0.04em;
+}
+
+.property-card > p,
+.profile-summary p {
+  margin-top: 4px;
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+.property-card > p {
+  margin-bottom: 22px;
+}
+
+.property-card footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--mgr-line);
+}
+
+.property-card footer > *,
+.property-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.property-select {
+  margin-right: auto;
+}
+
+.property-card .property-remove {
+  margin-right: -10px;
+  color: var(--color-danger);
+}
+
+.property-card footer :disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.property-card footer a:hover,
+.property-card footer button:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.property-card .property-remove:enabled:hover {
+  background: var(--color-danger-bg);
+}
+
+/* Building editor and confirmation */
+.property-dialog {
+  width: min(480px, 100% - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: clamp(18px, 4vw, 28px);
+  border: 0;
+  border-radius: var(--mgr-radius);
+  background: var(--mgr-surface);
+  box-shadow: var(--shadow-dialog);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.property-dialog::backdrop {
+  background: rgb(16 43 43 / 40%);
+}
+
+.property-dialog > header {
+  margin: -8px -10px 16px 0;
+}
+
+.property-dialog h2 {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.property-close:hover {
+  background: var(--color-surface-2);
+}
+
+.property-form {
+  display: grid;
+  gap: 16px;
+}
+
+.property-form > p:not(.manager-form-message),
+.profile-form small {
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+.property-form .manager-form-actions {
+  justify-content: flex-end;
+}
+
+.property-dialog .property-confirm {
+  background: var(--color-danger);
+  border-color: transparent;
+  color: white;
+}
+
+.property-dialog .property-confirm:hover {
+  background: #892e2e;
+}
+
+/* Account */
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.profile-summary > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--color-blue);
+  color: var(--color-primary);
+  font: 700 18px var(--font-heading);
+}
+
+.profile-forms {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  align-items: start;
+}
+
+.profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.profile-form .manager-primary-button {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+@media (min-width: 900px) {
+  .manager-shell .profile-logout {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .profile-form .manager-primary-button {
+    width: 100%;
+  }
+
+  .property-card {
+    padding-inline: 16px;
+  }
+
+  .property-form .manager-form-actions > button {
+    flex-grow: 1;
+    padding-inline: 12px;
+  }
+}
+
+@media (max-width: 359px) {
+  .property-card footer > * {
+    font-size: 13px;
+  }
+
+  .property-select svg {
+    display: none;
+  }
+}
