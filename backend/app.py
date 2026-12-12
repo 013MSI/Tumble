@@ -12,6 +12,7 @@ from mysql.connector import Error as MySQLError
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 if __package__:
+    from .assistant import assistant
     from .auth import auth
     from .bookings import bookings, checkout, resident
     from .current_bookings import current_bookings
@@ -19,6 +20,7 @@ if __package__:
     from .reports import reports
     from .routes import buildings, health, machines
 else:
+    from assistant import assistant
     from auth import auth
     from bookings import bookings, checkout, resident
     from current_bookings import current_bookings
@@ -55,6 +57,7 @@ app.register_blueprint(checkout)
 app.register_blueprint(resident)
 app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
+app.register_blueprint(assistant)
 app.teardown_appcontext(close_db)
 
 

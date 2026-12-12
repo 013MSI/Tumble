@@ -49,6 +49,14 @@ services:
       FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?Set FLASK_SECRET_KEY in .env}
       TUMBLE_SECURE_COOKIES: ${TUMBLE_SECURE_COOKIES:-0}
       TUMBLE_UNLIMITED_BOOKINGS: ${TUMBLE_UNLIMITED_BOOKINGS:-0}
+      # Booking assistant AI (optional). Without a key it uses phrase matching only.
+      TUMBLE_ASSISTANT_PROVIDER: ${TUMBLE_ASSISTANT_PROVIDER:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+      TUMBLE_AI_BASE_URL: ${TUMBLE_AI_BASE_URL:-}
+      TUMBLE_AI_MODEL: ${TUMBLE_AI_MODEL:-}
+      TUMBLE_AI_API_KEY: ${TUMBLE_AI_API_KEY:-}
+      TUMBLE_AI_JSON_MODE: ${TUMBLE_AI_JSON_MODE:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
