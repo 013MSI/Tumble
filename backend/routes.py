@@ -8,7 +8,7 @@ if __package__:
     from .auth import current_account
     from .bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
+        get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
         settle_bookings, utc_iso, within_machine_hours,
     )
     from .db import get_db
@@ -17,7 +17,7 @@ else:
     from auth import current_account
     from bookings import (
         BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, machine_out_of_service, parse_availability_starts, remaining_capacity,
+        get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
         settle_bookings, utc_iso, within_machine_hours,
     )
     from db import get_db
@@ -218,8 +218,12 @@ def count_building_open_slots(cursor, building_id, machines, starts, now, dryer_
         JOIN machine AS m ON m.machine_id = h.machine_id
         WHERE m.building_id = %s AND h.expires_at > %s
           AND h.start_at < %s AND h.end_at > %s
+        UNION ALL
+        SELECT w.machine_id, w.start_at, w.end_at
+        FROM maintenance_window AS w JOIN machine AS m ON m.machine_id = w.machine_id
+        WHERE m.building_id = %s AND w.start_at < %s AND w.end_at > %s
         """,
-        (building_id, latest_end, earliest_start, building_id, now, latest_end, earliest_start),
+        (building_id, latest_end, earliest_start, building_id, now, latest_end, earliest_start, building_id, latest_end, earliest_start),
     )
     windows = defaultdict(list)
     for row in cursor.fetchall():
@@ -609,3 +613,60 @@ def remove_machine(machine_id):
             raise BookingError("This machine is held in a resident’s cart. Try again after the hold expires.", 409)
         cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
     return {"machine_id": machine_id, "removed": True}
+
+
+@machines.post("/manager/machines/<int:machine_id>/maintenance-windows")
+def schedule_maintenance(machine_id):
+    account = require_manager()
+    data = json_object("Invalid maintenance window")
+    start = parse_start_at(data.get("start_at"))
+    end = parse_start_at(data.get("end_at"), "end_at")
+    with manager_transaction() as cursor:
+        machine = managed_machine(cursor, account["id"], machine_id)
+        now = database_now(cursor)
+        if start <= now or end <= start:
+            raise BookingError("Choose a future start and a later end", 400)
+        settle_bookings(cursor, now, machine_ids=[machine_id])
+        cursor.execute("SELECT 1 FROM maintenance_window WHERE machine_id=%s AND start_at < %s AND end_at > %s LIMIT 1", (machine_id, end, start))
+        if cursor.fetchone():
+            raise BookingError("Maintenance windows overlap", 409)
+        cursor.execute("INSERT INTO maintenance_window (machine_id,start_at,end_at) VALUES (%s,%s,%s)", (machine_id,start,end))
+        cursor.execute("""SELECT b.booking_id, CASE WHEN p.payment_status='paid' THEN p.amount ELSE 0 END AS refund
+            FROM booking b LEFT JOIN payment p ON p.booking_id=b.booking_id
+            WHERE b.machine_id=%s AND b.status='booked' AND b.start_at < %s AND b.end_at > %s
+            ORDER BY b.booking_id FOR UPDATE""", (machine_id,end,start))
+        rows = cursor.fetchall()
+        for row in rows:
+            bid, refund = row["booking_id"], row["refund"]
+            cursor.execute("INSERT INTO booking_cancellation (booking_id,cancelled_at,reason,refund_percent,refund_amount) VALUES (%s,%s,'maintenance',%s,%s)", (bid,now,100 if refund else 0,refund))
+            cursor.execute("UPDATE payment SET payment_status='refunded' WHERE booking_id=%s AND payment_status='paid' AND amount>0", (bid,))
+            cursor.execute("UPDATE booking SET status='cancelled' WHERE booking_id=%s", (bid,))
+        cursor.execute("DELETE FROM booking_hold WHERE machine_id=%s AND start_at < %s AND end_at > %s", (machine_id,end,start))
+        cursor.execute("INSERT INTO announcement (building_id,message,created_at) VALUES (%s,%s,%s)", (machine["building_id"], f"Machine {machine_id}: scheduled maintenance from {utc_iso(start)} to {utc_iso(end)}.", now))
+    return {"cancelled_count": len(rows), "refund_total": format(sum((r["refund"] for r in rows), Decimal("0.00")), ".2f")}, 201
+
+
+@buildings.post("/manager/announcements")
+def post_announcement():
+    account = require_manager()
+    data = json_object("Invalid announcement")
+    message = data.get("message")
+    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 500:
+        raise BookingError("Enter a message of 1–500 characters", 400)
+    with manager_transaction() as cursor:
+        if not manager_has_building(cursor, account["id"], account["building_id"]):
+            raise BookingError("Building access denied", 403)
+        cursor.execute("INSERT INTO announcement (building_id,message,created_at) VALUES (%s,%s,%s)", (account["building_id"],message.strip(),database_now(cursor)))
+    return {"message": message.strip()}, 201
+
+
+@buildings.get("/resident/announcements")
+def resident_announcements():
+    account = current_account()
+    if not account:
+        raise BookingError("Login required", 401)
+    if account["role"] != "tenant":
+        raise BookingError("Resident access required", 403)
+    with get_db().cursor(dictionary=True) as cursor:
+        cursor.execute("SELECT announcement_id,message FROM announcement WHERE building_id=%s ORDER BY announcement_id DESC LIMIT 10", (account["building_id"],))
+        return {"announcements": cursor.fetchall()}, 200, NO_STORE_HEADERS

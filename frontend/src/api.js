@@ -299,3 +299,15 @@ export async function checkInBooking(bookingId) {
   })
   return data.booking
 }
+
+export function scheduleMaintenance(machineId, start, end) {
+  return request(`/api/manager/machines/${machineId}/maintenance-windows`, {
+    method: 'POST', body: { start_at: start, end_at: end },
+  })
+}
+export function postAnnouncement(message) {
+  return request('/api/manager/announcements', { method: 'POST', body: { message } })
+}
+export function getAnnouncements() {
+  return request('/api/resident/announcements')
+}

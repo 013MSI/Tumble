@@ -1,3 +1,6 @@
+import { getAnnouncements } from './api'
+import { useLiveData } from './useLiveData'
+import { useUser } from './UserContext'
 import { useState } from 'react'
 import { cartLimit, useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
@@ -44,6 +47,8 @@ function BookingAllowance({ remaining, cart }) {
 }
 
 function Machines() {
+  const { user } = useUser()
+  const { data: notices } = useLiveData(getAnnouncements, user?.building_id)
   const [filter, setFilter] = useState('All')
   const { catalog, error, retry } = useMachineCatalog()
   const cart = useCart()
@@ -61,6 +66,7 @@ function Machines() {
   return (
     <main className="signup-page machines-page">
       <ResidentHeader />
+      {notices?.announcements.map(item => <p key={item.announcement_id} role="status" className="inventory-notice" style={{padding: 12, background: "#fff3cd", color: "#332700"}}>{item.message}</p>)}
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
