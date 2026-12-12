@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
 import { PHASE_LABELS, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
+import { BUILDING_TIME_ZONE } from './buildingTime'
 import { machineLabel, money } from './cart'
 import './CurrentBookings.css'
 
-const dateFormat = { weekday: 'short', month: 'short', day: 'numeric' }
-const timeFormat = { hour: 'numeric', minute: '2-digit' }
+const dateFormat = { weekday: 'short', month: 'short', day: 'numeric', timeZone: BUILDING_TIME_ZONE }
+const timeFormat = { hour: 'numeric', minute: '2-digit', timeZone: BUILDING_TIME_ZONE }
 
 function OutageNotice({ booking }) {
   const date = new Date(booking.start_at).toLocaleString('en-US', { ...dateFormat, ...timeFormat })

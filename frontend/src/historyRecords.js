@@ -1,4 +1,6 @@
-const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' })
+import { buildingFormat } from './buildingTime.js'
+
+const monthFormat = buildingFormat({ month: 'long', year: 'numeric' })
 
 function groupByMonth(records) {
   const months = new Map()
