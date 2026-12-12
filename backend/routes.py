@@ -12,6 +12,7 @@ if __package__:
         settle_bookings, utc_iso,
     )
     from .db import get_db
+    from .outages import cancel_machine_bookings
 else:
     from auth import current_account
     from bookings import (
@@ -20,6 +21,7 @@ else:
         settle_bookings, utc_iso,
     )
     from db import get_db
+    from outages import cancel_machine_bookings
 
 health = Blueprint("health", __name__)
 machines = Blueprint("machines", __name__, url_prefix="/api")
@@ -76,9 +78,8 @@ def parse_machine_cost(cost):
     return Decimal(cost.strip())
 
 
-def read_machine_fields(*, partial):
+def read_machine_fields(data, *, partial):
     """Validate a manager's machine fields. Unsupported values are rejected before they reach MySQL."""
-    data = json_object("Invalid machine details")
     fields = {}
 
     if "type" in data or not partial:
@@ -462,7 +463,7 @@ def manager_transaction():
 @machines.post("/manager/machines")
 def add_machine():
     account = require_manager()
-    fields = read_machine_fields(partial=False)
+    fields = read_machine_fields(json_object("Invalid machine details"), partial=False)
     building_id = account["building_id"]
     with manager_transaction() as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
@@ -478,7 +479,13 @@ def add_machine():
 @machines.patch("/manager/machines/<int:machine_id>")
 def edit_machine(machine_id):
     account = require_manager()
-    fields = read_machine_fields(partial=True)
+    data = json_object("Invalid machine details")
+    fields = read_machine_fields(data, partial=True)
+    offline = "status" in fields and machine_out_of_service(fields)
+    expected_count = data.get("expected_reservation_count")
+    if "expected_reservation_count" in data:
+        if not offline or type(expected_count) is not int or expected_count < 0:
+            raise BookingError("Provide a nonnegative expected_reservation_count when taking a machine offline", 400)
     with manager_transaction() as cursor:
         machine = managed_machine(cursor, account["id"], machine_id)
         if fields.get("type", machine["type"]) != machine["type"] and upcoming_reservations(cursor, machine_id):
@@ -486,6 +493,8 @@ def edit_machine(machine_id):
         duration_changed = fields.get("duration_min", machine["duration_min"]) != machine["duration_min"]
         if duration_changed and has_active_hold(cursor, machine_id):
             raise BookingError("Wait until the resident’s cart hold ends to change the cycle length.", 409)
+        if offline:
+            machine["outage"] = cancel_machine_bookings(cursor, machine, fields["status"], expected_count=expected_count)
         # Column names come from read_machine_fields, never from the request.
         assignments = ", ".join(f"{column} = %s" for column in fields)
         cursor.execute(

@@ -2,10 +2,29 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
 import { PHASE_LABELS, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
+import { machineLabel, money } from './cart'
 import './CurrentBookings.css'
 
 const dateFormat = { weekday: 'short', month: 'short', day: 'numeric' }
 const timeFormat = { hour: 'numeric', minute: '2-digit' }
+
+function OutageNotice({ booking }) {
+  const date = new Date(booking.start_at).toLocaleString('en-US', { ...dateFormat, ...timeFormat })
+  const reason = booking.reason === 'maintenance' ? 'Machine under maintenance' : 'Machine unavailable'
+  return (
+    <div className="current-outage">
+      <div>
+        <strong>{machineLabel(booking)} booking cancelled</strong>
+        <p>{date} · {reason}.{' '}
+          {Number(booking.refund_amount) > 0
+            ? `We refunded the full ${money.format(booking.refund_amount)}.`
+            : 'You weren’t charged.'}
+        </p>
+      </div>
+      <a href={'/history?booking=' + booking.booking_id}>View history</a>
+    </div>
+  )
+}
 
 function CheckInButton({ bookingId, machineName, onCheckIn }) {
   const [busy, setBusy] = useState(false)
@@ -59,6 +78,7 @@ function CurrentBookings() {
         const serverNow = Date.now() + offsetMs
         setData({
           bookings: result.bookings,
+          cancellations: result.outage_cancellations ?? [],
           offsetMs,
           loadedPhases: Object.fromEntries(
             result.bookings.map((booking) => [booking.booking_id, getPhase(booking, serverNow).phase])
@@ -132,6 +152,10 @@ function CurrentBookings() {
   return (
     <section className="current-bookings" aria-labelledby="current-bookings-title">
       <h2 id="current-bookings-title">Current bookings</h2>
+
+      <div role="status">
+        {data.cancellations.map(booking => <OutageNotice key={booking.booking_id} booking={booking} />)}
+      </div>
 
       {loadError && (
         <p className="current-bookings-message" role="alert">

@@ -28,6 +28,7 @@ function Cart() {
       <ResidentHeader />
       <section className="signup-intro">
         <h1>Your cart</h1>
+        {cart.notice && <p className="manager-form-message" role="status">{cart.notice}</p>}
         {cart.error && (
           <div className="cart-error" role="alert">
             {cart.error} <button onClick={cart.refresh} disabled={busy || cart.loading}>Try again</button>

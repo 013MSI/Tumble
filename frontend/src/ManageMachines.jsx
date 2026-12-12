@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ManagerLayout from './ManagerLayout'
+import { money } from './cart'
 import { useUser } from './UserContext'
 import { addMachine, deleteMachine, getMachines, updateMachine } from './api'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
@@ -42,6 +43,8 @@ function catalogMachine(machine) {
 function MachineInventory({ buildingName }) {
   const [catalog, setCatalog] = useState(null)
   const [editor, setEditor] = useState(null)
+  const confirmation = useRef(null)
+  const [reviewCount, setReviewCount] = useState(0)
   const [editorError, setEditorError] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -77,6 +80,7 @@ function MachineInventory({ buildingName }) {
   }, [requestVersion])
 
   const machines = catalog ?? []
+  const takingOffline = editor?.id != null && editor.status !== 'available' && editor.status !== editor.originalStatus
   const reservationCount = machines.reduce((sum, machine) => sum + (machine.reservationCount ?? 0), 0)
   const availableCount = machines.filter((machine) => machine.status === 'available').length
   const inUseCount = machines.filter((machine) => machine.status === 'in_use').length
@@ -109,6 +113,7 @@ function MachineInventory({ buildingName }) {
       price: machine.price.toFixed(2),
       cycleLength: String(machine.cycleLength),
       status: machine.serviceStatus,
+      originalStatus: machine.serviceStatus,
     })
   }
 
@@ -120,14 +125,27 @@ function MachineInventory({ buildingName }) {
     notifyBookingUpdate()
   }
 
-  async function saveMachine(event) {
+  function reviewMachine(event) {
     event.preventDefault()
+    if (!takingOffline) return saveMachine()
+    const current = machines.find(machine => machine.id === editor.id)
+    if (!current) {
+      setEditorError('This machine is no longer listed. Close the editor and refresh.')
+      return
+    }
+    setReviewCount(current.reservationCount)
+    confirmation.current.showModal()
+  }
+
+  async function saveMachine() {
     const details = {
       type: editor.type,
       cost: editor.price.trim(),
       duration_min: Number(editor.cycleLength),
-      status: editor.status,
     }
+    // Editing a price from an old tab must not undo a recent service change.
+    if (editor.status !== editor.originalStatus) details.status = editor.status
+    if (takingOffline) details.expected_reservation_count = reviewCount
 
     setSaving(true)
     setEditorError('')
@@ -136,11 +154,23 @@ function MachineInventory({ buildingName }) {
         const added = await addMachine(details)
         machineChanged(`${added.type === 'washer' ? 'Washer' : 'Dryer'} ${added.machine_id} added.`)
       } else {
-        await updateMachine(editor.id, details)
-        machineChanged(`${editor.name} saved.`)
+        const updated = await updateMachine(editor.id, details)
+        const { outage } = updated
+        if (outage) {
+          const { cancelled_count: count, refund_total: total, released_holds: holds } = outage
+          const offline = catalogMachine({ ...updated, reservation_count: 0 })
+          setCatalog(previous => previous?.map(machine => machine.id === offline.id ? offline : machine))
+          const state = updated.status === 'maintenance' ? 'under maintenance' : 'unavailable'
+          const released = holds ? ` ${holds} cart ${holds === 1 ? 'hold' : 'holds'} released.` : ''
+          machineChanged(`${offline.name} is now ${state}. ${count} ${count === 1 ? 'booking' : 'bookings'} cancelled. ${money.format(total)} refunded.${released}`)
+        } else {
+          machineChanged(`${editor.name} saved.`)
+        }
       }
       setEditor(null)
     } catch (error) {
+      confirmation.current?.close()
+      if (error.code === 'outage_changed') setRequestVersion(version => version + 1)
       setEditorError(error.message)
     } finally {
       setSaving(false)
@@ -216,6 +246,11 @@ function MachineInventory({ buildingName }) {
         </div>
       </section>
 
+      {notice && (
+        <p className="manager-machine-notice" role="status">
+          {notice}
+        </p>
+      )}
       <div className="manager-machine-table-scroll">
         <table className="manager-machine-table">
           <thead>
@@ -280,11 +315,6 @@ function MachineInventory({ buildingName }) {
         </table>
       </div>
 
-      {notice && (
-        <p className="manager-machine-notice" role="status">
-          {notice}
-        </p>
-      )}
       {actionError && (
         <p className="manager-machine-notice" role="alert">
           {actionError}
@@ -316,7 +346,7 @@ function MachineInventory({ buildingName }) {
 
             <form
               className="manager-machine-editor"
-              onSubmit={saveMachine}
+              onSubmit={reviewMachine}
             >
               <div className="manager-field">
                 <label htmlFor="machine-type">Type</label>
@@ -394,7 +424,11 @@ function MachineInventory({ buildingName }) {
                   ))}
                 </select>
               </div>
-              <p>Residents can't book a machine marked Maintenance or Unavailable. It shows as In use automatically while a reservation is running.</p>
+              {takingOffline ? (
+                <p className="manager-form-message">Taking this machine offline cancels its bookings and refunds residents in full.</p>
+              ) : (
+                <p>Residents can't book a machine marked Maintenance or Unavailable. It shows as In use automatically while a reservation is running.</p>
+              )}
 
               {editorError && <p role="alert">{editorError}</p>}
 
@@ -404,7 +438,7 @@ function MachineInventory({ buildingName }) {
                   className="manager-primary-button"
                   disabled={saving}
                 >
-                  {saving ? 'Saving…' : 'Save machine'}
+                  {saving ? 'Saving…' : takingOffline ? 'Review change' : 'Save machine'}
                 </button>
 
                 <button
@@ -416,6 +450,28 @@ function MachineInventory({ buildingName }) {
                 </button>
               </div>
             </form>
+            <dialog ref={confirmation} className="logout-dialog outage-confirmation"
+              aria-labelledby="outage-title" aria-describedby="outage-details"
+              onCancel={event => { if (saving) event.preventDefault() }}>
+              <h2 id="outage-title">
+                {editor.status === 'maintenance'
+                  ? `Take ${editor.name} offline for maintenance?`
+                  : `Mark ${editor.name} as unavailable?`}
+              </h2>
+              <p id="outage-details">
+                {reviewCount > 0
+                  ? <>This cancels <strong>{reviewCount} {reviewCount === 1 ? 'booking' : 'bookings'}</strong>, including any cycle in progress. Residents get a full refund. </>
+                  : 'This machine has no active or upcoming bookings. '}
+                Any cart holds will be released. Other machines stay booked.
+              </p>
+              <div className="logout-actions">
+                <button type="button" className="manager-secondary-button" disabled={saving}
+                  onClick={() => confirmation.current.close()}>Go back</button>
+                <button type="button" className="manager-primary-button" disabled={saving} onClick={saveMachine}>
+                  {saving ? 'Saving…' : reviewCount ? 'Cancel and refund' : 'Confirm change'}
+                </button>
+              </div>
+            </dialog>
           </section>
         </div>
       )}

@@ -49,7 +49,11 @@ function checkoutAmount(group) {
   // A partial refund can allocate zero cents to one machine. Sum the whole
   // refund before deciding whether this checkout received any money back.
   const labels = new Set(lines.map(line => line.amountLabel === 'no refund' ? 'refunded' : line.amountLabel))
-  if (labels.size > 1) return { amountCents: null, amountLabel: 'See details' }
+  if (labels.size > 1) {
+    const refunded = lines.reduce((sum, line) => sum + (line.amountLabel === 'refunded' ? line.amountCents : 0), 0)
+    if (refunded > 0) return { amountCents: refunded, amountLabel: 'refunded' }
+    return { amountCents: null, amountLabel: 'See details' }
+  }
 
   const amountCents = lines.reduce((sum, line) => sum + line.amountCents, 0)
   const amountLabel = labels.has('refunded') && !amountCents ? 'no refund' : [...labels][0]
@@ -60,6 +64,32 @@ export function bookingStatus(booking, now) {
   if (booking.status !== 'booked') return booking.status
   if (Date.parse(booking.start_at) > now) return 'upcoming'
   return Date.parse(booking.end_at) > now ? 'active' : 'booked'
+}
+
+export function outageReason(booking) {
+  if (booking.cancellation?.reason === 'maintenance') return 'Machine under maintenance'
+  if (booking.cancellation?.reason === 'out_of_order') return 'Machine unavailable'
+  return ''
+}
+
+export function sameBookingIds(bookings, quoted) {
+  const ids = new Set(quoted.map(booking => booking.booking_id))
+  return quoted.length === bookings.length && bookings.every(booking => ids.has(booking.booking_id))
+}
+
+export function receiptDetails(receipt, history) {
+  // Keep the original order and price, but never use a cached status after an outage.
+  const byId = new Map(history.map(booking => [booking.booking_id, booking]))
+  const bookings = []
+  let refundedCents = 0
+  for (const line of receipt.bookings) {
+    const current = byId.get(line.booking_id)
+    if (!current || current.checkout_id !== receipt.checkout_id) return null
+    const { amountLabel, amountCents } = bookingAmount(current)
+    if (amountLabel === 'refunded') refundedCents += amountCents
+    bookings.push({ ...current, amount: line.amount })
+  }
+  return { bookings, refundedCents, netCents: cents(receipt.total) - refundedCents }
 }
 
 export function bookingSections(bookings, filter = 'all', now = new Date()) {
@@ -75,14 +105,20 @@ export function bookingSections(bookings, filter = 'all', now = new Date()) {
     let status = statuses.size === 1 ? [...statuses][0] : 'mixed'
     if (isCurrent) status = statuses.has('active') ? 'active' : 'upcoming'
 
+    // An outage releases just that machine. The remaining checkout still
+    // follows the normal rule that no cycle may have started.
+    const remaining = group.filter(booking => !outageReason(booking))
+    const canCancel = remaining.length > 0 && remaining.every(booking => bookingStatus(booking, now) === 'upcoming')
+    const schedule = isCurrent ? remaining : group
     const records = isCurrent ? upcoming : past
     records.push({
       key,
       bookings: group,
-      date: new Date(group[0].start_at),
-      end: new Date(Math.max(...group.map(booking => Date.parse(booking.end_at)))),
+      date: new Date(schedule[0].start_at),
+      end: new Date(Math.max(...schedule.map(booking => Date.parse(booking.end_at)))),
       status,
-      canCancel: statuses.size === 1 && status === 'upcoming',
+      canCancel,
+      cancelBookings: canCancel ? remaining : [],
       ...checkoutAmount(group),
     })
   }
@@ -120,7 +156,11 @@ export function paymentSections(bookings, filter = 'all') {
       addEvent(key, booking, status, payment.paid_at ?? booking.start_at)
 
       if (booking.cancellation && payment.paid_at) {
-        addEvent(key, booking, 'refunded', booking.cancellation.cancelled_at)
+        // Each machine outage is independent. A resident cancellation can
+        // still span several machines with one rounded refund total.
+        const when = booking.cancellation.cancelled_at
+        const event = outageReason(booking) ? 'machine-' + booking.booking_id : Date.parse(when)
+        addEvent(key + '-' + event, booking, 'refunded', when)
       }
     }
   }

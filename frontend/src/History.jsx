@@ -6,7 +6,7 @@ import {
 } from './api'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 import { cycleTime as timeFormat, machineLabel, money as amountFormat } from './cart'
-import { bookingAmount, bookingSections, bookingStatus, paymentSections } from './historyRecords'
+import { bookingAmount, bookingSections, bookingStatus, outageReason, paymentSections, sameBookingIds } from './historyRecords'
 import MachineIcon from './MachineIcon'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
@@ -109,6 +109,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
         const highlighted = !showPayments && String(booking_id) === linkedBookingId
         const amount = bookingAmount(booking, showPayments ? record.status : undefined)
         const showRefund = cancellation && payment?.paid_at && (!showPayments || record.status !== 'paid')
+        const reason = (!showPayments || showRefund) && outageReason(booking)
 
         return (
           <div
@@ -124,6 +125,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
               <>
                 <strong>Booking #{booking_id}</strong>
                 {amount.amountLabel && <span>Payment #{payment.payment_id}</span>}
+                {reason && <span>{reason}</span>}
                 {showRefund && (
                   <span>{cancellation.refund_percent}% refund on {amountFormat.format(Number(payment.amount))}</span>
                 )}
@@ -140,6 +142,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
                 </span>
                 <span className="history-line-status">
                   {showPayments ? 'Payment #' + payment.payment_id : statusLabels[bookingStatus(booking, now)]}
+                  {reason && <small>{reason}</small>}
                   {showRefund && Number(cancellation.refund_percent) < 100 && (
                     <small>{cancellation.refund_percent}% of {amountFormat.format(Number(payment.amount))}</small>
                   )}
@@ -152,8 +155,12 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
       })}
       {record.canCancel && (
         <div className="history-actions">
-          <button type="button" onClick={event => onCancel(record.bookings, event.currentTarget)}>
-            {cancellationLabel(record.bookings.length)}
+          <button type="button" onClick={event => onCancel(record.cancelBookings, event.currentTarget)}>
+            {record.cancelBookings.length === record.bookings.length
+              ? cancellationLabel(record.cancelBookings.length)
+              : record.cancelBookings.length === 1
+                ? 'Cancel ' + machineLabel(record.cancelBookings[0])
+                : `Cancel remaining ${record.cancelBookings.length} bookings`}
           </button>
         </div>
       )}
@@ -230,7 +237,7 @@ function HistoryRecords({ sections, showPayments, linkedBookingId, now, onCancel
   ))
 }
 
-function CancelBookingDialog({ bookings, onConfirm, onClose }) {
+function CancelBookingDialog({ bookings, changed, onConfirm, onClose }) {
   const dialog = useRef(null)
   const heading = useRef(null)
   const inFlight = useRef(false)
@@ -259,11 +266,19 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
   }, [])
 
   useEffect(() => {
+    if (changed && !submitting) dialog.current?.close('changed')
+  }, [changed, submitting])
+
+  useEffect(() => {
     let active = true
 
     getCancellationQuote(bookingId)
       .then((data) => {
         if (active) {
+          if (!sameBookingIds(bookings, data.bookings)) {
+            dialog.current?.close('changed')
+            return
+          }
           setQuoteState({
             status: 'ready',
             data,
@@ -273,6 +288,10 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
       })
       .catch((requestError) => {
         if (active) {
+          if (requestError.code === 'booking_not_cancellable') {
+            dialog.current?.close('changed')
+            return
+          }
           setQuoteState({
             status: 'error',
             data: null,
@@ -284,7 +303,7 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
     return () => {
       active = false
     }
-  }, [bookingId, quoteAttempt])
+  }, [bookingId, bookings, quoteAttempt])
 
   function refreshQuote() {
     setQuoteState({
@@ -298,19 +317,21 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
   async function confirm(event) {
     event.preventDefault()
 
-    if (inFlight.current || !quote) return
+    if (inFlight.current || !quote || changed) return
 
     inFlight.current = true
     setSubmitting(true)
     setError('')
 
     try {
-      await onConfirm(bookingId, quote.refund_total)
+      await onConfirm(bookingId, quote.refund_total, quote.bookings.map(item => item.booking_id))
       dialog.current?.close()
     } catch (requestError) {
-      if (requestError.code === 'refund_quote_changed') {
+      if (requestError.code === 'booking_not_cancellable') {
+        dialog.current?.close('changed')
+      } else if (requestError.code === 'refund_quote_changed') {
         setError(
-          'Your refund amount changed. Review the updated quote before confirming.'
+          'Your booking or refund changed. Review the updated quote before confirming.'
         )
         refreshQuote()
       } else {
@@ -330,7 +351,7 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
       className="logout-dialog booking-cancel-dialog"
       aria-labelledby="booking-cancel-heading"
       aria-describedby="booking-cancel-description"
-      onClose={onClose}
+      onClose={event => onClose(event.currentTarget.returnValue === 'changed')}
       onCancel={(event) => {
         if (inFlight.current) event.preventDefault()
       }}
@@ -435,7 +456,7 @@ function CancelBookingDialog({ bookings, onConfirm, onClose }) {
           <button
             type="submit"
             className="manager-primary-button"
-            disabled={submitting || quoteState.status !== 'ready'}
+            disabled={submitting || changed || quoteState.status !== 'ready'}
           >
             {submitting ? 'Cancelling…' : 'Confirm cancellation'}
           </button>
@@ -463,8 +484,14 @@ function History() {
   const cancellationTrigger = useRef(null)
   const notice = useRef(null)
   const focusedBooking = useRef(null)
-  const bookingParam = new URLSearchParams(window.location.search).get('booking')
-  const linkedBookingId = /^[1-9][0-9]*$/.test(bookingParam ?? '') ? bookingParam : null
+  const params = new URLSearchParams(window.location.search)
+  const bookingParam = params.get('booking')
+  const checkoutParam = params.get('checkout')
+  const cancelled = checkoutParam && history?.bookings?.find(booking =>
+    booking.checkout_id === checkoutParam && booking.status === 'cancelled'
+  )
+  const linkedBookingId = /^[1-9][0-9]*$/.test(bookingParam ?? '') ? bookingParam
+    : cancelled ? String(cancelled.booking_id) : null
 
   useEffect(() => {
     let mounted = true
@@ -512,15 +539,20 @@ function History() {
     setCancellation(group)
   }
 
-  function closeCancellation() {
+  function closeCancellation(changed) {
     setCancellation(null)
+    if (changed) {
+      setCancellationNotice('Your bookings changed. Review the updated reservations before cancelling.')
+      setRequestVersion(version => version + 1)
+    }
     cancellationTrigger.current?.focus()
   }
 
-  async function confirmCancellation(bookingId, expectedRefundTotal) {
+  async function confirmCancellation(bookingId, expectedRefundTotal, expectedBookingIds) {
     const { bookings: updated } = await cancelResidentBooking(
       bookingId,
-      expectedRefundTotal
+      expectedRefundTotal,
+      expectedBookingIds
     )
 
     historyRequestId.current += 1
@@ -645,6 +677,9 @@ function History() {
       {cancellation && (
         <CancelBookingDialog
           bookings={cancellation}
+          changed={cancellation.some(item => !bookings.some(row =>
+            row.booking_id === item.booking_id && row.status === 'booked'
+          ))}
           onConfirm={confirmCancellation}
           onClose={closeCancellation}
         />

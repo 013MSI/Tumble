@@ -170,7 +170,8 @@ export function getCancellationQuote(bookingId) {
 
 export function cancelResidentBooking(
   bookingId,
-  expectedRefundTotal
+  expectedRefundTotal,
+  expectedBookingIds
 ) {
   return request(
     `/api/resident/bookings/${bookingId}/cancel`,
@@ -178,7 +179,7 @@ export function cancelResidentBooking(
       method: 'POST',
       body: expectedRefundTotal === undefined
         ? {}
-        : { expected_refund_total: expectedRefundTotal },
+        : { expected_refund_total: expectedRefundTotal, expected_booking_ids: expectedBookingIds },
       fallbackError: 'Could not cancel your booking',
     }
   )
@@ -263,7 +264,7 @@ export async function deleteMachine(machineId) {
   })
 }
 
-// Current bookings for the logged-in resident: { server_time, check_in_window_minutes, bookings }.
+// The resident's active and recently finished bookings plus recent outage cancellations.
 export async function getCurrentBookings() {
   return request('/api/resident/bookings/current', {
     fallbackError: 'Unable to load your bookings.',

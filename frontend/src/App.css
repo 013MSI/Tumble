@@ -3430,6 +3430,14 @@ a.machines-nav-item:hover {
   background: rgba(15, 23, 42, 0.5);
 }
 
+.outage-confirmation .logout-actions {
+  flex-wrap: wrap;
+}
+
+.outage-confirmation .logout-actions button {
+  min-height: 44px;
+}
+
 .logout-dialog h2 {
   margin: 0;
   font-family: inherit;

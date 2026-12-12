@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bookingSections, paymentSections } from './historyRecords.js'
+import { bookingSections, outageReason, paymentSections, receiptDetails, sameBookingIds } from './historyRecords.js'
 
 const now = new Date('2026-12-07T18:00:00Z')
 const paidAt = '2026-11-30T18:00:00Z'
@@ -23,6 +23,79 @@ function booking(id, overrides = {}) {
 function rows(sections) {
   return sections.flatMap(([, records]) => records)
 }
+
+function outage(id, reason = 'maintenance', when = cancelledAt) {
+  return booking(id, {
+    status: 'cancelled',
+    payment: { payment_id: id, amount: '2.51', status: 'refunded', paid_at: paidAt },
+    cancellation: { reason, refund_amount: '2.51', refund_percent: 100, cancelled_at: when },
+  })
+}
+
+test('an interrupted washer stays visible but only the remaining dryer can be cancelled', () => {
+  const washer = outage(1, 'maintenance', '2026-12-07T19:03:00Z')
+  const dryer = booking(2, {
+    machine_type: 'dryer', start_at: '2026-12-07T19:35:00Z', end_at: '2026-12-07T20:20:00Z',
+  })
+  const items = [washer, dryer]
+  const between = new Date('2026-12-07T19:10:00Z')
+  const [record] = rows(bookingSections(items, 'upcoming', between))
+  assert.deepEqual(rows(bookingSections(items, 'cancelled', between)), [record])
+  assert.deepEqual(record.bookings, items)
+  assert.equal(record.date.getTime(), Date.parse(dryer.start_at))
+  assert.equal(record.amountCents, 251)
+  assert.equal(record.amountLabel, 'refunded')
+  assert.equal(record.canCancel, true)
+  assert.deepEqual(record.cancelBookings, [dryer])
+  assert.equal(outageReason(washer), 'Machine under maintenance')
+  assert.equal(outageReason(dryer), '')
+  assert.equal(rows(bookingSections(items, 'all', new Date(dryer.start_at)))[0].canCancel, false)
+})
+
+test('machine refunds and a later resident refund preserve their own times, amounts and reasons', () => {
+  const one = outage(1)
+  const two = outage(2, 'out_of_order')
+  const later = '2026-12-07T18:00:00Z'
+  const three = booking(3, {
+    status: 'cancelled',
+    payment: { payment_id: 3, amount: '2.51', status: 'refunded', paid_at: paidAt },
+    cancellation: { refund_amount: '1.26', refund_percent: 50, cancelled_at: later },
+  })
+  const events = rows(paymentSections([one, two, three]))
+  assert.deepEqual(events.map(row => [row.status, row.amountCents, row.date]), [
+    ['refunded', 126, new Date(later)],
+    ['refunded', 251, new Date(cancelledAt)],
+    ['refunded', 251, new Date(cancelledAt)],
+    ['paid', 753, new Date(paidAt)],
+  ])
+  assert.equal(outageReason(two), 'Machine unavailable')
+  assert.equal(outageReason(three), '')
+  assert.equal(new Set(events.map(row => row.key)).size, 4)
+  assert.equal(rows(bookingSections([one, two], 'all', now))[0].canCancel, false)
+})
+
+test('a cancellation quote must include exactly the reviewed bookings even when the total is unchanged', () => {
+  const reviewed = [booking(1), booking(2)]
+  assert.equal(sameBookingIds(reviewed, [{ booking_id: 2 }, { booking_id: 1 }]), true)
+  assert.equal(sameBookingIds(reviewed, [{ booking_id: 1 }]), false)
+  assert.equal(sameBookingIds(reviewed, [{ booking_id: 1 }, { booking_id: 3 }]), false)
+})
+
+test('receipt uses fresh history to show partial and full refunds without losing unaffected machines', () => {
+  const receipt = {
+    checkout_id: 'checkout-a', total: '5.02',
+    bookings: [{ booking_id: 1, amount: '2.51' }, { booking_id: 2, amount: '2.51' }],
+  }
+  const partial = receiptDetails(receipt, [booking(2), outage(1)])
+  assert.deepEqual(partial.bookings.map(line => line.status), ['cancelled', 'booked'])
+  assert.equal(partial.refundedCents, 251)
+  assert.equal(partial.netCents, 251)
+  const full = receiptDetails(receipt, [outage(1), outage(2)])
+  assert.equal(full.refundedCents, 502)
+  assert.equal(full.netCents, 0)
+  assert.equal(receiptDetails(receipt, [outage(1)]), null)
+  assert.equal(receiptDetails(receipt, [outage(1), booking(2, { checkout_id: 'other' })]), null)
+})
 
 test('one checkout has one stable row with machines ordered by start, then booking ID', () => {
   const dryer = booking(1, {

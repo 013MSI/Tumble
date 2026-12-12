@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { getResidentHistory } from './api'
 import { subscribeToBookingUpdates } from './bookingUpdates'
+import { outageReason, receiptDetails } from './historyRecords'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' })
 const timeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const statusLabels = { booked: 'Booked', cancelled: 'Cancelled', completed: 'Completed', forfeited: 'Forfeited' }
 
-export function BookingSummary({ bookings, confirmed = false }) {
+export function BookingSummary({ bookings, isReceipt = false }) {
   return (
-    <section className="payment-summary" aria-label={confirmed ? 'Confirmed reservations' : 'Selected cycles'}>
+    <section className="payment-summary" aria-label={isReceipt ? 'Booking details' : 'Selected cycles'}>
       <h2 className="payment-date">{dateFormat.format(new Date(bookings[0].start_at))}</h2>
       {bookings.map((booking, index) => {
         const start = new Date(booking.start_at)
         const end = new Date(booking.end_at)
         const duration = Math.round((end - start) / 60000)
+        const refund = Number(booking.cancellation?.refund_amount)
+        const reason = outageReason(booking)
 
         return (
           <div className="payment-machine" key={booking.machine_id}>
@@ -24,7 +28,10 @@ export function BookingSummary({ bookings, confirmed = false }) {
               <span>{amountFormat.format(booking.amount)}</span>
             </div>
             <p>{timeFormat.formatRange(start, end)} · {duration} min</p>
-            {confirmed && <p>Booking #{booking.booking_id}</p>}
+            {isReceipt && <p>Booking #{booking.booking_id} · {statusLabels[booking.status]}</p>}
+            {isReceipt && (reason || refund > 0) && (
+              <p>{reason}{reason && refund > 0 && ' · '}{refund > 0 && amountFormat.format(refund) + ' refunded'}</p>
+            )}
           </div>
         )
       })}
@@ -33,16 +40,15 @@ export function BookingSummary({ bookings, confirmed = false }) {
 }
 
 function BookingReceipt({ receipt, onUnavailable }) {
-  const { bookings, total } = receipt
   const heading = useRef(null)
-  const [verified, setVerified] = useState(false)
+  const [details, setDetails] = useState(null)
+  const verified = details !== null
   const [error, setError] = useState(null)
   const [requestVersion, setRequestVersion] = useState(0)
 
   useEffect(() => {
     let mounted = true
     let requestId = 0
-    const bookingIds = new Set(bookings.map((booking) => booking.booking_id))
 
     async function verify() {
       const id = ++requestId
@@ -50,13 +56,13 @@ function BookingReceipt({ receipt, onUnavailable }) {
         const history = await getResidentHistory()
         if (!mounted || id !== requestId) return
 
-        const matches = history.bookings.filter((booking) => bookingIds.has(booking.booking_id))
-        if (matches.length !== bookingIds.size || matches.some((booking) => booking.status === 'cancelled')) {
+        const current = receiptDetails(receipt, history.bookings)
+        if (!current) {
           onUnavailable()
           return
         }
         setError(null)
-        setVerified(true)
+        setDetails(current)
       } catch (failure) {
         if (mounted && id === requestId) setError(failure)
       }
@@ -68,7 +74,7 @@ function BookingReceipt({ receipt, onUnavailable }) {
       mounted = false
       unsubscribe()
     }
-  }, [bookings, onUnavailable, requestVersion])
+  }, [receipt, onUnavailable, requestVersion])
 
   useEffect(() => {
     heading.current?.focus()
@@ -89,7 +95,7 @@ function BookingReceipt({ receipt, onUnavailable }) {
                   type="button"
                   onClick={() => {
                     setError(null)
-                    setVerified(false)
+                    setDetails(null)
                     setRequestVersion((version) => version + 1)
                   }}
                 >
@@ -104,29 +110,40 @@ function BookingReceipt({ receipt, onUnavailable }) {
     )
   }
 
+  const { bookings, refundedCents, netCents } = details
+  const cancelled = bookings.filter(booking => booking.status === 'cancelled')
+  const confirmed = bookings.every(booking => booking.status === 'booked')
+  const linkedBooking = cancelled[0] ?? bookings[0]
+
   return (
     <main className="signup-page payment-page">
       <ResidentHeader />
 
       <section className="signup-intro">
-        <h1 ref={heading} tabIndex={-1}>Booking confirmed</h1>
-        <p>Your simulated payment is complete.</p>
+        <h1 ref={heading} tabIndex={-1}>{confirmed ? 'Booking confirmed' : 'Booking receipt'}</h1>
+        <p role="status">{cancelled.length
+          ? cancelled.length === bookings.length ? 'This checkout was cancelled.'
+            : `${cancelled.length} of ${bookings.length} bookings cancelled.`
+          : 'Your simulated payment is complete.'}</p>
       </section>
 
-      <BookingSummary bookings={bookings} confirmed />
+      <BookingSummary bookings={bookings} isReceipt />
 
       <div className="checkout-aside">
         <section className="payment-total">
           <div className="payment-total-row">
-            <span>Total paid</span>
-            <strong>{amountFormat.format(total)}</strong>
+            <span>{refundedCents ? 'Net paid' : 'Total paid'}</span>
+            <strong>{amountFormat.format(netCents / 100)}</strong>
           </div>
+          {refundedCents > 0 && (
+            <p>{amountFormat.format(receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
+          )}
           <p>Simulated payment.</p>
         </section>
 
         <a
           className="payment-history-link"
-          href={'/history?booking=' + encodeURIComponent(bookings[0].booking_id)}
+          href={'/history?booking=' + encodeURIComponent(linkedBooking.booking_id)}
         >
           View booking and payment history
         </a>

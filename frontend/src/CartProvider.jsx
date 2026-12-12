@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCart, removeFromCart, updateCart } from './api'
-import { CartContext, cartCountdown, cartTotal } from './cart'
+import { CartContext, cartCountdown, cartTotal, reconcileHolds } from './cart'
 import { cartCheckoutKey, cartStorageKey, readCheckout, saveCheckout } from './checkoutSession'
-import { notifyBookingUpdate } from './bookingUpdates'
+import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 import { useUser } from './UserContext'
 
 const empty = { items: [], expires_at: null }
@@ -21,47 +21,67 @@ function CartProvider({ children }) {
   })
   const [loading, setLoading] = useState(Boolean(cart.cart_id) && !pending)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const revision = useRef(0)
   const [now, setNow] = useState(Date.now)
   const [version, setVersion] = useState(0)
 
-  const store = useCallback((next) => {
+  const store = useCallback((next, message = '') => {
+    revision.current += 1
     const updated = next.items.length ? next : empty
     saveCheckout(key, updated === empty ? null : updated)
     setCart(updated)
     setNow(Date.now())
     setError('')
+    setNotice(previous => message ?? previous)
   }, [key])
 
   // Each resident page is a new document. Recover holds from MySQL on entry,
   // including when the previous page lost the response to a cart update.
   useEffect(() => {
-    const saved = readCheckout(key)
     let active = true
-    // A pending payment replays its frozen request even if the holds were consumed.
-    if (saved?.cart_id && !pending) {
-      getCart(saved.cart_id).then((current) => {
-        if (!active) return
-        if (current.items.length) {
-          store(withServerClock(current))
+    async function sync() {
+      const saved = readCheckout(key)
+      if (!saved?.cart_id || pending) return
+      // Don't replace the snapshot of a payment attempt with consumed holds.
+      const checkoutKey = cartCheckoutKey(user.id, saved.cart_id)
+      const attempt = readCheckout(checkoutKey)
+      if (attempt?.receipt) {
+        store(empty)
+        setLoading(false)
+        return
+      }
+      if (attempt?.request) return
+      const request = ++revision.current
+      try {
+        const current = await getCart(saved.cart_id)
+        if (!active || request !== revision.current || readCheckout(checkoutKey)?.request) return
+        const result = reconcileHolds(saved, withServerClock(current))
+        if (!result.notice && result.cart.expires_at === saved.expires_at &&
+            result.cart.remaining_capacity === saved.remaining_capacity) {
+          // Preserve item identities so a routine poll doesn't reload the slot picker.
+          setError('')
         } else {
-          // Keep the choices editable after the server releases the holds.
-          store({ ...saved, expires_at: null })
+          store(result.cart, result.notice ?? null)
         }
-      }).catch((failure) => {
-        if (active) setError(failure.message)
-      }).finally(() => {
+      } catch (failure) {
+        if (active && request === revision.current) setError(failure.message)
+      } finally {
         if (active) setLoading(false)
-      })
+      }
     }
+    void sync()
+    const unsubscribe = cart.expires_at && !pending ? subscribeToBookingUpdates(sync) : null
     function onRestore(event) {
       if (event.persisted) window.location.reload()
     }
     window.addEventListener('pageshow', onRestore)
     return () => {
       active = false
+      unsubscribe?.()
       window.removeEventListener('pageshow', onRestore)
     }
-  }, [key, pending, store, version])
+  }, [key, user.id, cart.expires_at, pending, store, version])
 
   useEffect(() => {
     if (!cart.expires_at) return
@@ -79,6 +99,7 @@ function CartProvider({ children }) {
   }
 
   async function replace(itemsToHold, renew = false) {
+    revision.current += 1
     const cartId = id ?? crypto.randomUUID()
     if (expired && !renew) {
       store({ ...cart, items: itemsToHold, expires_at: null })
@@ -99,6 +120,7 @@ function CartProvider({ children }) {
   }
 
   async function remove(machineId) {
+    revision.current += 1
     if (expired) {
       store({ ...cart, items: items.filter((item) => item.machine_id !== machineId) })
       return
@@ -119,7 +141,7 @@ function CartProvider({ children }) {
 
   return (
     <CartContext.Provider value={{
-      id, items, countdown, expired, pending, error, loading, refresh, replace, remove, paid,
+      id, items, countdown, expired, pending, error, notice, loading, refresh, replace, remove, paid,
       total: cartTotal(items), remaining: cart.remaining_capacity,
       paymentUrl: '/pay?cart=' + id,
     }}>

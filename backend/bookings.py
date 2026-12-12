@@ -603,9 +603,10 @@ def resident_cart(cart_id, machine_id=None):
         if request.method in ("PUT", "DELETE"):
             previous = read_holds(cursor, tenant_id, cart_id, now)
             machines = lock_machines(cursor, previous + items)
-            # A competing checkout could have kept the machine locks until after expiry.
+            # While waiting for the machines, a hold can expire or a manager
+            # can release it by taking the machine out of service.
             now = database_now(cursor)
-            previous = [row for row in previous if row["expires_at"] > now]
+            previous = read_holds(cursor, tenant_id, cart_id, now)
             if request.method == "PUT" or data.get("expires_at") is not None:
                 deadline = cart_deadline(previous, data.get("expires_at"), now)
             check_cart_snapshot(previous, data.get("expected_items"))
@@ -620,8 +621,14 @@ def resident_cart(cart_id, machine_id=None):
 
 
 def replay_checkout(checkout_id, existing, items, expected_total):
-    if any(booking["booking_status"] == "cancelled" for booking in existing):
+    cancelled = sum(booking["booking_status"] == "cancelled" for booking in existing)
+    if cancelled == len(existing):
         raise BookingError("This checkout was cancelled", 409, code="checkout_cancelled")
+    if cancelled:
+        raise BookingError(
+            "Some bookings were cancelled. Check History for your remaining bookings and refunds.",
+            409, code="checkout_partially_cancelled",
+        )
     if any(booking["payment_id"] is None for booking in existing):
         raise BookingError("This checkout has an incomplete payment record", 409)
     # Compare every normalized field reviewed by the resident. Old requests only
@@ -787,7 +794,7 @@ BOOKING_HISTORY_QUERY = """
     SELECT b.booking_id, b.machine_id, m.type AS machine_type,
            b.start_at, b.end_at, b.status, b.checkout_id,
            p.payment_id, p.amount, p.payment_status, p.paid_at,
-           c.cancelled_at, c.refund_percent, c.refund_amount
+           c.cancelled_at, c.refund_percent, c.refund_amount, c.reason
     FROM booking AS b
     JOIN machine AS m ON m.machine_id = b.machine_id
     LEFT JOIN payment AS p ON p.booking_id = b.booking_id
@@ -806,6 +813,7 @@ def history_entry(booking):
     cancelled_at = booking.pop("cancelled_at")
     refund_percent = booking.pop("refund_percent")
     refund_amount = booking.pop("refund_amount")
+    reason = booking.pop("reason")
 
     payment = None
 
@@ -828,9 +836,24 @@ def history_entry(booking):
             "refund_percent": refund_percent,
             "refund_amount": format(refund_amount, ".2f"),
         }
+        if reason is not None:
+            result["cancellation"]["reason"] = reason
 
     return result
 
+
+def resident_cancellation_rows(rows, booking_id):
+    """Outages have their own refunds and don't set the remaining checkout's cutoff."""
+    if not rows:
+        raise BookingError("Booking not found", 404)
+    remaining = [row for row in rows if row["reason"] not in OUT_OF_SERVICE_MESSAGES]
+    if not any(row["booking_id"] == booking_id for row in remaining):
+        # A stale button for the failed machine must never cancel its siblings.
+        raise BookingError(
+            "This machine went out of service. Review your updated bookings.",
+            409, code="booking_not_cancellable",
+        )
+    return remaining
 
 
 @resident.get("/bookings/<int:booking_id>/cancellation-quote")
@@ -881,10 +904,7 @@ def quote_resident_cancellation(booking_id):
             params,
         )
 
-        rows = cursor.fetchall()
-
-        if not rows:
-            raise BookingError("Booking not found", 404)
+        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
 
         if any(row["status"] != "booked" for row in rows):
             raise BookingError(
@@ -932,6 +952,13 @@ def cancel_resident_booking(booking_id):
     data = booking_input()
 
     expected_refund = data.get("expected_refund_total")
+    expected_ids = data.get("expected_booking_ids")
+    if expected_ids is not None and (
+        not isinstance(expected_ids, list) or not 1 <= len(expected_ids) <= MAX_MACHINES
+        or any(type(value) is not int or not 1 <= value <= MYSQL_INT_MAX for value in expected_ids)
+        or len(set(expected_ids)) != len(expected_ids)
+    ):
+        raise BookingError("expected_booking_ids must contain distinct booking IDs", 400)
 
     if expected_refund is not None:
         if (
@@ -999,10 +1026,13 @@ def cancel_resident_booking(booking_id):
         )
 
         cursor.execute(reservation_query, params)
-        rows = cursor.fetchall()
-
-        if not rows:
-            raise BookingError("Booking not found", 404)
+        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        # Even a $0 quote can go stale if the composition of the checkout changed.
+        if expected_ids is not None and set(expected_ids) != {row["booking_id"] for row in rows}:
+            raise BookingError(
+                "Your bookings changed. Review the latest quote.",
+                409, code="refund_quote_changed",
+            )
 
         # Prevent duplicate cancellation and refunds.
         if all(row["status"] == "cancelled" for row in rows):
@@ -1103,7 +1133,7 @@ def cancel_resident_booking(booking_id):
                 )
 
         cursor.execute(reservation_query, params)
-        updated = cursor.fetchall()
+        updated = resident_cancellation_rows(cursor.fetchall(), booking_id)
 
     return {
         "bookings": [history_entry(row) for row in updated]

@@ -75,7 +75,7 @@ function Payment() {
   const [paying, setPaying] = useState(false)
   const inFlight = useRef(false)
   const hasAttempt = Boolean(checkout?.request)
-  const cartReady = validSelection && !cart.loading && !cart.error && !cart.expired
+  const cartReady = validSelection && !cart.loading && !cart.error && !cart.expired && !cart.notice
   const cartReview = cartReady ? { bookings: cart.items, total: cart.total } : null
   const review = checkout?.review ?? (cartId ? cartReview : quote)
 
@@ -149,6 +149,13 @@ function Payment() {
     } catch (error) {
       const keepPendingAttempt = hasAttempt && error.code === 'checkout_account_changed'
       if (!keepPendingAttempt && rejectedStatuses.includes(error.status)) saveCheckout(storageKey, null)
+      if (error.code === 'checkout_partially_cancelled' || error.code === 'checkout_cancelled') {
+        // A lost payment response can be retried after a machine goes offline.
+        // The checkout already succeeded, so never offer a second payment.
+        if (cartId) cart.paid(cartId)
+        const checkoutId = checkout?.request?.checkout_id
+        window.location.replace(checkoutId ? '/history?checkout=' + encodeURIComponent(checkoutId) : '/history')
+      }
       setPaymentError(error)
     } finally {
       inFlight.current = false
@@ -170,7 +177,7 @@ function Payment() {
             <p className="form-message" role="alert">{paymentError.message}</p>
           ) : cartId && !cart.loading ? (
             <p className="form-message" role="alert">
-              {cart.error || (cart.expired ? 'Your hold expired. Check availability again in your cart.'
+              {cart.error || cart.notice || (cart.expired ? 'Your hold expired. Check availability again in your cart.'
                 : 'Your cart has changed. Review your selections before paying.')}
             </p>
           ) : !validSelection && !cartId ? (

@@ -16,6 +16,25 @@ export function machineLabel(item) {
   return ((item.machine_type ?? item.type) === 'dryer' ? 'Dryer ' : 'Washer ') + item.machine_id
 }
 
+// A normal expiry keeps the selections editable. A hold removed before the
+// deadline (for example by an outage) must disappear from the payable cart.
+export function reconcileHolds(saved, current) {
+  if (!current.items.length && (!saved.expires_at || Date.parse(saved.expires_at) <= Date.parse(current.server_time))) {
+    return { cart: { ...saved, expires_at: null } }
+  }
+  const removed = saved.items.filter(item => !current.items.some(row => row.machine_id === item.machine_id))
+  if (removed.length) {
+    const names = removed.map(machineLabel).join(', ')
+    const notice = `${names} ${removed.length === 1 ? 'is' : 'are'} no longer held. Your cart has been updated.`
+    return { cart: current, notice }
+  }
+  const changed = current.items.some(row => !saved.items.some(item =>
+    item.machine_id === row.machine_id && item.start_at === row.start_at &&
+    item.end_at === row.end_at && item.amount === row.amount
+  ))
+  return { cart: current, notice: changed ? 'Your cart changed. Review the latest times and prices.' : undefined }
+}
+
 export function cartTotal(items) {
   const cents = items.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0)
   return (cents / 100).toFixed(2)

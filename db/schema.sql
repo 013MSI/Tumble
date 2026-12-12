@@ -125,12 +125,16 @@ CREATE TABLE payment (
 CREATE TABLE booking_cancellation (
   booking_id INT PRIMARY KEY,
   cancelled_at DATETIME NOT NULL,
+  reason VARCHAR(16) NULL,
   refund_percent TINYINT UNSIGNED NOT NULL,
   refund_amount DECIMAL(6,2) NOT NULL DEFAULT 0.00,
 
   CONSTRAINT fk_cancellation_booking
     FOREIGN KEY (booking_id)
     REFERENCES booking(booking_id) ON DELETE CASCADE,
+
+  CONSTRAINT chk_cancellation_reason
+    CHECK (reason IS NULL OR reason IN ('maintenance', 'out_of_order')),
 
   CONSTRAINT chk_cancellation_percent
     CHECK (refund_percent IN (0, 50, 100)),
