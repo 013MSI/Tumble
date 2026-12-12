@@ -476,6 +476,21 @@
     --assistant-gap: 24px;
     --assistant-bottom: 24px;
   }
+
+  /* Keep the arrival hint low, beside the helper and out of the row above it. */
+  .machines-page ~ .assistant-widget:has(.assistant-hint) {
+    flex-direction: row;
+  }
+
+  .machines-page ~ .assistant-widget .assistant-hint {
+    margin-right: 0;
+    padding-block: 7px;
+  }
+
+  .machines-page ~ .assistant-widget .assistant-hint::after {
+    right: -5px;
+    bottom: calc(50% - 5px);
+  }
 }
 
 /* Phones: the open chat takes the whole screen. */
