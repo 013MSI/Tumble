@@ -735,7 +735,14 @@ select {
 .history-page,
 .settings-page {
   max-width: 560px;
-  padding: 8px 20px 0;
+  /* Room for the fixed tab bar (61px) plus breathing space. */
+  padding: 8px 20px calc(85px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 899px) {
+  html:has(.machines-nav) {
+    scroll-padding-bottom: 95px;
+  }
 }
 
 .resident-account-link {
@@ -757,15 +764,16 @@ select {
   background: var(--color-surface-2);
 }
 
-/* Bottom tab bar on phones */
+/* Bottom tab bar on phones and tablets. It is pinned to the screen, not
+   the page, so it spans the full width whatever the page's max width is. */
 .machines-nav {
-  position: sticky;
-  bottom: 0;
+  position: fixed;
+  inset: auto 0 0;
   z-index: 10;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  margin: auto -20px 0;
+  margin: 0;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
