@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { cartLimit, useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
-import MachineIcon from './MachineIcon'
+import MachineCard from './MachineCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import laundryRoom from './assets/laundry-room.webp'
 import residentAtWasher from './assets/resident-at-washer.webp'
@@ -118,25 +118,7 @@ function Machines() {
           const canBook = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
             !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0 && hasCapacity))
           return (
-            <article className="machine-card" key={machine.machine_id} aria-labelledby={'machine-name-' + machine.machine_id}>
-              <div className="machine-card-top">
-                <MachineIcon type={machine.type} />
-                <div className="machine-identity">
-                  <h2 id={'machine-name-' + machine.machine_id}>
-                    {machine.type === 'washer' ? 'Washer' : 'Dryer'} {machine.machine_id}
-                  </h2>
-                  <p>Building {machine.building_id}</p>
-                </div>
-                <span className="machine-status" data-status={machine.status}>
-                  {statusLabels[machine.status]}
-                </span>
-              </div>
-
-              <dl className="machine-specs">
-                <div><dt>Price per cycle</dt><dd>{'$' + Number(machine.cost).toFixed(2)}</dd></div>
-                <div><dt>Cycle length</dt><dd>{machine.duration_min} <span>min</span></dd></div>
-              </dl>
-
+            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
               {machine.active_booking_until && (
                 <p className="machine-details">
                   Booked until{' '}
@@ -177,7 +159,7 @@ function Machines() {
                   {selected ? 'Edit time' : 'View times'} <span aria-hidden="true">→</span>
                 </button>
               </div>
-            </article>
+            </MachineCard>
           )
         })}
       </section>

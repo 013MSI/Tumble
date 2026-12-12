@@ -1116,6 +1116,7 @@ a.machines-nav-item:hover {
 }
 
 .machine-card {
+  container: machine-card / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1167,6 +1168,17 @@ a.machines-nav-item:hover {
 .machine-status[data-status="out_of_order"] {
   color: var(--color-danger);
   background: var(--color-danger-bg);
+}
+
+/* Keep the longer maintenance badge beside the name on narrow cards. */
+@container machine-card (max-width: 266px) {
+  .machine-card-top {
+    gap: 6px;
+  }
+
+  .machine-card-top .machine-status {
+    padding-inline: 6px;
+  }
 }
 
 .machine-specs {
