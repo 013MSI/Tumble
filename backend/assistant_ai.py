@@ -123,8 +123,10 @@ class OpenAICompatibleProvider:
                 {"role": "user", "content": context_message(message, context)},
             ],
             "temperature": 0,
-            # Reasoning models spend part of this budget thinking before the JSON.
-            "max_completion_tokens": 1024,
+            # Reasoning models spend part of this budget thinking before the JSON (about 300
+            # tokens with gpt-oss-20b). Groq's free tier counts the whole budget against its
+            # tokens-per-minute limit, so a smaller budget allows more messages a minute.
+            "max_completion_tokens": 600,
             "response_format": self.response_format(),
         }
         headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
