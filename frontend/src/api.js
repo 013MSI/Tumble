@@ -122,6 +122,16 @@ export async function getSlotAvailability({ machineId, dryerId, starts, cartId }
   return data.slots
 }
 
+// The booking assistant proposes open times; it never books. previousIntent is the
+// last answer's intent, so follow-ups like "what about a dryer?" keep the rest.
+export function askAssistant({ message, previousIntent, cartId }) {
+  return request('/api/resident/assistant', {
+    method: 'POST',
+    body: { message, previous_intent: previousIntent ?? null, cart_id: cartId ?? null },
+    fallbackError: 'The assistant could not answer. Try again.',
+  })
+}
+
 export function getCart(cartId) {
   return request('/api/resident/cart/' + encodeURIComponent(cartId), {
     fallbackError: 'Unable to refresh your cart.',

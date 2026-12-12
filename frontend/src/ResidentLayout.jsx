@@ -33,6 +33,7 @@ export function ResidentHeader() {
 const navItems = [
   { key: 'machines', label: 'Machines', href: '/machines' },
   { key: 'book', label: 'Book', href: '/book' },
+  { key: 'assistant', label: 'Assistant', href: '/assistant' },
   { key: 'history', label: 'History', href: '/history' },
   { key: 'account', label: 'Account', href: '/settings' },
 ]

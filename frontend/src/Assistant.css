@@ -1,0 +1,179 @@
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.assistant-log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-message {
+  max-width: 88%;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.assistant-message.assistant {
+  align-self: flex-start;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.assistant-message.resident {
+  align-self: flex-end;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.assistant-message p {
+  margin: 0;
+}
+
+.assistant-source {
+  display: block;
+  margin-top: 8px;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.assistant-proposals {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-proposal {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+}
+
+.assistant-proposal > div {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.assistant-proposal span,
+.assistant-proposal small {
+  color: var(--color-text-2);
+}
+
+.assistant-proposal small {
+  font-size: 12px;
+}
+
+.assistant-confirm {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration) var(--ease);
+}
+
+.assistant-confirm:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.assistant-confirm:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.assistant-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.assistant-examples button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.assistant-examples button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.assistant-page .payment-notice {
+  margin: 16px 0 0;
+}
+
+.assistant-form {
+  display: flex;
+  gap: 8px;
+  margin: 20px 0 24px;
+}
+
+.assistant-form .booking-continue {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+
+.assistant-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.assistant-form input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+@media (min-width: 900px) {
+  .assistant-page {
+    max-width: 800px;
+  }
+}
+
+@media (max-width: 440px) {
+  .assistant-message {
+    max-width: 100%;
+  }
+
+  .assistant-proposal {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .assistant-proposal .machine-icon {
+    display: none;
+  }
+}
