@@ -5,8 +5,10 @@ export default function AssistantMascot({ size = 40 }) {
     <svg className="assistant-mascot" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true"
       strokeLinecap="round" strokeLinejoin="round">
       <g className="assistant-mascot-body">
-        <rect x="21" y="53" width="5" height="5" rx="1.5" fill="var(--color-primary)" />
-        <rect x="38" y="53" width="5" height="5" rx="1.5" fill="var(--color-primary)" />
+        <g className="assistant-mascot-feet" fill="var(--color-primary)">
+          <rect x="21" y="53" width="5" height="5" rx="1.5" />
+          <rect x="38" y="53" width="5" height="5" rx="1.5" />
+        </g>
         <rect x="13" y="11" width="38" height="44" rx="9" fill="var(--color-blue)"
           stroke="var(--color-primary)" strokeWidth="2.6" />
         <path d="M13 21.5h38" stroke="var(--color-primary)" strokeWidth="2.2" />

@@ -62,6 +62,53 @@
   animation: assistant-wiggle 600ms var(--ease);
 }
 
+/* Only the washer travels. Keep its launcher's normal layout and keyboard focus. */
+.assistant-widget:has(.assistant-launcher[data-intro]) .assistant-hint {
+  display: none;
+}
+
+.assistant-launcher[data-intro] {
+  pointer-events: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: none;
+  transform: none;
+  overflow: visible;
+}
+
+.assistant-launcher[data-intro] .assistant-mascot {
+  opacity: 0;
+  transform-origin: 50% 90.625%;
+}
+
+.assistant-launcher[data-intro="playing"] .assistant-mascot {
+  pointer-events: auto;
+}
+
+.assistant-launcher[data-intro] .assistant-mascot-body,
+.assistant-launcher[data-intro] .assistant-mascot-eyes {
+  animation: none;
+}
+
+.assistant-launcher[data-intro] .assistant-mascot-feet {
+  fill: var(--color-blue);
+}
+
+.assistant-launcher[data-intro] .assistant-mascot-sparkle {
+  fill: var(--color-bg);
+}
+
+.assistant-launcher[data-intro="playing"] .assistant-mascot-eyes ellipse:last-child {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: assistant-wink 320ms 5400ms ease-in-out;
+}
+
+@keyframes assistant-wink {
+  35%, 65% { transform: scale(1.25, .2); }
+}
+
 .assistant-mascot {
   overflow: visible;
 }

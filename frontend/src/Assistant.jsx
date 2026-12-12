@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { askAssistant } from './api'
 import {
   assistantCartId, assistantExamples, confirmProblem, loadConversation, proposalItem, proposalTimes,
   saveConversation,
 } from './assistantChat'
 import AssistantMascot from './AssistantMascot'
+import { startWasherIntro } from './washerIntro'
 import { machineLabel, money, useCart } from './cart'
 import MachineIcon from './MachineIcon'
 import { useUser } from './UserContext'
@@ -51,7 +52,7 @@ function Message({ message, onConfirm, confirming }) {
 
 // A floating helper on every resident page: a mascot button in the corner opens a
 // chat that proposes open times. Confirm only adds a time to the cart.
-export default function AssistantWidget() {
+export default function AssistantWidget({ introTitle }) {
   const { user } = useUser()
   const cart = useCart()
   const storageKey = 'tumble-assistant:' + user.id
@@ -73,6 +74,12 @@ export default function AssistantWidget() {
   const logEnd = useRef(null)
   const input = useRef(null)
   const launcher = useRef(null)
+
+  useLayoutEffect(() => {
+    if (introTitle?.current && !open && !saved.open) {
+      return startWasherIntro(introTitle.current, launcher.current, user.id)
+    }
+  }, [introTitle, open, saved.open, user.id])
 
   useEffect(() => {
     saveConversation(window.sessionStorage, storageKey, { open, messages, previousIntent })
