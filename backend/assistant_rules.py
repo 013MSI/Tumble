@@ -42,6 +42,7 @@ BARE = re.compile(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.))")
 SOONEST = re.compile(
     r"\b(now|asap|as soon as possible|soonest|next available|next open|earliest|right away|first available)\b"
 )
+AFTER_THAT = re.compile(r"\b(?:after (?:that|then|it)|any ?time after|or later)\b")
 OTHER = re.compile(r"\b(cancel\w*|refund\w*|reschedul\w*|delete|remove|change my booking)\b")
 
 
@@ -124,6 +125,9 @@ def _window(text):
         clock = _clock(at.group(1), late)
         if clock and clock[0] < 24:
             hour = _start_hour(clock)
+            # "I'm free at 5:30, any time after that" means from then on.
+            if AFTER_THAT.search(text):
+                return hour, None
             return hour, min(hour + 1, 24)
     for word, window in PERIODS.items():
         if re.search(r"\b" + word + r"\b", text):
@@ -166,9 +170,28 @@ def _calendar_date(today, month, day):
     return None
 
 
+def _spoken_times(text):
+    """Rewrite "half past five" as "5:30", "quarter to six" as "5:45" and so on."""
+    # The hour, then an optional am/pm that stays attached to the rewritten time.
+    number = r"(\d{1,2}|" + "|".join(NUMBER_WORDS) + r")(\s*(?:am|pm|a\.m\.|p\.m\.))?\b"
+
+    def hour_of(word):
+        return int(word) if word.isdigit() else NUMBER_WORDS[word]
+
+    def rewrite(minutes, offset=0):
+        def replace(match):
+            hour = (hour_of(match.group(1)) + offset - 1) % 12 + 1
+            return f"{hour}:{minutes}{match.group(2) or ''}"
+        return replace
+
+    text = re.sub(r"\bhalf past " + number, rewrite("30"), text)
+    text = re.sub(r"\bquarter past " + number, rewrite("15"), text)
+    return re.sub(r"\bquarter (?:to|till) " + number, rewrite("45", offset=-1), text)
+
+
 def parse_request(message, today):
     """Read one message into an intent. `today` is the building's calendar date."""
-    text = " ".join(message.lower().replace("’", "'").split())
+    text = _spoken_times(" ".join(message.lower().replace("’", "'").split()))
     intent = empty_intent()
 
     washer = re.search(r"\b(wash|washer|washers|washing|washing machine)\b", text)

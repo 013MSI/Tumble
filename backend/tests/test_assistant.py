@@ -63,7 +63,8 @@ def test_proposes_open_times_in_the_window_without_booking_anything(database):
     assert response.status_code == 200
     body = response.json
     assert body["source"] == "rules"
-    assert body["reply"].startswith("Here are open washer times tomorrow after 8 PM.") and "Nothing is booked until you pay" in body["reply"]
+    assert body["reply"].startswith("Here are open washer times tomorrow after 8 PM.")
+    assert "Nothing is booked until you pay" in body["reply"]
     assert [local_hour(row["start_at"]) for row in body["proposals"]] == [20, 21, 22]
     assert {row["machine_type"] for row in body["proposals"]} == {"washer"}
     assert {row["machine_id"] for row in body["proposals"]} <= {1, 2}  # Building 5's washer is elsewhere.

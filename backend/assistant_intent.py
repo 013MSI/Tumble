@@ -73,7 +73,8 @@ def normalize_intent(data):
     soonest = data.get("soonest", False)
     if type(soonest) is not bool:
         raise InvalidIntent("soonest must be true or false")
-    intent["soonest"] = soonest
+    # A time window is more specific than "the next open time".
+    intent["soonest"] = soonest and intent["earliest_hour"] is None and intent["latest_hour"] is None
     return intent
 
 
