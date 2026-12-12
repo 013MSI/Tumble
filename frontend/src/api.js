@@ -77,16 +77,17 @@ export function settingsPathFor(user) {
   return user.role === 'manager' ? '/manager/settings' : '/settings'
 }
 
-export function getMachineCatalog(starts = [], dryerStarts = []) {
+export function getMachineCatalog(starts = [], dryerStarts = [], buildingId) {
   const query = new URLSearchParams()
+  if (buildingId != null) query.set('building_id', buildingId)
   for (const start of starts) query.append('start_at', start)
   for (const start of dryerStarts) query.append('dryer_start_at', start)
   const path = query.size ? '/api/machines?' + query : '/api/machines'
   return request(path, { fallbackError: 'Failed to load machines' })
 }
 
-export async function getMachines() {
-  const { machines } = await getMachineCatalog()
+export async function getMachines(buildingId) {
+  const { machines } = await getMachineCatalog([], [], buildingId)
   return machines
 }
 

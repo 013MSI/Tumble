@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { initials, reportPeriod, reservationTime } from './managerData.js'
+
+test('report windows include the end date across a year boundary and leap day', () => {
+  assert.deepEqual(reportPeriod(7, '2026-01-03'), { startDate: '2025-12-28', endDate: '2026-01-03' })
+  assert.equal(reportPeriod(30, '2024-03-29').startDate, '2024-02-29')
+})
+
+test('reservation labels distinguish today from tomorrow in New York', () => {
+  const now = new Date('2026-07-02T02:30:00Z')
+  assert.equal(reservationTime('2026-07-02T03:50:00Z', now), '11:50 PM')
+  assert.equal(reservationTime('2026-07-02T04:10:00Z', now), '12:10 AM on Jul 2')
+  assert.equal(reservationTime('2026-12-12T04:10:00Z', new Date('2026-12-12T04:00:00Z')), '11:10 PM')
+})
+
+test('manager avatars show first and last initials for names with spaces', () => {
+  assert.equal(initials('  maria  del Carmen  '), 'MC')
+  assert.equal(initials('Sam'), 'S')
+})
