@@ -137,7 +137,6 @@ select {
 .machine-book,
 .manager-secondary-button,
 .settings-logout-button,
-.manager-machine-actions button,
 .machine-list > div button {
   display: inline-flex;
   align-items: center;
@@ -184,7 +183,6 @@ select {
 /* Secondary */
 .manager-secondary-button,
 .settings-logout-button,
-.manager-machine-actions button,
 .machine-list > div button {
   border-color: var(--color-border-strong);
   background: var(--color-surface);
@@ -193,7 +191,6 @@ select {
 
 .manager-secondary-button:hover,
 .settings-logout-button:hover,
-.manager-machine-actions button:hover,
 .machine-list > div button:hover {
   background: var(--color-surface-2);
 }
@@ -2480,12 +2477,7 @@ a.machines-nav-item:hover {
   }
 }
 
-.manager-page-heading p {
-  margin-top: 6px;
-  color: var(--color-text-2);
-  font-size: 15px;
-}
-
+/* Shared form controls and notices */
 .manager-form-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2507,274 +2499,6 @@ a.machines-nav-item:hover {
 }
 
 /* =====================================================================
-   Manage machines
-   ===================================================================== */
-
-.manager-machines-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px 24px;
-}
-
-.manager-machine-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-  margin-top: 28px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-}
-
-.manager-machine-summary > div {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 20px 24px;
-}
-
-.manager-machine-summary > div + div {
-  border-left: 1px solid var(--color-border);
-}
-
-.manager-summary-total h2 {
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 28px;
-}
-
-.manager-summary-total p {
-  margin-top: 2px;
-  color: var(--color-text-2);
-  font-size: 14px;
-}
-
-.manager-summary-available strong,
-.manager-summary-in-use strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 500;
-}
-
-.manager-summary-available strong::before,
-.manager-summary-in-use strong::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-success);
-}
-
-.manager-machine-summary > div:nth-child(3) strong::before {
-  background: var(--color-warning);
-}
-
-.manager-machine-summary > div:nth-child(4) strong::before {
-  background: var(--color-danger);
-}
-
-.manager-machine-table-scroll {
-  margin-top: 16px;
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-}
-
-.manager-machine-table {
-  width: 100%;
-  min-width: 760px;
-  border-collapse: collapse;
-  table-layout: fixed;
-  text-align: left;
-}
-
-.manager-machine-table th {
-  height: 44px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-2);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.manager-machine-table td {
-  height: 64px;
-  padding: 12px 20px;
-  font-size: 14px;
-  transition: background-color var(--duration) var(--ease);
-}
-
-.manager-machine-table tbody tr + tr td {
-  border-top: 1px solid var(--color-border);
-}
-
-.manager-machine-table tbody tr:hover td {
-  background: var(--color-bg);
-}
-
-.manager-machine-table th:nth-child(1) { width: 20%; }
-.manager-machine-table th:nth-child(2) { width: 12%; }
-.manager-machine-table th:nth-child(3) { width: 12%; }
-.manager-machine-table th:nth-child(4) { width: 16%; }
-.manager-machine-table th:nth-child(5) { width: 16%; }
-.manager-machine-table th:nth-child(6) { width: 24%; }
-
-.manager-machine-table .manager-machine-name {
-  font-weight: 600;
-}
-
-.manager-machine-table .manager-machine-status {
-  color: var(--color-text-2);
-}
-
-
-.manager-machine-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.manager-machine-actions button {
-  min-height: 34px;
-  padding: 0 14px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.manager-machine-actions button:hover {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-on-primary);
-}
-
-.manager-machine-notice {
-  margin-top: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-control);
-  background: var(--color-surface-2);
-  font-size: 14px;
-}
-
-
-/* Add / edit dialog */
-
-.manager-machine-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(25, 59, 60, 0.4);
-}
-
-.manager-machine-dialog {
-  width: 100%;
-  max-width: 480px;
-  max-height: 90vh;
-  overflow-y: auto;
-  padding: 28px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-dialog);
-}
-
-.manager-dialog-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.manager-dialog-heading h2 {
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.manager-dialog-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-2);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color var(--duration) var(--ease);
-}
-
-.manager-dialog-close:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-.manager-machine-dialog > p {
-  margin-top: 8px;
-  color: var(--color-text-2);
-  font-size: 14px;
-}
-
-.manager-machine-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 20px;
-}
-
-@media (max-width: 760px) {
-  .manager-machine-dialog {
-    padding: 20px;
-  }
-
-  .manager-form-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .manager-machine-summary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .manager-summary-total {
-    grid-column: 1 / -1;
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .manager-machine-summary > div {
-    padding: 16px;
-  }
-
-  .manager-machine-summary > div:nth-child(2) {
-    border-left: 0;
-  }
-}
-
-@media (max-width: 480px) {
-  .manager-machine-summary {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .manager-machine-summary > div + div {
-    border-left: 0;
-    border-top: 1px solid var(--color-border);
-  }
-
-  .manager-summary-total {
-    border-bottom: 0;
-  }
-}
-
-/* =====================================================================
    Motion preferences
    ===================================================================== */
 
@@ -2786,7 +2510,6 @@ a.machines-nav-item:hover {
     animation-duration: 0ms !important;
   }
 }
-
 
 .resident-account-link {
   cursor: pointer;
@@ -2813,14 +2536,6 @@ a.machines-nav-item:hover {
 
 .logout-dialog::backdrop {
   background: rgba(15, 23, 42, 0.5);
-}
-
-.outage-confirmation .logout-actions {
-  flex-wrap: wrap;
-}
-
-.outage-confirmation .logout-actions button {
-  min-height: 44px;
 }
 
 .logout-dialog h2 {

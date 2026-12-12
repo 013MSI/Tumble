@@ -1,486 +1,371 @@
-import { useEffect, useRef, useState } from 'react'
-import ManagerLayout from './ManagerLayout'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { addMachine, deleteMachine, updateMachine } from './api'
+import { notifyBookingUpdate } from './bookingUpdates'
 import { money } from './cart'
+import MachineCard from './MachineCard'
+import MachineIcon from './MachineIcon'
+import { machineName, machineStatuses, offlineStatuses, reservationTime } from './managerData'
+import ManagerIcon from './ManagerIcon'
+import ManagerLayout from './ManagerLayout'
+import { useManagerMachines } from './useManagerMachines'
 import { useUser } from './UserContext'
-import { addMachine, deleteMachine, getMachines, updateMachine } from './api'
-import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
+import './ManageMachines.css'
 
-const scheduleDate = new Intl.DateTimeFormat('en-US', {
-  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-})
+const filters = { all: 'All', ...machineStatuses }
 
-// Live statuses from the API. "In use" comes from bookings; the rest are set here.
-const statusLabels = {
-  available: 'Available',
-  in_use: 'In use',
-  maintenance: 'Maintenance',
-  out_of_order: 'Unavailable',
+function matches(filter, status) {
+  if (filter === 'offline') return offlineStatuses.includes(status)
+  return filter === 'all' || filter === status
 }
 
-const serviceStatusOptions = [
-  ['available', 'Available'],
-  ['maintenance', 'Maintenance'],
-  ['out_of_order', 'Unavailable'],
-]
-
-function catalogMachine(machine) {
-  const type = machine.type === 'washer' ? 'Washer' : 'Dryer'
-  return {
-    id: machine.machine_id,
-    name: type + ' ' + machine.machine_id,
-    type: machine.type,
-    typeLabel: type,
-    price: Number(machine.cost),
-    cycleLength: machine.duration_min,
-    status: machine.status,
-    serviceStatus: machine.service_status ?? machine.status,
-    activeUntil: machine.active_booking_until,
-    nextBooking: machine.next_booking_at,
-    reservationCount: machine.reservation_count,
-  }
+function schedule(machine) {
+  if (machine.status === 'maintenance') return 'Offline for repairs'
+  if (machine.status === 'out_of_order') return 'Out of service'
+  if (machine.active_booking_until) return 'Until ' + reservationTime(machine.active_booking_until)
+  if (machine.next_booking_at) return 'Next at ' + reservationTime(machine.next_booking_at)
+  return 'No bookings'
 }
 
-function MachineInventory({ buildingName }) {
-  const [catalog, setCatalog] = useState(null)
-  const [editor, setEditor] = useState(null)
-  const confirmation = useRef(null)
-  const [reviewCount, setReviewCount] = useState(0)
-  const [editorError, setEditorError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState('')
-  const [actionError, setActionError] = useState('')
-  const [loadError, setLoadError] = useState('')
-  const [requestVersion, setRequestVersion] = useState(0)
+function InventoryCard({ machine, onOpen }) {
+  const scheduleId = 'machine-schedule-' + machine.machine_id
+  return (
+    <MachineCard machine={machine} statusLabel={machineStatuses[machine.status]} className="inventory-card">
+      <div className="machine-card-bottom">
+        <p className="machine-openings" id={scheduleId}>{schedule(machine)}</p>
+        <button type="button" className="machine-book primary" onClick={onOpen} aria-haspopup="dialog"
+          aria-label={'Manage ' + machineName(machine)} aria-describedby={scheduleId}>
+          Manage <span aria-hidden="true">→</span>
+        </button>
+      </div>
+    </MachineCard>
+  )
+}
 
-  useEffect(() => {
-    let active = true
-    let request = 0
+function InventoryToolbar({ machines, filter, setFilter, count }) {
+  return (
+    <div className="inventory-toolbar">
+      <div className="machine-filters inventory-filters" role="group" aria-label="Filter machines by status">
+        {Object.entries(filters).map(([status, label]) => {
+          const pressed = filter === status || (filter === 'offline' && offlineStatuses.includes(status))
+          return (
+            <button type="button" key={status} data-machine-status={status} onClick={() => setFilter(status)}
+              className={pressed ? 'selected' : ''} aria-pressed={pressed}>
+              {label} {machines.filter(row => matches(status, row.status)).length}
+            </button>
+          )
+        })}
+      </div>
+      <span className="machine-result-count" role="status">{count} {count === 1 ? 'machine' : 'machines'}</span>
+    </div>
+  )
+}
 
-    async function refresh() {
-      const id = ++request
-      try {
-        const data = await getMachines()
-        if (active && id === request) {
-          setCatalog(data.map(catalogMachine))
-          setLoadError('')
-        }
-      } catch (error) {
-        if (!active || id !== request) return
-        if (error.status === 401 || error.status === 403) setCatalog(null)
-        setLoadError(error.message)
-      }
-    }
+function Modal({ className, titleId, descriptionId, busy, onClose, children }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
 
-    void refresh()
-    const unsubscribe = subscribeToBookingUpdates(refresh)
-    return () => {
-      active = false
-      unsubscribe()
-    }
-  }, [requestVersion])
+  return (
+    <dialog className={className} ref={ref} aria-labelledby={titleId} aria-describedby={descriptionId}
+      onCancel={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!busy) onClose()
+      }}>
+      {children}
+    </dialog>
+  )
+}
 
-  const machines = catalog ?? []
-  const takingOffline = editor?.id != null && editor.status !== 'available' && editor.status !== editor.originalStatus
-  const reservationCount = machines.reduce((sum, machine) => sum + (machine.reservationCount ?? 0), 0)
-  const availableCount = machines.filter((machine) => machine.status === 'available').length
-  const inUseCount = machines.filter((machine) => machine.status === 'in_use').length
-  const unavailableCount = machines.filter(
-    (machine) => machine.status === 'maintenance' || machine.status === 'out_of_order'
-  ).length
-  const washerCount = machines.filter((machine) => machine.type === 'washer').length
-  const dryerCount = machines.filter((machine) => machine.type === 'dryer').length
+function Confirmation({ machine, review, busy, onBack, onConfirm }) {
+  const { remove, count, active } = review
+  const action = remove ? 'Remove machine' : count ? 'Cancel and refund' : 'Confirm change'
+  const name = machineName(machine)
+  return (
+    <Modal className="inventory-confirm" titleId="confirm-title" descriptionId="confirm-details"
+      busy={busy} onClose={onBack}>
+      <div className="inventory-confirm-art">
+        <MachineIcon type={machine.type} />
+        <ManagerIcon name={remove ? 'trash' : 'wrench'} size={18} />
+      </div>
+      <h2 id="confirm-title">{remove ? 'Remove ' + name + '?' : 'Take ' + name + ' offline?'}</h2>
+      <div id="confirm-details">
+        {remove ? (
+          <p>This permanently removes {name} from this building. Machines with booking history must stay on file.</p>
+        ) : (
+          <>
+            <p>{count > 0 ? (
+              <>This will cancel <strong>{count} {count === 1 ? 'booking' : 'bookings'}</strong>
+                {active && (count === 1 ? ' (the current cycle)' : ', including the current cycle')}.
+                Residents will get a full refund.</>
+            ) : 'This machine has no active or upcoming bookings.'}</p>
+            <p>Any cart holds will be released. Other machines will stay booked.</p>
+          </>
+        )}
+      </div>
+      <div className="manager-form-actions">
+        <button type="button" className="manager-secondary-button" disabled={busy} onClick={onBack}>Go back</button>
+        <button type="button" className="manager-primary-button" data-remove={remove} disabled={busy} onClick={onConfirm}>
+          {busy ? 'Saving…' : action}
+        </button>
+      </div>
+    </Modal>
+  )
+}
 
-  function openEditor(values) {
-    setEditor(values)
-    setEditorError('')
-  }
+function savedMessage(machine) {
+  const name = machineName(machine)
+  if (!machine.outage) return name + ' saved.'
+  const { cancelled_count: count, refund_total: total, released_holds: holds } = machine.outage
+  const state = machine.status === 'maintenance' ? 'under maintenance' : 'unavailable'
+  const released = holds ? ` ${holds} cart ${holds === 1 ? 'hold' : 'holds'} released.` : ''
+  return `${name} is now ${state}. ${count} ${count === 1 ? 'booking' : 'bookings'} cancelled. ${money.format(total)} refunded.${released}`
+}
 
-  function openAddMachine() {
-    openEditor({
-      id: null,
-      type: 'washer',
-      price: '3.00',
-      cycleLength: '45',
-      status: 'available',
-    })
-  }
+function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
+  // Keep unsaved edits separate from polling. Only submit fields the manager changed.
+  const [original] = useState(machine)
+  const [type, setType] = useState(original?.type ?? 'washer')
+  const [price, setPrice] = useState(original?.cost ?? '3.00')
+  const [cycle, setCycle] = useState(original?.duration_min ?? 45)
+  const [status, setStatus] = useState(original?.service_status ?? 'available')
+  const [review, setReview] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const changes = {}
+  if (type !== original?.type) changes.type = type
+  if (!original || Number(price) !== Number(original.cost)) changes.cost = Number(price).toFixed(2)
+  if (Number(cycle) !== original?.duration_min) changes.duration_min = Number(cycle)
+  if (status !== original?.service_status) changes.status = status
+  const takingOffline = machine && offlineStatuses.includes(changes.status)
 
-  function openEditMachine(machine) {
-    openEditor({
-      id: machine.id,
-      name: machine.name,
-      type: machine.type,
-      price: machine.price.toFixed(2),
-      cycleLength: String(machine.cycleLength),
-      status: machine.serviceStatus,
-      originalStatus: machine.serviceStatus,
-    })
-  }
-
-  function machineChanged(message) {
-    setNotice(message)
-    setActionError('')
-    setRequestVersion((version) => version + 1)
-    // Residents' open machine pages refresh too.
-    notifyBookingUpdate()
-  }
-
-  function reviewMachine(event) {
+  function submit(event) {
     event.preventDefault()
-    if (!takingOffline) return saveMachine()
-    const current = machines.find(machine => machine.id === editor.id)
-    if (!current) {
-      setEditorError('This machine is no longer listed. Close the editor and refresh.')
-      return
+    if (takingOffline) {
+      // Freeze the count shown in this review so the server can detect new bookings.
+      setReview({ count: machine.reservation_count, active: Boolean(machine.active_booking_until) })
+    } else {
+      void save()
     }
-    setReviewCount(current.reservationCount)
-    confirmation.current.showModal()
   }
 
-  async function saveMachine() {
-    const details = {
-      type: editor.type,
-      cost: editor.price.trim(),
-      duration_min: Number(editor.cycleLength),
-    }
-    // Editing a price from an old tab must not undo a recent service change.
-    if (editor.status !== editor.originalStatus) details.status = editor.status
-    if (takingOffline) details.expected_reservation_count = reviewCount
-
-    setSaving(true)
-    setEditorError('')
+  async function save() {
+    setBusy(true)
+    setError('')
     try {
-      if (editor.id === null) {
-        const added = await addMachine(details)
-        machineChanged(`${added.type === 'washer' ? 'Washer' : 'Dryer'} ${added.machine_id} added.`)
+      if (review?.remove) {
+        await deleteMachine(machine.machine_id)
+        onSaved(machineName(machine) + ' removed.')
+      } else if (machine) {
+        const updated = await updateMachine(machine.machine_id, takingOffline
+          ? { ...changes, expected_reservation_count: review.count }
+          : changes)
+        onSaved(savedMessage(updated))
       } else {
-        const updated = await updateMachine(editor.id, details)
-        const { outage } = updated
-        if (outage) {
-          const { cancelled_count: count, refund_total: total, released_holds: holds } = outage
-          const offline = catalogMachine({ ...updated, reservation_count: 0 })
-          setCatalog(previous => previous?.map(machine => machine.id === offline.id ? offline : machine))
-          const state = updated.status === 'maintenance' ? 'under maintenance' : 'unavailable'
-          const released = holds ? ` ${holds} cart ${holds === 1 ? 'hold' : 'holds'} released.` : ''
-          machineChanged(`${offline.name} is now ${state}. ${count} ${count === 1 ? 'booking' : 'bookings'} cancelled. ${money.format(total)} refunded.${released}`)
-        } else {
-          machineChanged(`${editor.name} saved.`)
-        }
+        const added = await addMachine(changes)
+        onSaved(machineName(added) + ' added.')
       }
-      setEditor(null)
-    } catch (error) {
-      confirmation.current?.close()
-      if (error.code === 'outage_changed') setRequestVersion(version => version + 1)
-      setEditorError(error.message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function removeMachine(machine) {
-    if (!window.confirm(`Remove ${machine.name}? This can't be undone.`)) return
-
-    setNotice('')
-    setActionError('')
-    try {
-      await deleteMachine(machine.id)
-      machineChanged(`${machine.name} removed.`)
-    } catch (error) {
-      setActionError(error.message)
+    } catch (err) {
+      setReview(null)
+      if (err.code === 'outage_changed') refresh()
+      setError(err.message)
+      setBusy(false)
     }
   }
 
   return (
-    <ManagerLayout section="Machines">
-      <div className="manager-machines-heading">
-        <section className="manager-page-heading">
-          <p>{buildingName}</p>
-          {!catalog && !loadError && <p role="status">Loading machines…</p>}
-        </section>
-
-        <button
-          type="button"
-          className="manager-primary-button manager-add-machine"
-          onClick={openAddMachine}
-          disabled={!catalog}
-        >
-          + Add machine
+    <Modal className="inventory-editor" titleId="machine-editor-title" busy={busy} onClose={onClose}>
+      <div className="inventory-heading">
+        <div>
+          <h2 id="machine-editor-title">{machine ? 'Edit ' + machineName(machine) : 'Add machine'}</h2>
+          <p>{building}</p>
+        </div>
+        <button type="button" className="inventory-close" aria-label="Close dialog" onClick={onClose} disabled={busy}>
+          <ManagerIcon name="close" size={20} />
         </button>
       </div>
 
-      {loadError && (
-        <div className="manager-machine-notice">
-          <p role="alert">{loadError}</p>
-          <button
-            type="button"
-            className="manager-secondary-button"
-            onClick={() => setRequestVersion((version) => version + 1)}
-          >
-            Refresh machines
-          </button>
+      {machine && (
+        <div className="inventory-preview">
+          <MachineIcon type={machine.type} />
+          <div>
+            <span className="machine-status" data-status={machine.status}>{machineStatuses[machine.status]}</span>
+            <p>{schedule(machine)}</p>
+            {machine.reservation_count > 0 && (
+              <p>{machine.reservation_count} {machine.reservation_count === 1 ? 'booking' : 'bookings'} total</p>
+            )}
+          </div>
         </div>
       )}
 
-      <section
-        className="manager-machine-summary"
-        aria-label="Machine summary"
-      >
-        <div className="manager-summary-total">
-          <h2>{machines.length} machines</h2>
-          <p>
-            {washerCount} washers · {dryerCount} dryers
-          </p>
-          <p>{reservationCount} scheduled {reservationCount === 1 ? 'reservation' : 'reservations'}</p>
-        </div>
-
-        <div className="manager-summary-available">
-          <strong>{availableCount} available</strong>
-        </div>
-
-        <div className="manager-summary-in-use">
-          <strong>{inUseCount} in use</strong>
-        </div>
-        <div className="manager-summary-in-use">
-          <strong>{unavailableCount} unavailable</strong>
-        </div>
-      </section>
-
-      {notice && (
-        <p className="manager-machine-notice" role="status">
-          {notice}
-        </p>
-      )}
-      <div className="manager-machine-table-scroll">
-        <table className="manager-machine-table">
-          <thead>
-            <tr>
-              <th scope="col">Machine</th>
-              <th scope="col">Type</th>
-              <th scope="col">Price</th>
-              <th scope="col">Cycle length</th>
-              <th scope="col">Status</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            {machines.map((machine) => (
-              <tr key={machine.id}>
-                <td className="manager-machine-name">
-                  {machine.name}
-                </td>
-
-                <td>{machine.typeLabel}</td>
-
-                <td>${machine.price.toFixed(2)}</td>
-
-                <td>{machine.cycleLength} min</td>
-
-                <td className="manager-machine-status">
-                  <div>{statusLabels[machine.status]}</div>
-                  {machine.reservationCount > 0 && (
-                    <div>
-                      {machine.reservationCount} scheduled {machine.reservationCount === 1 ? 'reservation' : 'reservations'}
-                    </div>
-                  )}
-                  {machine.activeUntil && (
-                    <div>Reserved until {scheduleDate.format(new Date(machine.activeUntil))}</div>
-                  )}
-                  {machine.nextBooking && (
-                    <div>Next: {scheduleDate.format(new Date(machine.nextBooking))}</div>
-                  )}
-                </td>
-
-                <td>
-                  <div className="manager-machine-actions">
-                    <button
-                      type="button"
-                      onClick={() => openEditMachine(machine)}
-                    >
-                      Edit
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => removeMachine(machine)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {actionError && (
-        <p className="manager-machine-notice" role="alert">
-          {actionError}
-        </p>
-      )}
-
-      {editor && (
-        <div className="manager-machine-overlay">
-          <section
-            className="manager-machine-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="machine-editor-title"
-          >
-            <div className="manager-dialog-heading">
-              <h2 id="machine-editor-title">
-                {editor.id === null ? 'Add machine' : 'Edit ' + editor.name}
-              </h2>
-
-              <button
-                type="button"
-                className="manager-dialog-close"
-                onClick={() => setEditor(null)}
-                aria-label="Close dialog"
-              >
-                ×
-              </button>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <div className="manager-field">
+            <label htmlFor="machine-type">Type</label>
+            <select id="machine-type" value={type} onChange={event => setType(event.target.value)}>
+              <option value="washer">Washer</option>
+              <option value="dryer">Dryer</option>
+            </select>
+          </div>
+          <div className="manager-form-row">
+            <div className="manager-field">
+              <label htmlFor="machine-price">Price ($)</label>
+              <input id="machine-price" type="number" required min="0" max="9999.99" step="0.01"
+                value={price} onChange={event => setPrice(event.target.value)} />
             </div>
+            <div className="manager-field">
+              <label htmlFor="machine-cycle">Cycle length (min)</label>
+              <input id="machine-cycle" type="number" required min="1" max="240" step="1"
+                value={cycle} onChange={event => setCycle(event.target.value)} />
+            </div>
+          </div>
+          <div className="manager-field">
+            <label htmlFor="machine-status">Service status</label>
+            <select id="machine-status" value={status} aria-describedby="service-hint"
+              onChange={event => setStatus(event.target.value)}>
+              {['available', ...offlineStatuses].map(value => (
+                <option key={value} value={value}>{machineStatuses[value]}</option>
+              ))}
+            </select>
+            <p id="service-hint" data-warning={Boolean(takingOffline)}>
+              {takingOffline ? 'Taking this machine offline cancels its bookings and refunds residents in full.'
+                : status === 'available' ? 'This machine shows as In use automatically during a booking.'
+                  : 'Residents can’t book this machine until you set it to Available.'}
+            </p>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <div className="manager-form-actions">
+            <button type="submit" className="manager-primary-button" disabled={!Object.keys(changes).length}>
+              {busy ? 'Saving…' : takingOffline ? 'Review change' : 'Save machine'}
+            </button>
+            <button type="button" className="manager-secondary-button" onClick={onClose}>Cancel</button>
+          </div>
+          {machine && (
+            <button type="button" className="inventory-remove" onClick={() => setReview({ remove: true })}>
+              <ManagerIcon name="trash" size={18} /> Remove machine
+            </button>
+          )}
+        </fieldset>
+      </form>
+      {review && <Confirmation machine={machine} review={review} busy={busy}
+        onBack={() => setReview(null)} onConfirm={save} />}
+    </Modal>
+  )
+}
 
-            <form
-              className="manager-machine-editor"
-              onSubmit={reviewMachine}
-            >
-              <div className="manager-field">
-                <label htmlFor="machine-type">Type</label>
-                <select
-                  id="machine-type"
-                  value={editor.type}
-                  onChange={(event) =>
-                    setEditor({
-                      ...editor,
-                      type: event.target.value,
-                    })
-                  }
-                >
-                  <option value="washer">Washer</option>
-                  <option value="dryer">Dryer</option>
-                </select>
+function MachineInventory({ building }) {
+  const { machines, error, refresh } = useManagerMachines()
+  const [filter, setFilter] = useState(() => {
+    const status = new URLSearchParams(window.location.search).get('status')
+    return status === 'offline' || Object.hasOwn(filters, status) ? status : 'all'
+  })
+  const [selection, setSelection] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('add') === '1' ? 'add' : params.get('machine')
+  })
+  const [notice, setNotice] = useState('')
+  const adding = selection === 'add'
+  const selected = machines?.find(row => String(row.machine_id) === selection)
+  const missing = Boolean(machines && selection && !adding && !selected)
+  const visible = machines?.filter(row => matches(filter, row.status))
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete('machine')
+    url.searchParams.delete('add')
+    if (adding) url.searchParams.set('add', '1')
+    else if (selection && !missing) url.searchParams.set('machine', selection)
+    if (filter === 'all') url.searchParams.delete('status')
+    else url.searchParams.set('status', filter)
+    window.history.replaceState(window.history.state, '', url)
+  }, [adding, selection, missing, filter])
+
+  function saved(message) {
+    if (adding) setFilter('all')
+    setSelection(null)
+    setNotice(message)
+    notifyBookingUpdate()
+  }
+
+  return (
+    <ManagerLayout section="Machines" actions={
+      <button type="button" className="manager-primary-button inventory-add" aria-haspopup="dialog"
+        disabled={!machines} onClick={() => setSelection('add')}>
+        <ManagerIcon name="plus" size={18} /> Add machine
+      </button>
+    }>
+      <div className="inventory">
+        {!machines && !error && <p role="status">Loading machines…</p>}
+        {error && (
+          <div className="inventory-notice">
+            <p role="alert">{error.message}</p>
+            <button type="button" className="manager-secondary-button" onClick={refresh}>Refresh machines</button>
+          </div>
+        )}
+        {missing && (
+          <div className="inventory-notice">
+            <p role="alert">This machine isn’t listed in {building}.</p>
+            <button type="button" className="inventory-close" aria-label="Dismiss" onClick={() => setSelection(null)}>
+              <ManagerIcon name="close" />
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div className="inventory-notice inventory-success">
+            <ManagerIcon name="check" />
+            <p role="status">{notice}</p>
+            <button type="button" className="inventory-close" aria-label="Dismiss" onClick={() => setNotice('')}>
+              <ManagerIcon name="close" />
+            </button>
+          </div>
+        )}
+        {machines && (
+          <>
+            {machines.length > 0 && (
+              <InventoryToolbar machines={machines} filter={filter} setFilter={setFilter} count={visible.length} />
+            )}
+            {visible.length > 0 && (
+              <div className="machine-list inventory-grid">
+                {visible.map(machine => <InventoryCard key={machine.machine_id} machine={machine}
+                  onOpen={() => setSelection(String(machine.machine_id))} />)}
               </div>
-
-              <div className="manager-form-row">
-                <div className="manager-field">
-                  <label htmlFor="machine-price">Price ($)</label>
-                  <input
-                    id="machine-price"
-                    type="number"
-                    min="0"
-                    max="9999.99"
-                    step="0.01"
-                    value={editor.price}
-                    onChange={(event) =>
-                      setEditor({
-                        ...editor,
-                        price: event.target.value,
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="manager-field">
-                  <label htmlFor="machine-cycle">
-                    Cycle length (min)
-                  </label>
-                  <input
-                    id="machine-cycle"
-                    type="number"
-                    min="1"
-                    max="240"
-                    step="1"
-                    value={editor.cycleLength}
-                    onChange={(event) =>
-                      setEditor({
-                        ...editor,
-                        cycleLength: event.target.value,
-                      })
-                    }
-                    required
-                  />
-                </div>
+            )}
+            {!visible.length && (
+              <div className="inventory-empty">
+                <MachineIcon type="washer" />
+                {machines.length ? (
+                  <>
+                    <h2>No machines match this filter</h2>
+                    <button type="button" className="manager-secondary-button" onClick={() => setFilter('all')}>
+                      Show all machines
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <h2>No machines yet</h2>
+                    <p>Add a washer or dryer to {building} to start accepting bookings.</p>
+                    <button type="button" className="manager-primary-button" onClick={() => setSelection('add')}>
+                      <ManagerIcon name="plus" size={18} /> Add machine
+                    </button>
+                  </>
+                )}
               </div>
-
-              <div className="manager-field">
-                <label htmlFor="machine-status">Status</label>
-                <select
-                  id="machine-status"
-                  value={editor.status}
-                  onChange={(event) =>
-                    setEditor({
-                      ...editor,
-                      status: event.target.value,
-                    })
-                  }
-                >
-                  {serviceStatusOptions.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </div>
-              {takingOffline ? (
-                <p className="manager-form-message">Taking this machine offline cancels its bookings and refunds residents in full.</p>
-              ) : (
-                <p>Residents can't book a machine marked Maintenance or Unavailable. It shows as In use automatically while a reservation is running.</p>
-              )}
-
-              {editorError && <p role="alert">{editorError}</p>}
-
-              <div className="manager-form-actions">
-                <button
-                  type="submit"
-                  className="manager-primary-button"
-                  disabled={saving}
-                >
-                  {saving ? 'Saving…' : takingOffline ? 'Review change' : 'Save machine'}
-                </button>
-
-                <button
-                  type="button"
-                  className="manager-secondary-button"
-                  onClick={() => setEditor(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-            <dialog ref={confirmation} className="logout-dialog outage-confirmation"
-              aria-labelledby="outage-title" aria-describedby="outage-details"
-              onCancel={event => { if (saving) event.preventDefault() }}>
-              <h2 id="outage-title">
-                {editor.status === 'maintenance'
-                  ? `Take ${editor.name} offline for maintenance?`
-                  : `Mark ${editor.name} as unavailable?`}
-              </h2>
-              <p id="outage-details">
-                {reviewCount > 0
-                  ? <>This cancels <strong>{reviewCount} {reviewCount === 1 ? 'booking' : 'bookings'}</strong>, including any cycle in progress. Residents get a full refund. </>
-                  : 'This machine has no active or upcoming bookings. '}
-                Any cart holds will be released. Other machines stay booked.
-              </p>
-              <div className="logout-actions">
-                <button type="button" className="manager-secondary-button" disabled={saving}
-                  onClick={() => confirmation.current.close()}>Go back</button>
-                <button type="button" className="manager-primary-button" disabled={saving} onClick={saveMachine}>
-                  {saving ? 'Saving…' : reviewCount ? 'Cancel and refund' : 'Confirm change'}
-                </button>
-              </div>
-            </dialog>
-          </section>
-        </div>
-      )}
+            )}
+            {(selected || adding) && (
+              <MachineEditor key={selection} machine={selected} building={building} refresh={refresh}
+                onClose={() => setSelection(null)} onSaved={saved} />
+            )}
+          </>
+        )}
+      </div>
     </ManagerLayout>
   )
 }
 
-function ManageMachines() {
+export default function ManageMachines() {
   const { user } = useUser()
-  return <MachineInventory key={user?.building_id} buildingName={user?.building_name} />
+  return <MachineInventory key={user.building_id} building={user.building_name} />
 }
-
-export default ManageMachines
