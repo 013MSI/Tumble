@@ -735,7 +735,14 @@ select {
 .history-page,
 .settings-page {
   max-width: 560px;
-  padding: 8px 20px 0;
+  /* Room for the fixed tab bar (61px) plus breathing space. */
+  padding: 8px 20px calc(85px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 899px) {
+  html:has(.machines-nav) {
+    scroll-padding-bottom: 95px;
+  }
 }
 
 .resident-account-link {
@@ -757,15 +764,16 @@ select {
   background: var(--color-surface-2);
 }
 
-/* Bottom tab bar on phones */
+/* Bottom tab bar on phones and tablets. It is pinned to the screen, not
+   the page, so it spans the full width whatever the page's max width is. */
 .machines-nav {
-  position: sticky;
-  bottom: 0;
+  position: fixed;
+  inset: auto 0 0;
   z-index: 10;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  margin: auto -20px 0;
+  margin: 0;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -796,6 +804,13 @@ a.machines-nav-item:hover {
   background: var(--color-primary);
   color: var(--color-on-primary);
   font-weight: 700;
+}
+
+/* The logo, icons and account block only appear in the desktop sidebar. */
+.machines-nav .resident-nav-brand,
+.machines-nav .machines-nav-item svg,
+.resident-identity {
+  display: none;
 }
 
 /* Status badge used on machines and in history */
@@ -1245,8 +1260,9 @@ a.machines-nav-item:hover {
   transform: translateX(2px);
 }
 
+/* Tablets: resident pages use the full width, like the manager pages. */
 @media (min-width: 640px) and (max-width: 899px) {
-  .signup-page.machines-page {
+  .signup-page:is(.machines-page, .book-page, .payment-page, .history-page, .settings-page) {
     max-width: 850px;
   }
 }
@@ -2361,20 +2377,95 @@ a.machines-nav-item:hover {
     order: -2;
   }
 
-  .machines-nav {
-    position: static;
-    order: -1;
-    display: flex;
-    align-self: flex-start;
-    margin: 16px 0 0;
-    padding: 4px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-card);
+  /* Desktop: the tab bar becomes a sidebar, matching the manager pages. */
+  #root:has(.machines-nav) {
+    --resident-sidebar: clamp(188px, 16vw, 224px);
+    padding-left: var(--resident-sidebar);
   }
 
+  .machines-nav {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: var(--resident-sidebar);
+    margin: 0;
+    padding: 30px 14px 24px;
+    border: 0;
+    border-right: 1px solid var(--color-border);
+    overflow-y: auto;
+  }
+
+  .machines-nav .resident-nav-brand {
+    display: inline-flex;
+    align-self: flex-start;
+    margin: 0 6% 32px;
+    text-decoration: none;
+  }
+
+  /* Shared by the resident and manager sidebars. */
   .machines-nav-item {
     padding: 0 20px;
     font-size: 14px;
+  }
+
+  .machines-nav .machines-nav-item {
+    justify-content: flex-start;
+    gap: 12px;
+    padding-inline: 14px;
+  }
+
+  .machines-nav .machines-nav-item svg {
+    display: block;
+    flex: none;
+  }
+
+  .resident-identity {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 10px;
+    margin: auto 5% 0;
+    font-weight: 600;
+  }
+
+  .resident-identity span {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--color-blue);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .resident-identity a {
+    overflow-wrap: anywhere;
+    color: var(--color-text);
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .resident-identity a:hover {
+    text-decoration: underline;
+  }
+
+  .resident-identity .resident-account-link {
+    grid-column: 1 / -1;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  /* The sidebar has the logo and Log out, so the header keeps only the cart. */
+  .resident-header .brand,
+  .resident-header > .resident-actions > .resident-account-link {
+    display: none;
+  }
+
+  .resident-header {
+    justify-content: flex-end;
   }
 
   .signup-intro {
@@ -2411,20 +2502,13 @@ a.machines-nav-item:hover {
     align-content: start;
   }
 
-  /* Header, tab bar and title span both columns (order puts the tab bar
-     second); details fill the left column; the aside sticks on the right. */
+  /* Header and title span both columns (the sidebar is outside the grid);
+     details fill the left column; the aside sticks on the right. */
   .book-page > .signup-header,
-  .book-page > .machines-nav,
   .book-page > .signup-intro,
   .payment-page > .signup-header,
-  .payment-page > .machines-nav,
   .payment-page > .signup-intro {
     grid-column: 1 / -1;
-  }
-
-  .book-page > .machines-nav,
-  .payment-page > .machines-nav {
-    justify-self: start;
   }
 
   .book-page > section,
@@ -2439,7 +2523,7 @@ a.machines-nav-item:hover {
     flex-direction: column;
     gap: 12px;
     grid-column: 2;
-    grid-row: 4 / span 10;
+    grid-row: 3 / span 10;
     align-self: start;
     margin-top: 28px;
   }

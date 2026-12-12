@@ -1,5 +1,8 @@
 import LogoutButton from './LogoutButton'
+import ManagerIcon from './ManagerIcon'
 import { useCart } from './cart'
+import { initials } from './managerData'
+import { useUser } from './UserContext'
 
 export function ResidentHeader() {
   const { items, countdown, expired, pending } = useCart()
@@ -31,31 +34,45 @@ export function ResidentHeader() {
 }
 
 const navItems = [
-  { key: 'machines', label: 'Machines', href: '/machines' },
-  { key: 'book', label: 'Book', href: '/book' },
-  { key: 'history', label: 'History', href: '/history' },
-  { key: 'account', label: 'Account', href: '/settings' },
+  { key: 'machines', label: 'Machines', href: '/machines', icon: 'machines' },
+  { key: 'book', label: 'Book', href: '/book', icon: 'calendar' },
+  { key: 'history', label: 'History', href: '/history', icon: 'history' },
+  { key: 'account', label: 'Account', href: '/settings', icon: 'user' },
 ]
 
-// Bottom navigation for resident pages. `active` is the key of the current page.
+// Resident navigation: a bottom tab bar on phones and tablets, a sidebar on
+// desktop like the manager pages. `active` is the key of the current page.
+// The logo and the account block only show in the sidebar.
 export function ResidentNav({ active, hrefs = {} }) {
+  const { user } = useUser()
   return (
     <nav className="machines-nav" aria-label="Resident navigation">
+      <a className="brand resident-nav-brand" href="/machines">
+        <img src="/favicon.svg" width="34" height="34" alt="" /> Tumble
+      </a>
       {navItems.map((item) => {
+        const content = <><ManagerIcon name={item.icon} /> {item.label}</>
         if (item.key === active) {
           return (
             <span className="machines-nav-item" aria-current="page" key={item.key}>
-              {item.label}
+              {content}
             </span>
           )
         }
 
         return (
           <a className="machines-nav-item" href={hrefs[item.key] || item.href} key={item.key}>
-            {item.label}
+            {content}
           </a>
         )
       })}
+      {user && (
+        <div className="resident-identity">
+          <span aria-hidden="true">{initials(user.name)}</span>
+          <a href="/settings">{user.name}</a>
+          <LogoutButton className="resident-account-link" />
+        </div>
+      )}
     </nav>
   )
 }
