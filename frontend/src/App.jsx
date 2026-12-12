@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { getMe, homePathFor } from './api'
 import { UserContext } from './UserContext'
@@ -52,6 +52,7 @@ function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
   const [path, setPath] = useState(window.location.pathname)
+  const machinesTitle = useRef(null)
 
   useEffect(() => {
     getMe()
@@ -96,9 +97,9 @@ function App() {
     <UserContext.Provider value={{ user, setUser }}>
       {user.role === 'tenant' ? (
         <CartProvider key={user.id}>
-          <Page />
+          <Page machinesTitle={machinesTitle} />
           {/* The booking helper floats on resident pages, but not during payment. */}
-          {path !== '/pay' && <AssistantWidget />}
+          {path !== '/pay' && <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />}
         </CartProvider>
       ) : <Page />}
     </UserContext.Provider>

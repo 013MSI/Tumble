@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { homePathFor, login } from './api'
 import AuthLink from './AuthLink'
+import { rememberWasherLogin } from './washerIntro'
 
 function Login({ serverError = '', onNavigate }) {
   const [message, setMessage] = useState(serverError)
@@ -15,6 +16,7 @@ function Login({ serverError = '', onNavigate }) {
     try {
       // The backend works out from the email whether this is a resident or a manager.
       const user = await login(form.get('email'), form.get('password'))
+      if (user.role === 'tenant') rememberWasherLogin(user.id)
       window.location.assign(homePathFor(user))
     } catch (error) {
       setMessage(error.message)

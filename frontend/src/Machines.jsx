@@ -43,7 +43,7 @@ function BookingAllowance({ remaining, cart }) {
   )
 }
 
-function Machines() {
+function Machines({ machinesTitle }) {
   const [filter, setFilter] = useState('All')
   const { catalog, error, retry } = useMachineCatalog()
   const cart = useCart()
@@ -64,7 +64,10 @@ function Machines() {
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
-          <h1>Laundry machines</h1>
+          <h1 ref={machinesTitle} aria-label="Laundry machines">
+            <span><span className="hop-letter">L</span>aun<span className="hop-letter">d</span>ry</span>{' '}
+            <span><span className="hop-letter">m</span>achine<span className="hop-letter hop-letter-final">s</span></span>
+          </h1>
           <BookingAllowance remaining={remainingCapacity} cart={cart} />
           {cart.notice && <p role="status">{cart.notice} <a href="/cart">Review cart</a></p>}
         </div>

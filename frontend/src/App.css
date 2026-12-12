@@ -995,9 +995,11 @@ a.machines-nav-item:hover {
 }
 
 .machines-heading-copy {
+  container-type: inline-size;
   display: grid;
   gap: 10px;
-  padding-block: 20px;
+  /* Leave headroom for the helper jumping across the title. */
+  padding-block: clamp(38px, 4.6vw, 60px) 16px;
 }
 
 .machines-heading-art {
@@ -1026,11 +1028,20 @@ a.machines-nav-item:hover {
 
 .machines-heading h1 {
   color: inherit;
-  font-size: clamp(30px, 5.3vw, 64px);
+  font-size: clamp(30px, min(5.3vw, 11.4cqw), 64px);
   font-weight: 700;
   letter-spacing: -0.055em;
+  word-spacing: .055em;
   line-height: 1.02;
-  text-wrap: balance;
+}
+
+.machines-heading h1 span {
+  display: inline-block;
+  transform-origin: center 87%;
+}
+
+.machines-heading .hop-letter-final {
+  transform-origin: left 87%;
 }
 
 .machines-heading p {
@@ -1267,17 +1278,40 @@ a.machines-nav-item:hover {
   }
 }
 
-@media (max-width: 410px) {
+/* Keep the jump sequence on one line above the illustration on phones. */
+@media (max-width: 485px) {
   .machines-heading {
-    grid-template-columns: minmax(0, 1fr) 38%;
+    grid-template-columns: minmax(0, 1fr) 39%;
+  }
+
+  .machines-heading-copy {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: start;
+    padding-top: clamp(42px, 12vw, 50px);
+    gap: 14px;
+  }
+
+  .machines-heading h1 {
+    font-size: min(11.15cqw, 37px);
+  }
+
+  .machines-heading-copy p {
+    max-width: 56%;
   }
 
   .machines-heading-art {
+    grid-row: 1;
+    grid-column: 2;
+    margin-top: clamp(90px, 25.5vw, 106px);
+    max-width: 140px;
     height: auto;
-    aspect-ratio: 1.18;
+    aspect-ratio: 1.32;
     padding: 6px 3% 4px;
   }
+}
 
+@media (max-width: 410px) {
   .machine-toolbar {
     gap: 6px;
   }
