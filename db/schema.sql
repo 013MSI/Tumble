@@ -17,7 +17,7 @@ CREATE TABLE tenant (
   name              VARCHAR(100) NOT NULL,
   email             VARCHAR(255) NOT NULL,
   password_hash     VARCHAR(255) NOT NULL,
-  booking_capacity  INT NOT NULL DEFAULT 2,
+  booking_capacity  INT NOT NULL DEFAULT 5,
   CONSTRAINT uk_tenant_email UNIQUE (email),
   CONSTRAINT fk_tenant_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE,
@@ -57,6 +57,24 @@ CREATE TABLE machine (
   CONSTRAINT chk_machine_type CHECK (type IN ('washer', 'dryer')),
   -- Set by the manager. "In use" is worked out from bookings, not stored.
   CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order'))
+);
+
+-- Temporary cart reservations only block their machines until they expire.
+CREATE TABLE booking_hold (
+  tenant_id  INT NOT NULL,
+  cart_id    CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  machine_id INT NOT NULL,
+  start_at   DATETIME NOT NULL,
+  end_at     DATETIME NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (tenant_id, cart_id, machine_id),
+  CONSTRAINT fk_hold_tenant FOREIGN KEY (tenant_id)
+    REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_hold_machine FOREIGN KEY (machine_id)
+    REFERENCES machine(machine_id) ON DELETE CASCADE,
+  CONSTRAINT chk_hold_interval CHECK (end_at > start_at),
+  INDEX idx_hold_tenant_expiry (tenant_id, expires_at),
+  INDEX idx_hold_machine_start (machine_id, start_at, end_at, expires_at)
 );
 
 -- Store the reserved interval so changing a machine's duration preserves existing bookings.
@@ -149,17 +167,17 @@ INSERT INTO manager (manager_id, building_id, name, email, password_hash) VALUES
 INSERT INTO manager_building (manager_id, building_id)
 SELECT manager_id, building_id FROM manager;
 
-INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
-  (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash, 2),
-  (2,  1, 'Aisha Khan',     'aisha@tumble.test',  @demo_hash, 3),
-  (3,  1, 'Marcus Johnson', 'marcus@tumble.test', @demo_hash, 2),
-  (4,  1, 'Elena Petrova',  'elena@tumble.test',  @demo_hash, 2),
-  (5,  1, 'David Kim',      'david@tumble.test',  @demo_hash, 1),
-  (6,  2, 'Nina Patel',     'nina@tumble.test',   @demo_hash, 2),
-  (7,  2, 'Omar Haddad',    'omar@tumble.test',   @demo_hash, 2),
-  (8,  2, 'Chloe Martin',   'chloe@tumble.test',  @demo_hash, 3),
-  (9,  3, 'Sofia Reyes',    'sofia@tumble.test',  @demo_hash, 2),
-  (10, 3, 'Kwame Mensah',   'kwame@tumble.test',  @demo_hash, 2);
+INSERT INTO tenant (tenant_id, building_id, name, email, password_hash) VALUES
+  (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash),
+  (2,  1, 'Aisha Khan',     'aisha@tumble.test',  @demo_hash),
+  (3,  1, 'Marcus Johnson', 'marcus@tumble.test', @demo_hash),
+  (4,  1, 'Elena Petrova',  'elena@tumble.test',  @demo_hash),
+  (5,  1, 'David Kim',      'david@tumble.test',  @demo_hash),
+  (6,  2, 'Nina Patel',     'nina@tumble.test',   @demo_hash),
+  (7,  2, 'Omar Haddad',    'omar@tumble.test',   @demo_hash),
+  (8,  2, 'Chloe Martin',   'chloe@tumble.test',  @demo_hash),
+  (9,  3, 'Sofia Reyes',    'sofia@tumble.test',  @demo_hash),
+  (10, 3, 'Kwame Mensah',   'kwame@tumble.test',  @demo_hash);
 
 INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) VALUES
   (1,  1, 'washer', 2.50, 35, 'available'),
@@ -289,17 +307,21 @@ COMMIT;
 -- SELECT * FROM machine WHERE building_id = ? AND status = 'available';
 -- (A machine is "in use" while a booked reservation covers the current time.)
 --
--- Does a requested slot overlap an existing booking? Zero means no conflict.
--- SELECT COUNT(*) FROM booking
---  WHERE machine_id = ? AND status = 'booked'
---    AND start_at < ? /* requested end */
---    AND end_at > ? /* requested start */;
+-- Does a requested slot overlap a booking or an unexpired hold?
+-- SELECT 1 FROM booking
+--  WHERE machine_id = ? AND status = 'booked' AND start_at < ? AND end_at > ?
+-- UNION ALL
+-- SELECT 1 FROM booking_hold
+--  WHERE machine_id = ? AND expires_at > UTC_TIMESTAMP(6) AND start_at < ? AND end_at > ?
+-- LIMIT 1;
 --
 -- Has the tenant hit their booking capacity?
--- SELECT t.booking_capacity, COUNT(b.booking_id) AS active
---   FROM tenant t LEFT JOIN booking b
---     ON b.tenant_id = t.tenant_id AND b.status = 'booked' AND b.end_at > CURRENT_TIMESTAMP
---  WHERE t.tenant_id = ? GROUP BY t.tenant_id, t.booking_capacity;
+-- SELECT t.booking_capacity,
+--        (SELECT COUNT(*) FROM booking WHERE tenant_id = t.tenant_id
+--          AND status = 'booked' AND end_at > UTC_TIMESTAMP(6))
+--      + (SELECT COUNT(*) FROM booking_hold WHERE tenant_id = t.tenant_id
+--          AND expires_at > UTC_TIMESTAMP(6)) AS active
+-- FROM tenant t WHERE t.tenant_id = ?;
 --
 -- Revenue report per machine for a building:
 -- SELECT m.machine_id, m.type, COUNT(p.payment_id) AS paid_cycles,

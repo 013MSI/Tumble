@@ -12,11 +12,12 @@ integration tests in test_bookings.py. With Docker Compose running:
     TUMBLE_TEST_MYSQL_PORT=3307 TUMBLE_TEST_MYSQL_PASSWORD=<MYSQL_ROOT_PASSWORD> \
         python -m pytest backend/tests/test_db_integration.py -v
 
-Each test runs inside a transaction that is rolled back, and the whole test
-database is dropped at the end, so the real `tumble` database is never touched.
+The test databases are dropped at the end. Tests that change the schema
+use their own database, since MySQL commits schema changes immediately.
 """
 
 import os
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -26,7 +27,7 @@ import mysql.connector
 import pytest
 from werkzeug.security import check_password_hash
 
-from backend.migrate_db import pending_migrations
+from backend.migrate_db import migrate_database, pending_migrations
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "db" / "schema.sql"
 
@@ -46,8 +47,8 @@ SEED_TABLE_COUNTS = {
 DEMO_PASSWORD = "password123"
 
 
-@pytest.fixture(scope="module")
-def schema_database():
+@contextmanager
+def disposable_schema():
     """Create a throwaway database, load db/schema.sql (tables + seed data) into it, drop it afterwards."""
     port = os.environ.get("TUMBLE_TEST_MYSQL_PORT")
     if not port:
@@ -74,6 +75,12 @@ def schema_database():
             yield settings, database
         finally:
             cursor.execute(f"DROP DATABASE `{database}`")
+
+
+@pytest.fixture(scope="module")
+def schema_database():
+    with disposable_schema() as initialized:
+        yield initialized
 
 
 @pytest.fixture
@@ -402,6 +409,7 @@ def test_seed_payments_match_machine_price_and_booking_status(db):
 
 
 def test_seed_residents_are_within_booking_capacity(db):
+    assert scalar(db, "SELECT COUNT(*) FROM tenant WHERE booking_capacity <> 5") == 0
     over_capacity = scalar(
         db,
         """
@@ -440,3 +448,30 @@ def test_fresh_schema_needs_no_migrations(schema_database):
     settings, database = schema_database
     with mysql.connector.connect(**settings, database=database) as connection, connection.cursor() as cursor:
         assert pending_migrations(cursor) == []
+
+
+def test_cart_migration_upgrades_old_limits_once(monkeypatch):
+    with disposable_schema() as (settings, name):
+        monkeypatch.setenv("MYSQL_DATABASE", name)
+        for option in ("host", "port", "user", "password"):
+            monkeypatch.setenv("MYSQL_" + option.upper(), str(settings[option]))
+
+        with mysql.connector.connect(**settings, database=name) as connection, connection.cursor() as cursor:
+            cursor.execute("DROP TABLE booking_hold")
+            cursor.execute("ALTER TABLE tenant ALTER COLUMN booking_capacity SET DEFAULT 2")
+            cursor.execute("UPDATE tenant SET booking_capacity = 1 + MOD(tenant_id, 3)")
+            cursor.execute("SELECT COUNT(*) FROM booking JOIN payment USING (booking_id)")
+            before = cursor.fetchone()
+
+            assert migrate_database() == ["migrate_booking_cart.sql"]
+            assert migrate_database() == []
+            cursor.execute("SELECT COUNT(*) FROM booking JOIN payment USING (booking_id)")
+            assert cursor.fetchone() == before
+            cursor.execute("SELECT COUNT(*) FROM booking_hold")
+            assert cursor.fetchone() == (0,)
+            cursor.execute(
+                "INSERT INTO tenant (building_id, name, email, password_hash)"
+                " VALUES (1, 'New tenant', 'new@tumble.test', 'unused')"
+            )
+            cursor.execute("SELECT DISTINCT booking_capacity FROM tenant")
+            assert cursor.fetchall() == [(5,)]

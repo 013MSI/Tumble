@@ -112,6 +112,10 @@ def pending_migrations(cursor):
         migrations.append("migrate_current_bookings.sql")
     if machine_status_upgrade_needed(cursor):
         migrations.append("migrate_machine_maintenance.sql")
+    if "booking_hold" not in tables:
+        migrations.append("migrate_booking_cart.sql")
+    elif tables["booking_hold"] != "BASE TABLE":
+        raise RuntimeError("booking_hold must be a base table.")
     return migrations
 
 

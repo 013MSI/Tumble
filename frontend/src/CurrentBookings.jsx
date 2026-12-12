@@ -7,20 +7,54 @@ import './CurrentBookings.css'
 const dateFormat = { weekday: 'short', month: 'short', day: 'numeric' }
 const timeFormat = { hour: 'numeric', minute: '2-digit' }
 
+function CheckInButton({ bookingId, machineName, onCheckIn }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function checkIn() {
+    setBusy(true)
+    setError('')
+    try {
+      await onCheckIn(bookingId)
+    } catch (failure) {
+      setError(failure.message || 'Could not check in.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="create-button"
+        aria-label={`Check in to ${machineName}`}
+        aria-busy={busy}
+        disabled={busy}
+        onClick={checkIn}
+      >
+        {busy ? 'Checking in…' : 'Check in'}
+      </button>
+      {error && <p className="current-bookings-message" role="alert">{error}</p>}
+    </>
+  )
+}
+
 function CurrentBookings() {
   // bookings from the server, the gap between the server's clock and this browser's, and the
   // phase each booking was in when it was fetched (to notice when time moves it to a new one).
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [now, setNow] = useState(() => Date.now())
-  const [busyId, setBusyId] = useState(null)
-  const [actionError, setActionError] = useState('')
   const lastLoad = useRef(0)
+  const latestRequest = useRef(0)
 
   const load = useCallback(() => {
+    const requestId = ++latestRequest.current
     lastLoad.current = Date.now()
     return getCurrentBookings()
       .then((result) => {
+        if (requestId !== latestRequest.current) return
         const offsetMs = Date.parse(result.server_time) - Date.now()
         const serverNow = Date.now() + offsetMs
         setData({
@@ -32,7 +66,9 @@ function CurrentBookings() {
         })
         setLoadError('')
       })
-      .catch((error) => setLoadError(error.message || 'Unable to load your bookings.'))
+      .catch((error) => {
+        if (requestId === latestRequest.current) setLoadError(error.message || 'Unable to load your bookings.')
+      })
   }, [])
 
   useEffect(() => {
@@ -59,15 +95,16 @@ function CurrentBookings() {
   }, [now, data, load])
 
   async function handleCheckIn(bookingId) {
-    setBusyId(bookingId)
-    setActionError('')
     try {
-      await checkInBooking(bookingId)
-    } catch (error) {
-      setActionError(error.message || 'Could not check in.')
+      const updated = await checkInBooking(bookingId)
+      setData((current) => ({
+        ...current,
+        bookings: current.bookings.map((booking) => booking.booking_id === bookingId ? updated : booking),
+      }))
+    } finally {
+      // Supersede polls that began before the check-in, including on a missed window.
+      void load()
     }
-    await load()
-    setBusyId(null)
   }
 
   if (!data) {
@@ -96,11 +133,6 @@ function CurrentBookings() {
     <section className="current-bookings" aria-labelledby="current-bookings-title">
       <h2 id="current-bookings-title">Current bookings</h2>
 
-      {actionError && (
-        <p className="current-bookings-message" role="alert">
-          {actionError}
-        </p>
-      )}
       {loadError && (
         <p className="current-bookings-message" role="alert">
           {loadError}
@@ -141,14 +173,11 @@ function CurrentBookings() {
                   <div className="current-booking-action">
                     {booking.can_check_in ? (
                       <>
-                        <button
-                          type="button"
-                          className="create-button"
-                          disabled={busyId === booking.booking_id}
-                          onClick={() => handleCheckIn(booking.booking_id)}
-                        >
-                          {busyId === booking.booking_id ? 'Checking in...' : 'Check in'}
-                        </button>
+                        <CheckInButton
+                          bookingId={booking.booking_id}
+                          machineName={machineName}
+                          onCheckIn={handleCheckIn}
+                        />
                         <p className="current-booking-note">
                           Check-in closes in {formatDuration(state.closesInMs)}
                         </p>

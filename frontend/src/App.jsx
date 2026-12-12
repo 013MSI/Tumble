@@ -6,6 +6,8 @@ import Signup from './Signup'
 import Login from './Login'
 import Machines from './Machines'
 import Book from './Book'
+import Cart from './Cart.jsx'
+import CartProvider from './CartProvider'
 import Payment from './Payment'
 import History from './History'
 import Settings from './Settings'
@@ -22,6 +24,7 @@ const publicPages = {
 const residentPages = {
   '/machines': Machines,
   '/book': Book,
+  '/cart': Cart,
   '/pay': Payment,
   '/history': History,
   '/settings': Settings,
@@ -88,7 +91,7 @@ function App() {
 
   return (
     <UserContext.Provider value={{ user, setUser }}>
-      <Page />
+      {user.role === 'tenant' ? <CartProvider key={user.id}><Page /></CartProvider> : <Page />}
     </UserContext.Provider>
   )
 }

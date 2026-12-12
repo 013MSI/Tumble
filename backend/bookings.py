@@ -2,13 +2,16 @@ import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, g, request, session
 from mysql.connector import Error as MySQLError
 
 if __package__:
+    from .cart import HOLD_DURATION, MAX_MACHINES, read_holds, remove_holds, replace_holds
     from .db import get_db
 else:
+    from cart import HOLD_DURATION, MAX_MACHINES, read_holds, remove_holds, replace_holds
     from db import get_db
 
 
@@ -28,6 +31,7 @@ CHECKOUT_ID = re.compile(
 )
 EXPECTED_TOTAL = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,2})?", re.ASCII)
 CHECK_IN_WINDOW = timedelta(minutes=5)
+BUILDING_TIMEZONE = ZoneInfo("America/New_York")
 
 
 class BookingError(Exception):
@@ -90,7 +94,7 @@ def parse_machine_id(value, field):
     return value
 
 
-def parse_start_at(value):
+def parse_start_at(value, field="start_at"):
     timestamp = START_TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
     if timestamp is not None:
         date_time, offset = timestamp.groups()
@@ -100,7 +104,7 @@ def parse_start_at(value):
             return date_time.astimezone(timezone.utc).replace(tzinfo=None)
         except (ValueError, OverflowError):
             pass
-    raise BookingError("start_at must be an ISO 8601 timestamp with a timezone", 400)
+    raise BookingError(f"{field} must be an ISO 8601 timestamp with a timezone", 400)
 
 
 def parse_availability_starts(values):
@@ -203,6 +207,22 @@ def calculate_refund(amount, start_at, now):
     )
 
 
+def checkout_refunds(rows, first_start, now):
+    # Allocate the rounded group total in booking order. Each new line gets
+    # the difference so two half-cent remainders become exactly one cent.
+    paid = refunded = Decimal("0.00")
+    allocations = {}
+    for row in rows:
+        refund = Decimal("0.00")
+        if row["status"] == "booked" and row["payment_status"] == "paid" and row["amount"] is not None:
+            paid += row["amount"]
+            total = calculate_refund(paid, first_start, now)
+            refund = total - refunded
+            refunded = total
+        allocations[row["booking_id"]] = refund
+    return paid, refunded, allocations
+
+
 def booking_response(booking):
     return {
         **booking,
@@ -243,40 +263,49 @@ def booking_end_at(start_at, machine):
         raise BookingError("The booking end time is outside the supported range", 400) from None
 
 
-def remaining_capacity(cursor, tenant_id, capacity, now):
+def remaining_capacity(cursor, tenant_id, capacity, now, *, exclude_cart=None):
     if current_app.config.get("TUMBLE_UNLIMITED_BOOKINGS"):
         return None
 
     cursor.execute(
         """
-        SELECT COUNT(*) AS active_bookings FROM booking
-        WHERE tenant_id = %s AND status = 'booked' AND end_at > %s
+        SELECT
+            (SELECT COUNT(*) FROM booking
+             WHERE tenant_id = %s AND status = 'booked' AND end_at > %s)
+          + (SELECT COUNT(*) FROM booking_hold
+             WHERE tenant_id = %s AND expires_at > %s AND (%s IS NULL OR cart_id <> %s))
+          AS active_bookings
         """,
-        (tenant_id, now),
+        (tenant_id, now, tenant_id, now, exclude_cart, exclude_cart),
     )
-    return max(0, capacity - cursor.fetchone()["active_bookings"])
+    return max(0, min(capacity, MAX_MACHINES) - cursor.fetchone()["active_bookings"])
 
 
-def check_capacity(cursor, tenant_id, capacity, now, requested_count):
-    remaining = remaining_capacity(cursor, tenant_id, capacity, now)
+def check_capacity(cursor, tenant_id, capacity, now, requested_count, *, exclude_cart=None):
+    remaining = remaining_capacity(cursor, tenant_id, capacity, now, exclude_cart=exclude_cart)
     if remaining is not None and requested_count > remaining:
         raise BookingError("Tenant has reached booking capacity", 409, code="booking_capacity")
 
 
-def machine_slot_taken(cursor, machine_id, start_at, end_at):
+def machine_slot_taken(cursor, machine_id, start_at, end_at, now, *, exclude_hold=None):
+    tenant_id, cart_id = exclude_hold or (None, None)
     cursor.execute(
         """
-        SELECT booking_id FROM booking
+        SELECT 1 FROM booking
         WHERE machine_id = %s AND status = 'booked' AND start_at < %s AND end_at > %s
+        UNION ALL
+        SELECT 1 FROM booking_hold
+        WHERE machine_id = %s AND expires_at > %s AND start_at < %s AND end_at > %s
+          AND (%s IS NULL OR tenant_id <> %s OR cart_id <> %s)
         LIMIT 1
         """,
-        (machine_id, end_at, start_at),
+        (machine_id, end_at, start_at, machine_id, now, end_at, start_at, cart_id, tenant_id, cart_id),
     )
     return cursor.fetchone() is not None
 
 
-def check_machine_slot(cursor, machine_id, start_at, end_at):
-    if machine_slot_taken(cursor, machine_id, start_at, end_at):
+def check_machine_slot(cursor, machine_id, start_at, end_at, now):
+    if machine_slot_taken(cursor, machine_id, start_at, end_at, now):
         raise BookingError("Machine is already booked during this time", 409)
 
 
@@ -307,7 +336,7 @@ def create_booking():
         end_at = booking_end_at(start_at, machine)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine_id])
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
-        check_machine_slot(cursor, machine_id, start_at, end_at)
+        check_machine_slot(cursor, machine_id, start_at, end_at, now)
 
         cursor.execute(
             "INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES (%s, %s, %s, %s)",
@@ -382,26 +411,67 @@ def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at):
     }
 
 
-def read_checkout_selection():
-    data = booking_input()
-    checkout_id = data.get("checkout_id")
-    if not isinstance(checkout_id, str) or CHECKOUT_ID.fullmatch(checkout_id) is None:
-        raise BookingError("checkout_id must be a version 4 UUID", 400)
-    checkout_id = checkout_id.lower()
+def parse_uuid(value, field):
+    if not isinstance(value, str) or CHECKOUT_ID.fullmatch(value) is None:
+        raise BookingError(f"{field} must be a version 4 UUID", 400)
+    return value.lower()
+
+
+def parse_amount(value, field):
+    if not isinstance(value, str) or EXPECTED_TOTAL.fullmatch(value) is None:
+        raise BookingError(f"{field} must be a nonnegative decimal string with at most two places", 400)
+    return Decimal(value)
+
+
+def parse_cart_items(values, *, checkout_snapshot=False):
+    if not isinstance(values, list) or not 1 <= len(values) <= MAX_MACHINES:
+        raise BookingError(f"Select between 1 and {MAX_MACHINES} machines", 400)
+    items = []
+    machine_ids = set()
+    days = set()
+    for value in values:
+        if not isinstance(value, dict):
+            raise BookingError("Each cart item must be an object", 400)
+        machine_id = parse_machine_id(value.get("machine_id"), "machine_id")
+        if machine_id in machine_ids:
+            raise BookingError("Choose each machine only once per checkout", 400)
+        machine_ids.add(machine_id)
+        start_at = parse_start_at(value.get("start_at"))
+        try:
+            days.add(start_at.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date())
+        except OverflowError:
+            raise BookingError("The booking time is outside the supported range", 400) from None
+        item = {"machine_id": machine_id, "start_at": start_at}
+        if checkout_snapshot:
+            if value.get("machine_type") not in ("washer", "dryer"):
+                raise BookingError("machine_type must be washer or dryer", 400)
+            item.update(
+                machine_type=value["machine_type"],
+                end_at=parse_start_at(value.get("end_at"), "end_at"),
+                amount=parse_amount(value.get("amount"), "amount"),
+            )
+        items.append(item)
+    if len(days) > 1:
+        raise BookingError("Choose machine start times on the same day", 400)
+    # New receipts and retries must agree even if the UI has reordered the cart.
+    return sorted(items, key=lambda item: (item["start_at"], item["machine_id"]))
+
+
+def read_checkout_selection(data):
+    if "cart_id" in data or "items" in data:
+        if any(field in data for field in ("machine_id", "dryer_id", "start_at")):
+            raise BookingError("Use either a cart or a single-machine selection", 400)
+        return parse_uuid(data.get("cart_id"), "cart_id"), parse_cart_items(data.get("items"), checkout_snapshot=True)
+
+    # Stored single/paired requests can still be retried, including after a deployment.
     machine_id = parse_machine_id(data.get("machine_id"), "machine_id")
+    items = [{"machine_id": machine_id, "start_at": parse_start_at(data.get("start_at"))}]
     dryer_id = data.get("dryer_id")
-    machine_ids = [machine_id]
     if dryer_id is not None:
-        machine_ids.append(parse_machine_id(dryer_id, "dryer_id"))
+        items.append({"machine_id": parse_machine_id(dryer_id, "dryer_id")})
         if dryer_id == machine_id:
             raise BookingError("dryer_id must identify a different machine", 400)
-
-    start_at = parse_start_at(data.get("start_at"))
-    quoted_total = data.get("expected_total")
-    if not isinstance(quoted_total, str) or EXPECTED_TOTAL.fullmatch(quoted_total) is None:
-        raise BookingError("expected_total must be a nonnegative decimal string with at most two places", 400)
-    expected_total = Decimal(quoted_total)
-    return checkout_id, machine_ids, start_at, expected_total
+    return None, items
 
 
 def require_resident_id(*, expected_id=None):
@@ -420,64 +490,195 @@ def require_resident_id(*, expected_id=None):
     return tenant_id
 
 
+def lock_machines(cursor, items):
+    machine_ids = sorted({item["machine_id"] for item in items})
+    return {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in machine_ids}
+
+
+def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id):
+    machine_ids = [item["machine_id"] for item in items]
+    for machine_id in machine_ids:
+        machine = machines[machine_id]
+        check_machine_building(tenant, machine)
+        if cart_id and machine_out_of_service(machine):
+            label = f"{machine['type'].title()} {machine_id}"
+            raise BookingError(f"{label} is out of service. Pick another machine.", 409, code="slot_unavailable")
+        check_machine_operational(machine)
+    if cart_id is None:
+        check_machine_pair(machine_ids, machines)
+    settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
+    check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(items), exclude_cart=cart_id)
+
+    reservations = []
+    for item in items:
+        machine_id = item["machine_id"]
+        machine = machines[machine_id]
+        # Only legacy add-on dryers omit their start.
+        start_at = item["start_at"] if "start_at" in item else reservations[-1]["end_at"]
+        if start_at <= now:
+            raise BookingError("start_at must be in the future", 400)
+        end_at = booking_end_at(start_at, machine)
+        if machine_slot_taken(cursor, machine_id, start_at, end_at, now, exclude_hold=(tenant_id, cart_id)):
+            label = f"{machine['type'].title()} {machine_id}"
+            raise BookingError(f"{label} is already booked or held at that time.", 409, code="slot_unavailable")
+        reservations.append({
+            "machine_id": machine_id,
+            "machine_type": machine["type"],
+            "start_at": start_at,
+            "end_at": end_at,
+            "amount": machine["cost"],
+        })
+    return reservations
+
+
+def precise_utc_iso(timestamp):
+    return timestamp.isoformat(timespec="microseconds") + "Z"
+
+
+def cart_response(cursor, tenant_id, tenant, cart_id, now):
+    rows = read_holds(cursor, tenant_id, cart_id, now)
+    return {
+        "cart_id": cart_id,
+        "server_time": precise_utc_iso(now),
+        "expires_at": precise_utc_iso(rows[0]["expires_at"]) if rows else None,
+        "remaining_capacity": remaining_capacity(cursor, tenant_id, tenant["booking_capacity"], now),
+        "items": [
+            {
+                "machine_id": row["machine_id"],
+                "machine_type": row["machine_type"],
+                "start_at": utc_iso(row["start_at"]),
+                "end_at": utc_iso(row["end_at"]),
+                "amount": format(row["amount"], ".2f"),
+            }
+            for row in rows
+        ],
+    }
+
+
+def cart_expired():
+    return BookingError("Your hold expired. Check availability again.", 409, code="cart_expired")
+
+
+def cart_changed():
+    return BookingError("Your cart changed. Review the machines and times again.", 409, code="cart_changed")
+
+
+def cart_deadline(previous, expected_deadline, now):
+    # One deadline covers every line. A delayed edit must never create a fresh hold.
+    if not previous:
+        if expected_deadline is not None:
+            raise cart_expired()
+        return now + HOLD_DURATION
+    deadline = previous[0]["expires_at"]
+    if expected_deadline != precise_utc_iso(deadline):
+        raise cart_changed()
+    return deadline
+
+
+def check_cart_snapshot(previous, expected_items):
+    # The deadline stays fixed across edits, so a second tab can still have an
+    # outdated list. Compare the original selections while holding the tenant lock.
+    if expected_items is None:
+        return
+    expected = [] if expected_items == [] else parse_cart_items(expected_items)
+    current = [{"machine_id": row["machine_id"], "start_at": row["start_at"]} for row in previous]
+    if expected != current:
+        raise cart_changed()
+
+
+@resident.route("/cart/<cart_id>", methods=["GET", "PUT", "DELETE"])
+@resident.delete("/cart/<cart_id>/<int:machine_id>")
+def resident_cart(cart_id, machine_id=None):
+    tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
+    cart_id = parse_uuid(cart_id, "cart_id")
+    if machine_id is not None:
+        parse_machine_id(machine_id, "machine_id")
+    has_body = request.method == "PUT" or (request.method == "DELETE" and bool(request.get_data()))
+    data = booking_input() if has_body else {}
+    items = parse_cart_items(data.get("items")) if request.method == "PUT" else []
+
+    with booking_transaction() as cursor:
+        tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
+        now = database_now(cursor)
+        if request.method in ("PUT", "DELETE"):
+            previous = read_holds(cursor, tenant_id, cart_id, now)
+            machines = lock_machines(cursor, previous + items)
+            # A competing checkout could have kept the machine locks until after expiry.
+            now = database_now(cursor)
+            previous = [row for row in previous if row["expires_at"] > now]
+            if request.method == "PUT" or data.get("expires_at") is not None:
+                deadline = cart_deadline(previous, data.get("expires_at"), now)
+            check_cart_snapshot(previous, data.get("expected_items"))
+        if request.method == "PUT":
+            reservations = validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
+            replace_holds(cursor, tenant_id, cart_id, reservations, now, deadline)
+        else:
+            if request.method == "DELETE":
+                remove_holds(cursor, tenant_id, cart_id, machine_id)
+            settle_bookings(cursor, now, tenant_id=tenant_id)
+        return cart_response(cursor, tenant_id, tenant, cart_id, now)
+
+
+def replay_checkout(checkout_id, existing, items, expected_total):
+    if any(booking["booking_status"] == "cancelled" for booking in existing):
+        raise BookingError("This checkout was cancelled", 409, code="checkout_cancelled")
+    if any(booking["payment_id"] is None for booking in existing):
+        raise BookingError("This checkout has an incomplete payment record", 409)
+    # Compare every normalized field reviewed by the resident. Old requests only
+    # supplied a machine ID and the first start time, so compare those fields for them.
+    if (
+        len(existing) != len(items)
+        or any(row[key] != value for row, item in zip(existing, items) for key, value in item.items())
+        or sum(booking["amount"] for booking in existing) != expected_total
+    ):
+        raise BookingError("This checkout ID was already used for a different selection", 409)
+    for booking in existing:
+        del booking["booking_status"]
+    return checkout_receipt(checkout_id, existing)
+
+
 @checkout.post("")
 def create_checkout():
     tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
-    checkout_id, machine_ids, start_at, expected_total = read_checkout_selection()
+    data = booking_input()
+    checkout_id = parse_uuid(data.get("checkout_id"), "checkout_id")
+    expected_total = parse_amount(data.get("expected_total"), "expected_total")
+    cart_id, items = read_checkout_selection(data)
 
     with booking_transaction() as cursor:
-        # Requests from the same resident serialize before checking the checkout ID.
+        # Retry before looking for holds: a successful payment already consumed them.
         tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
         existing = existing_checkout(cursor, tenant_id, checkout_id)
         if existing:
-            if any(booking["booking_status"] == "cancelled" for booking in existing):
-                raise BookingError("This checkout was cancelled", 409, code="checkout_cancelled")
-            if any(booking["payment_id"] is None for booking in existing):
-                raise BookingError("This checkout has an incomplete payment record", 409)
-            if (
-                [booking["machine_id"] for booking in existing] != machine_ids
-                or existing[0]["start_at"] != start_at
-                or sum(booking["amount"] for booking in existing) != expected_total
-            ):
-                raise BookingError("This checkout ID was already used for a different selection", 409)
-            for booking in existing:
-                del booking["booking_status"]
-            return checkout_receipt(checkout_id, existing), 200
+            return replay_checkout(checkout_id, existing, items, expected_total), 200
 
-        # Lock shared machines in ID order, even if the dryer runs after the washer.
-        machines = {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in sorted(machine_ids)}
-        for machine in machines.values():
-            check_machine_building(tenant, machine)
-        check_machine_pair(machine_ids, machines)
-
+        machines = lock_machines(cursor, items)
         now = database_now(cursor)
-        for machine in machines.values():
-            check_machine_operational(machine)
-        if start_at <= now:
-            raise BookingError("start_at must be in the future", 400)
-        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
-        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
+        if cart_id:
+            holds = read_holds(cursor, tenant_id, cart_id, now)
+            if not holds:
+                raise cart_expired()
+            if len(holds) != len(items) or any(
+                hold[key] != item[key]
+                for hold, item in zip(holds, items)
+                for key in ("machine_id", "start_at", "end_at")
+            ):
+                raise cart_changed()
 
-        total = sum(machine["cost"] for machine in machines.values())
-        if total != expected_total:
-            raise BookingError("The total changed. Review the current prices before paying.", 409, code="price_changed")
-
-        reservations = []
-        for machine_id, cycle_start, cycle_end in reservation_intervals(machine_ids, machines, start_at):
-            machine = machines[machine_id]
-            check_machine_slot(cursor, machine_id, cycle_start, cycle_end)
-            reservations.append({
-                "machine_id": machine_id,
-                "machine_type": machine["type"],
-                "start_at": cycle_start,
-                "end_at": cycle_end,
-                "amount": machine["cost"],
-            })
+        reservations = validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
+        if sum(row["amount"] for row in reservations) != expected_total or (
+            cart_id and any(row["amount"] != item["amount"] for row, item in zip(reservations, items))
+        ):
+            raise BookingError("A price changed. Review the current prices before paying.", 409, code="price_changed")
+        if cart_id and reservations != items:
+            raise cart_changed()
 
         paid = [
             record_paid_booking(cursor, tenant_id, checkout_id, reservation, now)
             for reservation in reservations
         ]
+        if cart_id:
+            remove_holds(cursor, tenant_id, cart_id)
     return checkout_receipt(checkout_id, paid), 201
 
 
@@ -538,11 +739,11 @@ def query_machine_id(field, *, optional=False):
     return parse_machine_id(int(values[0]), field)
 
 
-def slot_available(cursor, machine_ids, machines, start_at, now):
+def slot_available(cursor, machine_ids, machines, start_at, now, *, exclude_hold=None):
     if start_at <= now or any(machine_out_of_service(machine) for machine in machines.values()):
         return False
     return not any(
-        machine_slot_taken(cursor, machine_id, cycle_start, cycle_end)
+        machine_slot_taken(cursor, machine_id, cycle_start, cycle_end, now, exclude_hold=exclude_hold)
         for machine_id, cycle_start, cycle_end in reservation_intervals(machine_ids, machines, start_at)
     )
 
@@ -550,6 +751,7 @@ def slot_available(cursor, machine_ids, machines, start_at, now):
 @resident.get("/availability")
 def resident_availability():
     tenant_id = require_resident_id()
+    cart_id = parse_uuid(request.args["cart_id"], "cart_id") if "cart_id" in request.args else None
     machine_id = query_machine_id("machine_id")
     dryer_id = query_machine_id("dryer_id", optional=True)
     machine_ids = [machine_id]
@@ -568,9 +770,14 @@ def resident_availability():
         check_machine_pair(machine_ids, machines)
         now = database_now(cursor)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
-        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids))
+        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids), exclude_cart=cart_id)
         slots = [
-            {"start_at": utc_iso(start_at), "available": slot_available(cursor, machine_ids, machines, start_at, now)}
+            {
+                "start_at": utc_iso(start_at),
+                "available": slot_available(
+                    cursor, machine_ids, machines, start_at, now, exclude_hold=(tenant_id, cart_id)
+                ),
+            }
             for start_at in starts
         ]
     return {"slots": slots}
@@ -698,28 +905,11 @@ def quote_resident_cancellation(booking_id):
 
         percentage = refund_percentage(first_start, now)
 
-        paid_total = Decimal("0.00")
-        refund_total = Decimal("0.00")
-        items = []
-
-        for row in rows:
-            refund = Decimal("0.00")
-
-            if (
-                row["payment_status"] == "paid"
-                and row["amount"] is not None
-            ):
-                paid_total += row["amount"]
-                refund = calculate_refund(
-                    row["amount"], first_start, now
-                )
-
-            refund_total += refund
-
-            items.append({
-                "booking_id": row["booking_id"],
-                "refund_amount": format(refund, ".2f"),
-            })
+        paid_total, refund_total, allocations = checkout_refunds(rows, first_start, now)
+        items = [
+            {"booking_id": key, "refund_amount": format(value, ".2f")}
+            for key, value in allocations.items()
+        ]
 
         return {
             "refund_percent": percentage,
@@ -854,20 +1044,7 @@ def cancel_resident_booking(booking_id):
         
         refund_percent = refund_percentage(first_start, now)
 
-        actual_refund_total = sum(
-            (
-                calculate_refund(
-                    row["amount"], first_start, now
-                )
-                for row in rows
-                if (
-                    row["status"] == "booked"
-                    and row["payment_status"] == "paid"
-                    and row["amount"] is not None
-                )
-            ),
-            Decimal("0.00"),
-        )
+        _, actual_refund_total, allocations = checkout_refunds(rows, first_start, now)
 
         if (
             expected_refund is not None
@@ -884,16 +1061,7 @@ def cancel_resident_booking(booking_id):
             if row["status"] == "cancelled":
                 continue
 
-            # Only money actually paid can be refunded.
-            if (
-                row["payment_status"] == "paid"
-                and row["amount"] is not None
-            ):
-                refund_amount = calculate_refund(
-                    row["amount"], first_start, now
-                )
-            else:
-                refund_amount = Decimal("0.00")
+            refund_amount = allocations[row["booking_id"]]
 
             # Record the cancellation regardless of refund amount.
             cursor.execute(

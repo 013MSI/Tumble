@@ -39,7 +39,7 @@
 }
 
 .current-bookings-retry {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--color-danger);
   border-radius: var(--radius-control);
@@ -58,6 +58,7 @@
 
 .current-booking-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -104,6 +105,11 @@
   width: 100%;
 }
 
+.current-booking-action .current-bookings-message {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
 /* The status badge: grey by default, colored by phase */
 .current-booking-status {
   display: inline-flex;
@@ -146,6 +152,7 @@
 /* Countdown */
 .current-booking-timer {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
