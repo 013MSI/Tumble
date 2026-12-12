@@ -2486,32 +2486,6 @@ a.machines-nav-item:hover {
   font-size: 15px;
 }
 
-.manager-form-panel {
-  padding: 28px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-}
-
-.manager-form-panel h2,
-.manager-setup-panel h2 {
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.manager-form-description {
-  margin-top: 4px;
-  color: var(--color-text-2);
-  font-size: 14px;
-}
-
-.manager-building-form {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  margin-top: 24px;
-}
-
 .manager-form-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2529,65 +2503,6 @@ a.machines-nav-item:hover {
   padding: 12px 16px;
   border-radius: var(--radius-control);
   background: var(--color-surface-2);
-  font-size: 14px;
-}
-
-/* =====================================================================
-   Register building
-   ===================================================================== */
-
-.manager-registration-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
-  gap: 24px;
-  align-items: start;
-  margin-top: 32px;
-}
-
-.manager-setup-panel {
-  padding: 28px;
-  border-radius: var(--radius-panel);
-  background: var(--color-surface-2);
-}
-
-.manager-setup-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  margin-top: 20px;
-}
-
-.manager-setup-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.manager-step-number {
-  flex-shrink: 0;
-  width: 24px;
-  color: var(--color-primary);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 22px;
-}
-
-.manager-setup-step h3 {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 22px;
-}
-
-.manager-setup-step p {
-  margin-top: 2px;
-  color: var(--color-text-2);
-  font-size: 14px;
-}
-
-.manager-page-footnote {
-  margin-top: 24px;
-  color: var(--color-text-2);
   font-size: 14px;
 }
 
@@ -3079,17 +2994,12 @@ a.machines-nav-item:hover {
    ===================================================================== */
 
 @media (max-width: 1100px) {
-  .manager-registration-grid,
   .report-charts {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .report-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .manager-setup-panel {
-    max-width: 640px;
   }
 }
 
@@ -3100,8 +3010,6 @@ a.machines-nav-item:hover {
 }
 
 @media (max-width: 760px) {
-  .manager-form-panel,
-  .manager-setup-panel,
   .manager-machine-dialog {
     padding: 20px;
   }
@@ -3243,119 +3151,3 @@ a.machines-nav-item:hover {
   color: var(--color-danger);
   font-size: 14px;
 }
-
-/* Building list */
-
-.manager-buildings-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 24px;
-  max-width: 760px;
-}
-
-/* Building card */
-
-.manager-building-card {
-  padding: 24px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-}
-
-/* Building information and buttons */
-
-.manager-building-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  min-height: 76px;
-}
-
-.manager-building-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.manager-building-info h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.manager-building-info p {
-  margin: 10px 0 0;
-  color: var(--color-text-2);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-/* Edit and Remove buttons */
-
-.manager-building-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.manager-building-actions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 90px;
-  height: 40px;
-  padding: 0 16px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-body);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-
-/* Same green hover as primary buttons */
-
-.manager-building-actions button:hover {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-on-primary);
-}
-
-.manager-building-actions button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-/* Frontend preview message */
-
-.manager-preview-note {
-  color: var(--color-text-2);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-/* Responsive layout */
-
-@media (max-width: 600px) {
-  .manager-building-summary {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 18px;
-  }
-
-  .manager-building-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-}
-
-

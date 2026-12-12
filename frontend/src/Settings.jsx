@@ -5,7 +5,6 @@ import ManagerLayout from './ManagerLayout'
 import { initials } from './managerData'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { useUser } from './UserContext'
-import RegisterBuilding from './RegisterBuilding'
 import './ManagerPlaces.css'
 
 function AccountForm({ section = 'resident' }) {
@@ -158,7 +157,6 @@ function Settings() {
           <AccountForm section="profile" />
           <AccountForm section="password" />
         </div>
-        <RegisterBuilding embedded />
         <LogoutButton className="manager-secondary-button profile-logout" />
       </ManagerLayout>
     )
