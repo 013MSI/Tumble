@@ -5,13 +5,14 @@ import {
   getResidentHistory,
 } from './api'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
+import { buildingDate, buildingFormat } from './buildingTime'
 import { cycleTime as timeFormat, machineLabel, money as amountFormat } from './cart'
 import { bookingAmount, bookingSections, bookingStatus, outageReason, paymentSections, sameBookingIds } from './historyRecords'
 import MachineIcon from './MachineIcon'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
-const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
-const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const dateFormat = buildingFormat({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+const shortDate = buildingFormat({ month: 'short', day: 'numeric' })
 
 const statusLabels = {
   all: 'All',
@@ -98,7 +99,7 @@ function HistoryAmount({ amountCents, amountLabel }) {
 
 function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }) {
   const single = !showPayments && record.bookings.length === 1
-  const showDate = showPayments || record.date.toDateString() !== record.end.toDateString()
+  const showDate = showPayments || buildingDate(record.date) !== buildingDate(record.end)
 
   return (
     <>
@@ -170,7 +171,7 @@ function HistoryDetails({ record, showPayments, linkedBookingId, now, onCancel }
 
 function HistoryRow({ record, expanded, onToggle, ...details }) {
   const { date, end, status, bookings, key } = record
-  const sameDay = !end || date.toDateString() === end.toDateString()
+  const sameDay = !end || buildingDate(date) === buildingDate(end)
   const time = !end ? timeFormat.format(date) : sameDay
     ? timeFormat.formatRange(date, end)
     : timeFormat.format(date) + ' – ' + timeFormat.format(end)

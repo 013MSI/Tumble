@@ -1,3 +1,4 @@
+import { hoursLabel } from './bookingTimes'
 import { machineLabel } from './cart'
 import MachineIcon from './MachineIcon'
 
@@ -19,6 +20,7 @@ export default function MachineCard({ machine, statusLabel, className = '', chil
         <div><dt>Price per cycle</dt><dd>{'$' + Number(machine.cost).toFixed(2)}</dd></div>
         <div><dt>Cycle length</dt><dd>{machine.duration_min} <span>min</span></dd></div>
       </dl>
+      {hoursLabel(machine) && <p className="machine-hours">Booking hours: {hoursLabel(machine)}</p>}
       {children}
     </article>
   )

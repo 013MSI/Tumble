@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { getResidentHistory } from './api'
 import { subscribeToBookingUpdates } from './bookingUpdates'
+import { buildingFormat } from './buildingTime'
 import { outageReason, receiptDetails } from './historyRecords'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
-const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' })
-const timeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
+const dateFormat = buildingFormat({ dateStyle: 'full' })
+const timeFormat = buildingFormat({ hour: 'numeric', minute: '2-digit' })
 const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const statusLabels = { booked: 'Booked', cancelled: 'Cancelled', completed: 'Completed', forfeited: 'Forfeited' }
 

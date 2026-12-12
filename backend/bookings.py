@@ -1,6 +1,6 @@
 import re
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,8 @@ bookings = Blueprint("bookings", __name__, url_prefix="/api/bookings")
 checkout = Blueprint("checkout", __name__, url_prefix="/api/checkout")
 resident = Blueprint("resident", __name__, url_prefix="/api/resident")
 MYSQL_INT_MAX = 2_147_483_647
-MAX_AVAILABILITY_STARTS = 50
+# Three days of hourly starts, plus the dryer times that follow a cart's washers.
+MAX_AVAILABILITY_STARTS = 100
 START_TIMESTAMP = re.compile(
     r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?"
     r"(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
@@ -136,7 +137,10 @@ def get_booking_tenant(cursor, tenant_id, *, lock=False, missing_status=404):
 
 
 def get_booking_machine(cursor, machine_id, *, lock=False):
-    query = "SELECT building_id, type, duration_min, cost, status FROM machine WHERE machine_id = %s"
+    query = (
+        "SELECT building_id, type, duration_min, cost, status, open_hour, close_hour"
+        " FROM machine WHERE machine_id = %s"
+    )
     cursor.execute(query + (" FOR UPDATE" if lock else ""), (machine_id,))
     machine = cursor.fetchone()
     if machine is None:
@@ -251,6 +255,44 @@ def check_machine_operational(machine):
         raise BookingError(OUT_OF_SERVICE_MESSAGES[machine["status"]], 409)
 
 
+def format_hour(hour):
+    hour %= 24
+    return f"{hour % 12 or 12} {'AM' if hour < 12 else 'PM'}"
+
+
+def machine_hours_label(machine):
+    return f"{format_hour(machine['open_hour'])} to {format_hour(machine['close_hour'])}"
+
+
+def machine_day_bounds(machine, start_at):
+    """Opening and closing times, as naive UTC, on the building-local day of start_at."""
+    local_day = start_at.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date()
+    midnight = datetime.combine(local_day, time())
+
+    def to_utc(hour):
+        local = (midnight + timedelta(hours=hour)).replace(tzinfo=BUILDING_TIMEZONE)
+        return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+    return to_utc(machine["open_hour"]), to_utc(machine["close_hour"])
+
+
+def within_machine_hours(machine, start_at, end_at):
+    if machine["open_hour"] == 0 and machine["close_hour"] == 24:
+        return True  # Open around the clock, so a late cycle may run past midnight.
+    open_at, close_at = machine_day_bounds(machine, start_at)
+    return open_at <= start_at and end_at <= close_at
+
+
+def check_machine_hours(machine, machine_id, start_at, end_at):
+    if not within_machine_hours(machine, start_at, end_at):
+        raise BookingError(
+            f"{machine['type'].title()} {machine_id} can be booked from {machine_hours_label(machine)}, "
+            "and the cycle must finish by closing. Pick another time.",
+            409,
+            code="slot_unavailable",
+        )
+
+
 def check_machine_pair(machine_ids, machines):
     if len(machine_ids) == 2 and [machines[machine_id]["type"] for machine_id in machine_ids] != ["washer", "dryer"]:
         raise BookingError("An add-on dryer requires a washer and a dryer", 400)
@@ -334,6 +376,7 @@ def create_booking():
         if start_at <= now:
             raise BookingError("start_at must be in the future", 400)
         end_at = booking_end_at(start_at, machine)
+        check_machine_hours(machine, machine_id, start_at, end_at)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine_id])
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
         check_machine_slot(cursor, machine_id, start_at, end_at, now)
@@ -518,6 +561,7 @@ def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
         if start_at <= now:
             raise BookingError("start_at must be in the future", 400)
         end_at = booking_end_at(start_at, machine)
+        check_machine_hours(machine, machine_id, start_at, end_at)
         if machine_slot_taken(cursor, machine_id, start_at, end_at, now, exclude_hold=(tenant_id, cart_id)):
             label = f"{machine['type'].title()} {machine_id}"
             raise BookingError(f"{label} is already booked or held at that time.", 409, code="slot_unavailable")
@@ -749,9 +793,12 @@ def query_machine_id(field, *, optional=False):
 def slot_available(cursor, machine_ids, machines, start_at, now, *, exclude_hold=None):
     if start_at <= now or any(machine_out_of_service(machine) for machine in machines.values()):
         return False
+    intervals = list(reservation_intervals(machine_ids, machines, start_at))
+    if not all(within_machine_hours(machines[machine_id], start, end) for machine_id, start, end in intervals):
+        return False
     return not any(
         machine_slot_taken(cursor, machine_id, cycle_start, cycle_end, now, exclude_hold=exclude_hold)
-        for machine_id, cycle_start, cycle_end in reservation_intervals(machine_ids, machines, start_at)
+        for machine_id, cycle_start, cycle_end in intervals
     )
 
 

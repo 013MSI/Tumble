@@ -5,6 +5,7 @@ import MachineCard from './MachineCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import laundryRoom from './assets/laundry-room.webp'
 import residentAtWasher from './assets/resident-at-washer.webp'
+import { buildingFormat } from './buildingTime'
 
 const statusLabels = {
   available: 'Ready',
@@ -14,7 +15,7 @@ const statusLabels = {
 }
 const outOfService = new Set(['maintenance', 'out_of_order'])
 
-const reservationTime = new Intl.DateTimeFormat('en-US', {
+const reservationTime = buildingFormat({
   month: 'short',
   day: 'numeric',
   hour: 'numeric',

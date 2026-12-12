@@ -100,6 +100,10 @@ def test_database():
       (3, 1, 'dryer', 2.00, 45, 'available'),
       (4, 1, 'dryer', 2.00, 45, 'out_of_order'),
       (5, 2, 'washer', 3.00, 30, 'available');
+
+    -- Open around the clock so tests can book at any time of day. Hours tests set their own.
+    ALTER TABLE machine ALTER open_hour SET DEFAULT 0, ALTER close_hour SET DEFAULT 24;
+    UPDATE machine SET open_hour = 0, close_hour = 24;
     """
 
     with mysql.connector.connect(**settings) as admin, admin.cursor() as cursor:
@@ -1401,7 +1405,7 @@ def machine_manager(database):
     )
     manager_id = database.lastrowid
     database.execute("INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)", (manager_id,))
-    database.execute("SELECT machine_id, type, cost, duration_min, status FROM machine")
+    database.execute("SELECT machine_id, type, cost, duration_min, status, open_hour, close_hour FROM machine")
     original = database.fetchall()
     try:
         yield signed_in_client(role="manager", account_id=manager_id)
@@ -1410,8 +1414,15 @@ def machine_manager(database):
         database.execute("DELETE FROM machine WHERE machine_id > 5")
         for machine in original:
             database.execute(
-                "UPDATE machine SET type = %s, cost = %s, duration_min = %s, status = %s WHERE machine_id = %s",
-                (machine["type"], machine["cost"], machine["duration_min"], machine["status"], machine["machine_id"]),
+                """
+                UPDATE machine SET type = %s, cost = %s, duration_min = %s, status = %s,
+                                   open_hour = %s, close_hour = %s
+                WHERE machine_id = %s
+                """,
+                (
+                    machine["type"], machine["cost"], machine["duration_min"], machine["status"],
+                    machine["open_hour"], machine["close_hour"], machine["machine_id"],
+                ),
             )
         database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
 
@@ -1433,6 +1444,7 @@ def test_manager_adds_edits_and_removes_a_machine(database, machine_manager):
     assert added.json == {
         "machine_id": machine_id, "building_id": 1, "type": "dryer",
         "cost": "3.25", "duration_min": 50, "status": "available",
+        "open_hour": 7, "close_hour": 22,
     }
 
     edited = machine_manager.patch(f"/api/manager/machines/{machine_id}", json={"cost": 4, "status": "maintenance"})

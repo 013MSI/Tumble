@@ -1210,6 +1210,12 @@ a.machines-nav-item:hover {
   margin-top: 8px;
 }
 
+.machine-hours {
+  margin: 10px 0 0;
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
 .machine-details time {
   color: var(--color-text);
   font-weight: 500;

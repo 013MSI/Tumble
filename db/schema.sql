@@ -50,13 +50,18 @@ CREATE TABLE machine (
   cost          DECIMAL(6,2) NOT NULL,
   duration_min  INT NOT NULL,
   status        VARCHAR(16) NOT NULL DEFAULT 'available',
+  -- Booking hours in the building's local time. A cycle starts at or after
+  -- open_hour and finishes by close_hour.
+  open_hour     TINYINT NOT NULL DEFAULT 7,
+  close_hour    TINYINT NOT NULL DEFAULT 22,
   CONSTRAINT fk_machine_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE,
   CONSTRAINT chk_machine_cost CHECK (cost >= 0),
   CONSTRAINT chk_machine_duration CHECK (duration_min > 0),
   CONSTRAINT chk_machine_type CHECK (type IN ('washer', 'dryer')),
   -- Set by the manager. "In use" is worked out from bookings, not stored.
-  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order'))
+  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order')),
+  CONSTRAINT chk_machine_hours CHECK (open_hour >= 0 AND open_hour < close_hour AND close_hour <= 24)
 );
 
 -- Temporary cart reservations only block their machines until they expire.

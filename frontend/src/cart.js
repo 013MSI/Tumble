@@ -1,12 +1,12 @@
 import { createContext, useContext } from 'react'
+import { buildingDate, buildingFormat } from './buildingTime.js'
 
 export const CartContext = createContext(null)
 export const cartLimit = 5
 export const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-export const cycleTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
-export const cartDate = new Intl.DateTimeFormat('en-US', {
-  weekday: 'long', month: 'long', day: 'numeric',
-})
+// Booking times read in building time, like the hours managers set.
+export const cycleTime = buildingFormat({ hour: 'numeric', minute: '2-digit' })
+export const cartDate = buildingFormat({ weekday: 'long', month: 'long', day: 'numeric' })
 
 export function useCart() {
   return useContext(CartContext)
@@ -40,10 +40,9 @@ export function cartTotal(items) {
   return (cents / 100).toFixed(2)
 }
 
+// The building's calendar date for a booking timestamp, as YYYY-MM-DD.
 export function localDate(timestamp) {
-  const date = new Date(timestamp)
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-')
+  return buildingDate(timestamp)
 }
 
 export function dryerStarts(items) {
