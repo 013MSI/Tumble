@@ -9,6 +9,7 @@ import { useUser } from './UserContext'
 import './ManagerLayout.css'
 
 const navItems = [
+  { section: 'Overview', href: '/manager/overview', icon: 'home' },
   { section: 'Machines', href: '/manager/machines', icon: 'machines' },
   { section: 'Buildings', href: '/manager/buildings', icon: 'building' },
   { section: 'Reports', href: '/manager/reports', icon: 'reports' },
@@ -17,7 +18,7 @@ const navItems = [
 
 function Brand() {
   return (
-    <a className="brand manager-brand" href="/manager/machines">
+    <a className="brand manager-brand" href="/manager/overview">
       <img src="/favicon.svg" width="34" height="34" alt="" /> Tumble
     </a>
   )
@@ -72,7 +73,7 @@ function BuildingSwitcher() {
 
 function ManagerLayout({ section, actions, children }) {
   const { user, setUser } = useUser()
-  const switchable = section === 'Machines'
+  const switchable = section === 'Overview' || section === 'Machines'
 
   // The server stores the active building on the account. A change in a
   // second tab must also dismiss editors for the previous building here.

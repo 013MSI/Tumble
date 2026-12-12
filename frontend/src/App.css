@@ -1981,7 +1981,8 @@ a.machines-nav-item:hover {
   font-weight: 600;
 }
 
-.history-icons .machine-icon {
+.history-icons .machine-icon,
+.room-reservation .machine-icon {
   width: 34px;
   height: 34px;
   padding: 3px;
@@ -2125,7 +2126,8 @@ a.machines-nav-item:hover {
     font-size: 14px;
   }
 
-  .history-icons .machine-icon {
+  .history-icons .machine-icon,
+  .room-reservation .machine-icon {
     width: 27px;
     height: 27px;
     padding: 2px;

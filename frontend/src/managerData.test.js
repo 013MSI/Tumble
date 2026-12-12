@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { initials, reportPeriod, reservationTime } from './managerData.js'
+import { initials, reportPeriod, reservationTime, roomSummary } from './managerData.js'
+
+test('the first machine and a healthy room each lead to the appropriate action', () => {
+  assert.equal(roomSummary([]).query, '?add=1')
+  const active = roomSummary([{ status: 'available' }, { status: 'in_use' }])
+  assert.equal(active.query, '')
+  assert.equal(active.action, 'View machines')
+})
+
+test('the dashboard targets one offline machine or filters both kinds of outage', () => {
+  const dryer = { machine_id: 25, type: 'dryer', status: 'out_of_order' }
+  const washer = { machine_id: 3, type: 'washer', status: 'maintenance' }
+  const active = { status: 'in_use' }
+  const single = roomSummary([dryer, active])
+  assert.equal(single.action, 'Manage Dryer 25')
+  assert.equal(single.query, '?machine=25')
+  assert.equal(roomSummary([washer]).detail, 'Washer 3 is under maintenance.')
+  const both = roomSummary([dryer, active, washer])
+  assert.equal(both.query, '?status=offline')
+  assert.equal(both.detail, '1 under maintenance · 1 unavailable')
+})
 
 test('report windows include the end date across a year boundary and leap day', () => {
   assert.deepEqual(reportPeriod(7, '2026-01-03'), { startDate: '2025-12-28', endDate: '2026-01-03' })

@@ -14,6 +14,7 @@ import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
 import Reports from './Reports'
+import Overview from './Overview'
 
 // Pages for people who are not logged in.
 const publicPages = {
@@ -31,6 +32,7 @@ const residentPages = {
 }
 
 const managerPages = {
+  '/manager/overview': Overview,
   '/manager/buildings': Buildings,
   '/manager/machines': ManageMachines,
   '/manager/reports': Reports,

@@ -70,7 +70,7 @@ export async function updateMe(changes) {
 }
 
 export function homePathFor(user) {
-  return user.role === 'manager' ? '/manager/machines' : '/machines'
+  return user.role === 'manager' ? '/manager/overview' : '/machines'
 }
 
 export function settingsPathFor(user) {
