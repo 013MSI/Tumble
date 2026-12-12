@@ -110,10 +110,6 @@ async function saveEdit(event) {
 
   return (
     <ManagerLayout section="Buildings">
-      <section className="manager-page-heading">
-        <h1>Buildings</h1>
-      </section>
-
       <section className="manager-buildings-list">
         {loading && <p>Loading buildings...</p>}
 

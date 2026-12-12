@@ -1,0 +1,69 @@
+.profile-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: var(--mgr-gap);
+}
+
+.profile-summary strong {
+  font: 700 20px/1.2 var(--font-heading);
+  letter-spacing: -0.04em;
+}
+
+.profile-summary p {
+  margin-top: 4px;
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+.profile-form small {
+  color: var(--mgr-muted);
+  font-size: 14px;
+}
+
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.profile-summary > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--color-blue);
+  color: var(--color-primary);
+  font: 700 18px var(--font-heading);
+}
+
+.profile-forms {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  align-items: start;
+}
+
+.profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.profile-form .manager-primary-button {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+@media (min-width: 900px) {
+  .manager-shell .profile-logout {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .profile-form .manager-primary-button {
+    width: 100%;
+  }
+}

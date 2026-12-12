@@ -245,7 +245,6 @@ function Reports() {
     <ManagerLayout section="Reports">
       <div className="manager-reports-heading">
         <section className="manager-page-heading">
-          <h1>Reports</h1>
           {report && <p>{scopeLabel} · Usage and revenue</p>}
         </section>
 

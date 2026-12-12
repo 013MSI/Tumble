@@ -194,7 +194,6 @@ function MachineInventory({ buildingName }) {
     <ManagerLayout section="Machines">
       <div className="manager-machines-heading">
         <section className="manager-page-heading">
-          <h1>Manage machines</h1>
           <p>{buildingName}</p>
           {!catalog && !loadError && <p role="status">Loading machines…</p>}
         </section>
