@@ -76,7 +76,7 @@ export default function AssistantWidget({ introTitle }) {
   const launcher = useRef(null)
 
   useLayoutEffect(() => {
-    // Play on page entry, without replaying when a resident closes the chat.
+    // Only check for a refresh on entry, never when the chat closes.
     if (introTitle?.current && !saved.open) {
       return startWasherIntro(introTitle.current, launcher.current)
     }

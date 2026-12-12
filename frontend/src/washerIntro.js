@@ -110,6 +110,10 @@ function animateIntro(title, button, animations) {
 }
 
 export function startWasherIntro(title, button) {
+  // A normal page visit, history traversal or restored discarded tab isn't a refresh.
+  const navigation = performance.getEntriesByType('navigation')[0]
+  if (navigation?.type !== 'reload' || document.wasDiscarded) return
+
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   if (motion.matches || document.hidden || !button.animate) return
 
