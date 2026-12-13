@@ -10,25 +10,31 @@ or claimed, so no background worker is needed. The module is self-contained — 
 the booking table to find freed slots and never modifies bookings.py.
 """
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from flask import Blueprint, g, request
 from mysql.connector import Error as MySQLError
 
 if __package__:
+    from .assistant import candidate_starts
     from .bookings import (
-        MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        check_machine_operational, check_machine_slot, database_now, get_booking_machine,
-        get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
+        BUILDING_TIMEZONE, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
+        booking_transaction, check_capacity, check_machine_operational, check_machine_slot,
+        database_now, get_booking_machine, get_booking_tenant, require_resident_id,
+        settle_bookings, utc_iso,
     )
     from .notifications import create_notification, machine_label
+    from .routes import MACHINE_COLUMNS, count_building_open_slots
 else:
+    from assistant import candidate_starts
     from bookings import (
-        MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        check_machine_operational, check_machine_slot, database_now, get_booking_machine,
-        get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
+        BUILDING_TIMEZONE, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
+        booking_transaction, check_capacity, check_machine_operational, check_machine_slot,
+        database_now, get_booking_machine, get_booking_tenant, require_resident_id,
+        settle_bookings, utc_iso,
     )
     from notifications import create_notification, machine_label
+    from routes import MACHINE_COLUMNS, count_building_open_slots
 
 waitlist = Blueprint("waitlist", __name__, url_prefix="/api/resident/waitlist")
 waitlist.register_error_handler(BookingError, booking_error)
@@ -37,6 +43,9 @@ waitlist.register_error_handler(MySQLError, booking_database_error)
 # How long the front of the line has to claim an offered slot.
 CLAIM_WINDOW = timedelta(minutes=10)
 MACHINE_TYPES = ("washer", "dryer")
+# "Fully booked" uses the same window as the machines page's open-slot counts:
+# every hourly start over the next three building days, from tomorrow.
+FULLY_BOOKED_DAYS = 3
 
 
 @waitlist.after_request
@@ -160,6 +169,25 @@ def promote_waitlist(cursor, now):
         )
 
 
+def type_fully_booked(cursor, building_id, machine_type, now):
+    """True when no working machine of this type has an open slot in the booking window.
+
+    Raises when the building has no machines of this type at all.
+    """
+    cursor.execute(
+        f"SELECT {MACHINE_COLUMNS} FROM machine WHERE building_id = %s AND type = %s",
+        (building_id, machine_type),
+    )
+    machines = cursor.fetchall()
+    if not machines:
+        raise BookingError(f"This building has no {machine_type}s", 409, code="no_machines")
+    today = now.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date()
+    days = [today + timedelta(days=offset) for offset in range(1, FULLY_BOOKED_DAYS + 1)]
+    starts = candidate_starts(days, 0, 24, now)
+    open_slots = count_building_open_slots(cursor, building_id, machines, starts, now)
+    return not any(open_slots.values())
+
+
 def entry_view(row, now):
     offer = None
     if row["status"] == "offered" and row["offer_expires_at"] is not None:
@@ -238,6 +266,12 @@ def join_waitlist():
         if cursor.fetchone() is not None:
             raise BookingError("You are already on this waitlist", 409, code="already_waiting")
 
+        if not type_fully_booked(cursor, building_id, machine_type, now):
+            raise BookingError(
+                f"A {machine_type} still has open times. Book one instead of joining the waitlist.",
+                409, code="machines_available",
+            )
+
         cursor.execute(
             """
             INSERT INTO waitlist_entry (tenant_id, building_id, machine_type, status, joined_at)
@@ -308,7 +342,9 @@ def claim_offer(waitlist_id):
         if machine["building_id"] != tenant["building_id"]:
             raise BookingError("Machine belongs to another building", 403)
         check_machine_operational(machine)
-        settle_bookings(cursor, now, machine_ids=[machine_id])
+        settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine_id])
+        # A waitlist claim is a booking like any other, so it counts toward the limit.
+        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
         # Make sure the freed slot is still free before taking it.
         check_machine_slot(cursor, machine_id, start_at, end_at, now)
 

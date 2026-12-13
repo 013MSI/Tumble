@@ -153,8 +153,13 @@ def list_notifications():
             (tenant_id,),
         )
         rows = cursor.fetchall()
+        # Count every unread row, not just the 50 most recent ones listed above.
+        cursor.execute(
+            "SELECT COUNT(*) AS unread FROM notification WHERE tenant_id = %s AND read_at IS NULL",
+            (tenant_id,),
+        )
+        unread = cursor.fetchone()["unread"]
     items = [notification_view(row) for row in rows]
-    unread = sum(1 for row in rows if row["read_at"] is None)
     return {"notifications": items, "unread_count": unread}
 
 

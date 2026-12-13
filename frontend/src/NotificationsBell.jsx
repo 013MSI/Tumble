@@ -14,20 +14,24 @@ export default function NotificationsBell() {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
-  async function load() {
-    try {
-      const data = await getNotifications()
-      setItems(data.notifications)
-      setUnread(data.unread_count)
-    } catch {
-      // Ignore transient load errors; the next poll retries.
-    }
-  }
-
   useEffect(() => {
-    load()
+    let active = true
+    async function load() {
+      try {
+        const data = await getNotifications()
+        if (!active) return
+        setItems(data.notifications)
+        setUnread(data.unread_count)
+      } catch {
+        // Ignore transient load errors; the next poll retries.
+      }
+    }
+    void load()
     const timer = setInterval(load, POLL_MS)
-    return () => clearInterval(timer)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
   }, [])
 
   // Close the dropdown when clicking elsewhere.

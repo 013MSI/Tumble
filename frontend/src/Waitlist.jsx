@@ -19,20 +19,40 @@ export default function Waitlist() {
   const [error, setError] = useState('')
   const [now, setNow] = useState(() => Date.now())
 
+  function applyWaitlist(data) {
+    setEntries(data.entries)
+    setError('')
+  }
+
+  function waitlistError(failure) {
+    setError(failure.message || 'Could not load the waitlist.')
+  }
+
+  // Used after the resident acts, so the panel shows the result before the buttons re-enable.
   async function load() {
     try {
-      const data = await getWaitlist()
-      setEntries(data.entries)
-      setError('')
+      applyWaitlist(await getWaitlist())
     } catch (failure) {
-      setError(failure.message || 'Could not load the waitlist.')
+      waitlistError(failure)
     }
   }
 
   useEffect(() => {
-    load()
-    const timer = setInterval(load, POLL_MS)
-    return () => clearInterval(timer)
+    let active = true
+    async function refresh() {
+      try {
+        const data = await getWaitlist()
+        if (active) applyWaitlist(data)
+      } catch (failure) {
+        if (active) waitlistError(failure)
+      }
+    }
+    void refresh()
+    const timer = setInterval(refresh, POLL_MS)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
   }, [])
 
   // Tick every second so the claim countdown moves without a refresh.
