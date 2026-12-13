@@ -1,4 +1,5 @@
 import { buildingFormat } from './buildingTime.js'
+import { money } from './cart.js'
 
 const monthFormat = buildingFormat({ month: 'long', year: 'numeric' })
 
@@ -77,6 +78,18 @@ export function outageReason(booking) {
 export function sameBookingIds(bookings, quoted) {
   const ids = new Set(quoted.map(booking => booking.booking_id))
   return quoted.length === bookings.length && bookings.every(booking => ids.has(booking.booking_id))
+}
+
+export function cancellationLabel(count) {
+  return count === 1 ? 'Cancel booking' : `Cancel all ${count} bookings`
+}
+
+// What a resident is told once their bookings are cancelled.
+export function cancellationMessage(bookings, pointsReturned) {
+  const refundCents = bookings.reduce((sum, booking) => sum + cents(booking.cancellation?.refund_amount ?? 0), 0)
+  return (bookings.length === 1 ? 'Booking cancelled.' : `${bookings.length} bookings cancelled.`)
+    + (refundCents > 0 ? ` ${money.format(refundCents / 100)} simulated refund recorded.` : ' No refund issued.')
+    + (pointsReturned > 0 ? ` ${pointsReturned.toLocaleString()} points returned.` : '')
 }
 
 export function receiptDetails(receipt, history) {

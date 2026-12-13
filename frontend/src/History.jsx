@@ -1,19 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  cancelResidentBooking,
-  getCancellationQuote,
-  getResidentHistory,
-} from './api'
-import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
+import { getResidentHistory } from './api'
+import { subscribeToBookingUpdates } from './bookingUpdates'
 import { buildingDate, buildingFormat } from './buildingTime'
 import { cycleTime as timeFormat, machineLabel, money as amountFormat } from './cart'
+import CancelBookingDialog from './CancelBookingDialog'
 import {
-  bookingAmount, bookingFilters, bookingSections, bookingStatus, outageReason, paymentFilters, sameBookingIds,
+  bookingAmount, bookingFilters, bookingSections, bookingStatus, cancellationLabel, outageReason, paymentFilters,
 } from './historyRecords'
 import MachineIcon from './MachineIcon'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
-const dateFormat = buildingFormat({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
 const shortDate = buildingFormat({ month: 'short', day: 'numeric' })
 
 const statusLabels = {
@@ -28,10 +24,6 @@ const statusLabels = {
   pending: 'Pending',
   refunded: 'Refunded',
   no_refund: 'No refund',
-}
-
-function cancellationLabel(count) {
-  return count === 1 ? 'Cancel booking' : `Cancel all ${count} bookings`
 }
 
 // One dropdown for both kinds of filter: what happened to the booking, and
@@ -234,242 +226,6 @@ function HistoryRecords({ sections, linkedBookingId, now, onCancel }) {
   ))
 }
 
-function CancelBookingDialog({ bookings, scope, partOfCheckout, changed, onConfirm, onClose }) {
-  const dialog = useRef(null)
-  const heading = useRef(null)
-  const inFlight = useRef(false)
-
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState('')
-  const [quoteAttempt, setQuoteAttempt] = useState(0)
-  const [quoteState, setQuoteState] = useState({
-    status: 'loading',
-    data: null,
-    error: '',
-  })
-
-  const bookingId = bookings[0].booking_id
-  const multiple = bookings.length > 1
-  const quote = quoteState.data
-
-  useEffect(() => {
-    const element = dialog.current
-
-    if (element && !element.open) {
-      element.showModal()
-      // Start at the list of machines even when the actions are below the fold.
-      heading.current?.focus()
-    }
-  }, [])
-
-  useEffect(() => {
-    if (changed && !submitting) dialog.current?.close('changed')
-  }, [changed, submitting])
-
-  useEffect(() => {
-    let active = true
-
-    getCancellationQuote(bookingId, scope)
-      .then((data) => {
-        if (active) {
-          if (!sameBookingIds(bookings, data.bookings)) {
-            dialog.current?.close('changed')
-            return
-          }
-          setQuoteState({
-            status: 'ready',
-            data,
-            error: '',
-          })
-        }
-      })
-      .catch((requestError) => {
-        if (active) {
-          if (requestError.code === 'booking_not_cancellable') {
-            dialog.current?.close('changed')
-            return
-          }
-          setQuoteState({
-            status: 'error',
-            data: null,
-            error: requestError.message || 'Could not load refund quote.',
-          })
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [bookingId, bookings, scope, quoteAttempt])
-
-  function refreshQuote() {
-    setQuoteState({
-      status: 'loading',
-      data: null,
-      error: '',
-    })
-    setQuoteAttempt((attempt) => attempt + 1)
-  }
-
-  async function confirm(event) {
-    event.preventDefault()
-
-    if (inFlight.current || !quote || changed) return
-
-    inFlight.current = true
-    setSubmitting(true)
-    setError('')
-
-    try {
-      await onConfirm(
-        bookingId, quote.refund_total, quote.bookings.map(item => item.booking_id),
-        quote.points_refund_total, scope,
-      )
-      dialog.current?.close()
-    } catch (requestError) {
-      if (requestError.code === 'booking_not_cancellable') {
-        dialog.current?.close('changed')
-      } else if (requestError.code === 'refund_quote_changed') {
-        setError(
-          'Your booking or refund changed. Review the updated quote before confirming.'
-        )
-        refreshQuote()
-      } else {
-        setError(
-          requestError.message || 'Could not cancel your booking.'
-        )
-      }
-    } finally {
-      inFlight.current = false
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialog}
-      className="logout-dialog booking-cancel-dialog"
-      aria-labelledby="booking-cancel-heading"
-      aria-describedby="booking-cancel-description"
-      onClose={event => onClose(event.currentTarget.returnValue === 'changed')}
-      onCancel={(event) => {
-        if (inFlight.current) event.preventDefault()
-      }}
-    >
-      <form onSubmit={confirm} aria-busy={submitting}>
-        <h2 id="booking-cancel-heading" ref={heading} tabIndex={-1}>
-          {scope === 'booking' ? 'Cancel ' + machineLabel(bookings[0]) : cancellationLabel(bookings.length)}?
-        </h2>
-
-        <p id="booking-cancel-description">
-          {multiple
-            ? 'Cancelling this checkout releases every time slot listed below.'
-            : partOfCheckout
-              ? 'Only this machine is cancelled. The rest of your checkout stays booked.'
-              : 'This reservation will be cancelled and its time slot released.'}
-        </p>
-
-        <ul className="booking-cancel-items">
-          {bookings.map((booking) => {
-            const start = new Date(booking.start_at)
-            const end = new Date(booking.end_at)
-
-            return (
-              <li key={booking.booking_id}>
-                <strong>{machineLabel(booking)}</strong>
-                <span>
-                  {dateFormat.format(start)}
-                  {' · '}
-                  {timeFormat.formatRange(start, end)}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-
-        {quoteState.status === 'loading' && (
-          <p className="booking-cancel-note" role="status">
-            Calculating your refund…
-          </p>
-        )}
-
-        {quoteState.status === 'error' && (
-          <div className="booking-quote-error" role="alert">
-            <p>{quoteState.error}</p>
-            <button
-              type="button"
-              className="manager-secondary-button"
-              onClick={refreshQuote}
-            >
-              Try again
-            </button>
-          </div>
-        )}
-
-        {quoteState.status === 'ready' && quote && (
-          <>
-            <div className="booking-cancel-breakdown">
-              <div>
-                <span>Amount paid</span>
-                <strong>
-                  {amountFormat.format(Number(quote.paid_total))}
-                </strong>
-              </div>
-
-              <div>
-                <span>Refund rate</span>
-                <strong>{quote.refund_percent}%</strong>
-              </div>
-
-              <div className="booking-cancel-total">
-                <span>Cash refund</span>
-                <strong>
-                  {amountFormat.format(Number(quote.refund_total))}
-                </strong>
-              </div>
-              <div className="booking-cancel-total">
-                <span>Points returned</span>
-                <strong>{quote.points_refund_total.toLocaleString()} points</strong>
-              </div>
-            </div>
-
-            <p className="booking-cancel-note">
-              {Number(quote.refund_total) === 0 && quote.points_refund_total === 0
-                ? 'No cash or points refund applies to this cancellation.'
-                : 'The cash and points refunds above will be recorded with your cancellation.'}
-            </p>
-          </>
-        )}
-
-        {error && (
-          <p className="booking-cancel-refund logout-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="logout-actions">
-          <button
-            type="button"
-            className="manager-secondary-button"
-            onClick={() => dialog.current?.close()}
-            disabled={submitting}
-          >
-            {multiple ? 'Keep all bookings' : 'Keep booking'}
-          </button>
-
-          <button
-            type="submit"
-            className="manager-primary-button"
-            disabled={submitting || changed || quoteState.status !== 'ready'}
-          >
-            {submitting ? 'Cancelling…' : 'Confirm cancellation'}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  )
-}
-
 function mergeHistory(current, updates) {
   const byId = new Map(current.map((booking) => [booking.booking_id, booking]))
   for (const booking of updates) byId.set(booking.booking_id, booking)
@@ -549,43 +305,12 @@ function History() {
     cancellationTrigger.current?.focus()
   }
 
-  async function confirmCancellation(
-    bookingId, expectedRefundTotal, expectedBookingIds, expectedPointsRefundTotal, scope,
-  ) {
-    const { bookings: updated } = await cancelResidentBooking(
-      bookingId,
-      expectedRefundTotal,
-      expectedBookingIds,
-      expectedPointsRefundTotal,
-      scope
-    )
-
+  function finishCancellation(updated, message) {
     historyRequestId.current += 1
-
     setHistory((previous) => ({
       bookings: mergeHistory(previous?.bookings ?? [], updated),
     }))
-
-    const refundCents = updated.reduce(
-      (total, booking) =>
-        total +
-        Math.round(Number(booking.cancellation?.refund_amount ?? 0) * 100),
-      0
-    )
-
-    const cancelled = updated.length === 1
-      ? 'Booking cancelled.'
-      : `${updated.length} bookings cancelled.`
-
-    const refundMessage = refundCents > 0
-      ? ` ${amountFormat.format(refundCents / 100)} simulated refund recorded.`
-      : ' No refund issued.'
-
-    const pointsMessage = expectedPointsRefundTotal > 0
-      ? ` ${expectedPointsRefundTotal.toLocaleString()} points returned.`
-      : ''
-    setCancellationNotice(cancelled + refundMessage + pointsMessage)
-    notifyBookingUpdate()
+    setCancellationNotice(message)
   }
 
   const bookings = history?.bookings ?? []
@@ -661,14 +386,14 @@ function History() {
         <CancelBookingDialog
           bookings={cancellation.bookings}
           scope={cancellation.scope}
-          partOfCheckout={cancellation.scope === 'booking' && bookings.some(row =>
+          keepNote={cancellation.scope === 'booking' && bookings.some(row =>
             row.checkout_id && row.checkout_id === cancellation.bookings[0].checkout_id &&
             row.booking_id !== cancellation.bookings[0].booking_id
-          )}
+          ) && 'Only this machine is cancelled. The rest of your checkout stays booked.'}
           changed={cancellation.bookings.some(item => !bookings.some(row =>
             row.booking_id === item.booking_id && row.status === 'booked'
           ))}
-          onConfirm={confirmCancellation}
+          onCancelled={finishCancellation}
           onClose={closeCancellation}
         />
       )}

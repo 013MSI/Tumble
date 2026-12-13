@@ -92,6 +92,37 @@
   font-size: 13px;
 }
 
+.current-bookings-notice {
+  margin-bottom: 12px;
+}
+
+.current-booking-upcoming {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px -10px -8px 0;
+}
+
+.current-booking-upcoming .current-booking-note {
+  margin-top: 0;
+}
+
+.current-booking-cancel {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-danger);
+  font: 600 13px var(--font-body);
+  cursor: pointer;
+}
+
+.current-booking-cancel:hover {
+  background: var(--color-danger-bg);
+}
+
 .current-booking-action {
   display: flex;
   flex-direction: column;
