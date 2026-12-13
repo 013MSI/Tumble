@@ -1,29 +1,69 @@
 import { useEffect, useRef, useState } from 'react'
+import { buildingFormat } from './buildingTime'
+import ManagerIcon from './ManagerIcon'
+import { notificationLink } from './notificationLink'
 import { getNotifications, markAllNotificationsRead } from './residentExtras'
 import './residentExtras.css'
 
-// Bell in the resident header (#65). Polls for notifications, shows an unread badge,
-// and opens a dropdown of recent alerts. Opening it marks everything read.
 const POLL_MS = 20000
+const date = buildingFormat({ month: 'short', day: 'numeric' })
+const time = buildingFormat({ hour: 'numeric', minute: '2-digit' })
 
-const notifyTime = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+function NotificationItem({ item, onFollow }) {
+  const href = notificationLink(item)
+  const created = new Date(item.created_at)
+  const message = (
+    <span>
+      {item.body}
+      <time dateTime={item.created_at}>{date.format(created)} · {time.format(created)}</time>
+    </span>
+  )
+  return (
+    <li className={item.read_at ? 'notif-item' : 'notif-item unread'}>
+      {href ? (
+        <a href={href} onClick={onFollow}>
+          {message}
+          <ManagerIcon name="chevron-right" size={16} />
+        </a>
+      ) : message}
+    </li>
+  )
+}
 
 export default function NotificationsBell() {
-  const [items, setItems] = useState([])
+  const [items, setItems] = useState(null)
   const [unread, setUnread] = useState(0)
   const [open, setOpen] = useState(false)
+  const [failed, setFailed] = useState(false)
   const ref = useRef(null)
+  const button = useRef(null)
 
+  // Refresh when opened so a cancelled booking or expired offer disappears
+  // before the next scheduled poll. Ignore responses from a previous opening.
   useEffect(() => {
     let active = true
+    let loading = false
     async function load() {
+      if (loading) return
+      loading = true
       try {
         const data = await getNotifications()
         if (!active) return
         setItems(data.notifications)
         setUnread(data.unread_count)
+        setFailed(false)
+        if (open && data.unread_count > 0) {
+          try {
+            await markAllNotificationsRead()
+            if (active) setUnread(0)
+          } catch {
+            // Leave the badge in place and retry on the next poll.
+          }
+        }
       } catch {
-        // Ignore transient load errors; the next poll retries.
+        if (active) setFailed(true)
+      } finally {
+        loading = false
       }
     }
     void load()
@@ -32,40 +72,39 @@ export default function NotificationsBell() {
       active = false
       clearInterval(timer)
     }
-  }, [])
-
-  // Close the dropdown when clicking elsewhere.
-  useEffect(() => {
-    if (!open) return undefined
-    function onPointerDown(event) {
-      if (ref.current && !ref.current.contains(event.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
   }, [open])
 
-  async function toggle() {
-    const next = !open
-    setOpen(next)
-    if (next && unread > 0) {
-      try {
-        await markAllNotificationsRead()
-        setUnread(0)
-        setItems((current) => current.map((item) => ({ ...item, read_at: item.read_at || 'now' })))
-      } catch {
-        // Leave them unread; opening again retries.
+  useEffect(() => {
+    if (!open) return
+    function closeOutside(event) {
+      if (!ref.current?.contains(event.target)) setOpen(false)
+    }
+    function escape(event) {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        button.current?.focus()
       }
     }
-  }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
 
   return (
     <div className="notif" ref={ref}>
       <button
         type="button"
+        ref={button}
         className="notif-bell"
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}
-        onClick={toggle}
+        aria-controls={open ? 'notif-panel' : undefined}
+        onClick={() => setOpen(!open)}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -75,21 +114,20 @@ export default function NotificationsBell() {
         {unread > 0 && <span className="notif-badge" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (
-        <div className="notif-panel" role="menu">
-          <div className="notif-head">Notifications</div>
-          {items.length === 0 ? (
-            <p className="notif-empty">You’re all caught up.</p>
+        <section id="notif-panel" className="notif-panel" aria-labelledby="notif-title">
+          <h2 id="notif-title" className="notif-head">Notifications</h2>
+          {failed ? (
+            <p className="notif-empty" role="status">Couldn’t load notifications. Retrying soon.</p>
+          ) : !items?.length ? (
+            <p className="notif-empty" role="status">{items ? 'You’re all caught up.' : 'Loading notifications…'}</p>
           ) : (
             <ul className="notif-list">
               {items.map((item) => (
-                <li key={item.notification_id} className={item.read_at ? 'notif-item' : 'notif-item unread'}>
-                  <span>{item.body}</span>
-                  <time>{new Date(item.created_at).toLocaleString('en-US', notifyTime)}</time>
-                </li>
+                <NotificationItem key={item.notification_id} item={item} onFollow={() => setOpen(false)} />
               ))}
             </ul>
           )}
-        </div>
+        </section>
       )}
     </div>
   )

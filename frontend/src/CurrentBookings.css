@@ -16,31 +16,6 @@
   gap: 12px;
 }
 
-.current-outage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  column-gap: 16px;
-  margin-bottom: 12px;
-  padding: 14px 18px;
-  border-radius: var(--radius-control);
-  background: var(--color-surface-2);
-  font-size: 14px;
-}
-
-.current-outage p {
-  margin-top: 4px;
-}
-
-.current-outage a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  font-weight: 600;
-  text-underline-offset: 3px;
-}
-
 .current-bookings-empty {
   padding: 16px 20px;
   border: 1px dashed var(--color-border-strong);
@@ -79,6 +54,11 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-surface);
+}
+
+.current-booking-card:target {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .current-booking-heading {

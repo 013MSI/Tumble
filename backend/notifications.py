@@ -16,20 +16,20 @@ create_notification() is the shared primitive. Other modules (e.g. waitlist) imp
 to record an alert inside their own transaction.
 """
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from flask import Blueprint, g
 from mysql.connector import Error as MySQLError
 
 if __package__:
     from .bookings import (
-        CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
-        booking_transaction, database_now, require_resident_id, utc_iso,
+        BUILDING_TIMEZONE, CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
+        booking_transaction, database_now, get_booking_tenant, require_resident_id, utc_iso,
     )
 else:
     from bookings import (
-        CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
-        booking_transaction, database_now, require_resident_id, utc_iso,
+        BUILDING_TIMEZONE, CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
+        booking_transaction, database_now, get_booking_tenant, require_resident_id, utc_iso,
     )
 
 notifications = Blueprint("notifications", __name__, url_prefix="/api/resident/notifications")
@@ -88,7 +88,12 @@ def cancellation_message(machine_type, machine_id, refund, points):
     if points:
         amounts.append(f"{points:,} {'point' if points == 1 else 'points'}")
     outcome = " + ".join(amounts) + " refunded" if amounts else "No charge"
-    return f"{machine_label(machine_type).title()} {machine_id} offline · {outcome}"
+    return f"{machine_label(machine_type).title()} {machine_id} offline · {outcome}."
+
+
+def building_time(timestamp):
+    local = timestamp.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE)
+    return local.strftime("%I:%M %p").lstrip("0")
 
 
 def deliver_cancellations(cursor, tenant_id, lookback):
@@ -127,43 +132,44 @@ def due_notifications(cursor, tenant_id, now):
     deliver_cancellations(cursor, tenant_id, lookback)
     cursor.execute(
         """
-        SELECT b.booking_id, m.type AS machine_type, b.start_at, b.status,
+        SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at, b.status,
                b.checked_in_at, b.cycle_ends_at
         FROM booking AS b
         JOIN machine AS m ON m.machine_id = b.machine_id
         WHERE b.tenant_id = %s
           AND (
-                (b.status = 'booked' AND b.checked_in_at IS NULL AND b.start_at > %s)
-             OR (b.status IN ('booked', 'completed') AND b.checked_in_at IS NOT NULL AND b.cycle_ends_at > %s)
+                (b.status = 'booked' AND b.checked_in_at IS NULL AND b.start_at > %s AND b.start_at <= %s)
+             OR (b.status IN ('booked', 'completed') AND b.checked_in_at IS NOT NULL
+                 AND b.cycle_ends_at > %s AND b.cycle_ends_at <= %s)
           )
         """,
-        (tenant_id, lookback, lookback),
+        (tenant_id, now - CHECK_IN_WINDOW, now + STARTING_SOON_LEAD, lookback, now),
     )
     for row in cursor.fetchall():
-        label = machine_label(row["machine_type"])
+        label = f"{machine_label(row['machine_type']).title()} {row['machine_id']}"
         booking_id = row["booking_id"]
         start_at = row["start_at"]
-        checkin_closes_at = start_at + CHECK_IN_WINDOW
+        checkin_closes_at = min(start_at + CHECK_IN_WINDOW, row["end_at"])
 
         if row["checked_in_at"] is None and row["status"] == "booked":
             # Reminder that the booking is coming up.
             if now < start_at <= now + STARTING_SOON_LEAD:
                 create_notification(
                     cursor, tenant_id, "booking_soon",
-                    f"Your {label} booking starts soon.", booking_id=booking_id,
+                    f"{label} starts at {building_time(start_at)}.", booking_id=booking_id,
                 )
             # The check-in window is open and about to close.
             if start_at <= now < checkin_closes_at and checkin_closes_at - now <= CHECKIN_CLOSING_LEAD:
                 create_notification(
                     cursor, tenant_id, "checkin_closing",
-                    f"Check in to your {label} now — the window is closing.", booking_id=booking_id,
+                    f"{label} check-in closes at {building_time(checkin_closes_at)}.", booking_id=booking_id,
                 )
 
         # The cycle has finished.
         if row["cycle_ends_at"] is not None and row["cycle_ends_at"] <= now:
             create_notification(
                 cursor, tenant_id, "cycle_done",
-                f"Your {label} cycle is done.", booking_id=booking_id,
+                f"{label} cycle finished.", booking_id=booking_id,
             )
 
 
@@ -173,6 +179,7 @@ def notification_view(row):
         "kind": row["kind"],
         "body": row["body"],
         "booking_id": row["booking_id"],
+        "offer_id": row["offer_id"],
         "created_at": utc_iso(row["created_at"]),
         "read_at": utc_iso(row["read_at"]) if row["read_at"] is not None else None,
     }
@@ -180,29 +187,46 @@ def notification_view(row):
 
 @notifications.get("")
 def list_notifications():
+    # Waitlist creates alerts with create_notification from this module.
+    if __package__:
+        from .waitlist import refresh_waitlist
+    else:
+        from waitlist import refresh_waitlist
+
     tenant_id = g.resident_id
     with booking_transaction() as cursor:
+        # Registering an alert needs the tenant FK. Lock before the waitlist
+        # takes any machine locks, just like checkout and check-in.
+        get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
+        now = database_now(cursor)
+        refresh_waitlist(cursor, now, tenant_id)
         now = database_now(cursor)
         due_notifications(cursor, tenant_id, now)
+        # Count the same visible alerts as the list, before applying its limit.
+        # Keep legacy waitlist messages with no offer reference as plain text.
         cursor.execute(
             """
-            SELECT notification_id, kind, body, booking_id, created_at, read_at
-            FROM notification
-            WHERE tenant_id = %s
-            ORDER BY created_at DESC, notification_id DESC
+            SELECT n.notification_id, n.kind, n.body, n.booking_id, n.offer_id, n.created_at, n.read_at,
+                   COUNT(CASE WHEN n.read_at IS NULL THEN 1 END) OVER () AS unread
+            FROM notification n
+            LEFT JOIN booking b ON b.booking_id = n.booking_id AND b.tenant_id = n.tenant_id
+            LEFT JOIN waitlist_offer o ON o.offer_id = n.offer_id AND o.tenant_id = n.tenant_id
+                AND o.status = 'active' AND o.expires_at > %s
+            WHERE n.tenant_id = %s
+              AND (n.offer_id IS NULL OR o.offer_id IS NOT NULL)
+              AND (n.kind NOT IN ('booking_soon', 'checkin_closing', 'cycle_done')
+                   OR (n.kind = 'cycle_done' AND b.status IN ('booked', 'completed'))
+                   OR (b.status = 'booked' AND b.checked_in_at IS NULL AND b.end_at > %s
+                       AND ((n.kind = 'booking_soon' AND b.start_at > %s)
+                         OR (n.kind = 'checkin_closing' AND b.start_at > %s))))
+            ORDER BY n.created_at DESC, n.notification_id DESC
             LIMIT 50
             """,
-            (tenant_id,),
+            (now, tenant_id, now, now, now - CHECK_IN_WINDOW),
         )
         rows = cursor.fetchall()
-        # Count every unread row, not just the 50 most recent ones listed above.
-        cursor.execute(
-            "SELECT COUNT(*) AS unread FROM notification WHERE tenant_id = %s AND read_at IS NULL",
-            (tenant_id,),
-        )
-        unread = cursor.fetchone()["unread"]
     items = [notification_view(row) for row in rows]
-    return {"notifications": items, "unread_count": unread}
+    return {"notifications": items, "unread_count": rows[0]["unread"] if rows else 0}
 
 
 @notifications.post("/read")
