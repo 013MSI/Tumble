@@ -167,6 +167,14 @@ def pending_migrations(cursor):
         raise RuntimeError("booking_hold must be a base table.")
     if not {"maintenance_window", "announcement"}.issubset(tables):
         migrations.append("migrate_scheduled_maintenance.sql")
+    if "notification" not in tables:
+        migrations.append("migrate_notifications.sql")
+    elif tables["notification"] != "BASE TABLE":
+        raise RuntimeError("notification must be a base table.")
+    if "waitlist_entry" not in tables:
+        migrations.append("migrate_waitlist.sql")
+    elif tables["waitlist_entry"] != "BASE TABLE":
+        raise RuntimeError("waitlist_entry must be a base table.")
     cursor.execute(
         """SELECT 1 FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'

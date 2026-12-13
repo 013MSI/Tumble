@@ -7,6 +7,8 @@ USE tumble;
 -- Drop in reverse dependency order.
 DROP TABLE IF EXISTS announcement;
 DROP TABLE IF EXISTS maintenance_window;
+DROP TABLE IF EXISTS waitlist_entry;
+DROP TABLE IF EXISTS notification;
 DROP TABLE IF EXISTS tenant_points_ledger;
 DROP TABLE IF EXISTS booking_cancellation;
 DROP TABLE IF EXISTS payment;

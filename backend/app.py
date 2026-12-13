@@ -17,18 +17,22 @@ if __package__:
     from .bookings import bookings, checkout, resident
     from .current_bookings import current_bookings
     from .db import close_db
+    from .notifications import notifications
     from .reports import reports
     from .rewards import rewards
     from .routes import buildings, health, machines
+    from .waitlist import waitlist
 else:
     from assistant import assistant
     from auth import auth
     from bookings import bookings, checkout, resident
     from current_bookings import current_bookings
     from db import close_db
+    from notifications import notifications
     from reports import reports
     from rewards import rewards
     from routes import buildings, health, machines
+    from waitlist import waitlist
 
 app = Flask(__name__)
 
@@ -61,6 +65,8 @@ app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
 app.register_blueprint(rewards)
 app.register_blueprint(assistant)
+app.register_blueprint(notifications)
+app.register_blueprint(waitlist)
 app.teardown_appcontext(close_db)
 
 

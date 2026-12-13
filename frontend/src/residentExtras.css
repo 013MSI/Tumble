@@ -1,0 +1,155 @@
+/* Notifications bell (#65) and waitlist panel (#64). */
+
+/* --- Bell --- */
+.notif {
+  position: relative;
+  display: inline-flex;
+}
+.notif-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.notif-bell:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+.notif-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #d64545;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.notif-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: min(320px, 90vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
+}
+.notif-head {
+  padding: 12px 14px;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+.notif-empty {
+  padding: 18px 14px;
+  margin: 0;
+  color: #666;
+  font-size: 14px;
+}
+.notif-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.notif-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  font-size: 14px;
+}
+.notif-item.unread {
+  background: #f1f6f4;
+}
+.notif-item time {
+  color: #888;
+  font-size: 12px;
+}
+
+/* --- Waitlist --- */
+.waitlist {
+  margin: 20px 0;
+  padding: 18px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 14px;
+  background: #fff;
+}
+.waitlist h2 {
+  margin: 0 0 4px;
+}
+.waitlist-intro {
+  margin: 0 0 14px;
+  color: #555;
+  font-size: 14px;
+}
+.waitlist-error {
+  color: #b23b3b;
+  font-size: 14px;
+}
+.waitlist-lines {
+  display: grid;
+  gap: 12px;
+}
+.waitlist-line {
+  padding: 12px 14px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+}
+.waitlist-line-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.waitlist-status,
+.waitlist-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 14px;
+}
+.waitlist-offer {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eaf5ef;
+  color: #1f5c43;
+}
+.waitlist button {
+  border: none;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.waitlist-join,
+.waitlist-claim {
+  background: #1f5c43;
+  color: #fff;
+}
+.waitlist-join:disabled,
+.waitlist-claim:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.waitlist-leave {
+  background: transparent;
+  color: #777;
+  text-decoration: underline;
+}
