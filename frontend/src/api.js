@@ -70,6 +70,7 @@ export async function updateMe(changes) {
 }
 
 export function homePathFor(user) {
+  if (user.role === 'developer') return '/dev'
   return user.role === 'manager' ? '/manager/overview' : '/machines'
 }
 
@@ -108,6 +109,22 @@ export function getManagerReport({ startDate, endDate, buildingId = 'all' } = {}
   if (startDate) query.set('start_date', startDate)
   if (endDate) query.set('end_date', endDate)
   return request('/api/manager/reports?' + query, { fallbackError: 'Could not load the report' })
+}
+
+function periodParams({ startDate, endDate }) {
+  return new URLSearchParams({ start_date: startDate, end_date: endDate })
+}
+
+export function getDeveloperOverview(period) {
+  return request('/api/developer/overview?' + periodParams(period), {
+    fallbackError: 'Could not load the dashboard',
+  })
+}
+
+export function getDeveloperBuilding({ id, ...period }) {
+  return request(`/api/developer/buildings/${encodeURIComponent(id)}?` + periodParams(period), {
+    fallbackError: 'Could not load this building',
+  })
 }
 
 export async function getSlotAvailability({ machineId, dryerId, starts, cartId }) {

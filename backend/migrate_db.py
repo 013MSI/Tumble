@@ -115,6 +115,24 @@ def machine_slots_upgrade_needed(cursor):
     return any(not has_start for _, has_start in cursor.fetchall())
 
 
+def developer_dashboard_upgrade_needed(cursor, tables):
+    cursor.execute(
+        """
+        SELECT TABLE_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'created_at'
+        AND TABLE_NAME IN ('building', 'tenant', 'manager')
+        """
+    )
+    dated = {name.lower() for (name,) in cursor.fetchall()}
+    if "developer" not in tables and not dated:
+        return True
+    if "developer" in tables and tables["developer"] != "BASE TABLE":
+        raise RuntimeError("developer must be a base table.")
+    if "developer" not in tables or dated != {"building", "tenant", "manager"}:
+        raise RuntimeError("The developer table and building, tenant and manager created_at columns must all exist.")
+    return False
+
+
 def manager_links_missing(cursor):
     cursor.execute(
         """
@@ -186,6 +204,8 @@ def pending_migrations(cursor):
         migrations.append('migrate_tumble_points_ledger.sql')
     elif tables['tenant_points_ledger'] != 'BASE TABLE':
         raise RuntimeError('tenant_points_ledger must be a base table.')
+    if developer_dashboard_upgrade_needed(cursor, tables):
+        migrations.append("migrate_developer_dashboard.sql")
     # Runs last: it needs booking_hold and the checkout index from the migrations above.
     if machine_slots_upgrade_needed(cursor):
         migrations.append("migrate_machine_slots.sql")

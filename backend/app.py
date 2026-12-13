@@ -17,6 +17,7 @@ if __package__:
     from .bookings import bookings, checkout, resident
     from .current_bookings import current_bookings
     from .db import close_db
+    from .developer import developer
     from .notifications import notifications
     from .reports import reports
     from .rewards import rewards
@@ -28,6 +29,7 @@ else:
     from bookings import bookings, checkout, resident
     from current_bookings import current_bookings
     from db import close_db
+    from developer import developer
     from notifications import notifications
     from reports import reports
     from rewards import rewards
@@ -63,6 +65,7 @@ app.register_blueprint(checkout)
 app.register_blueprint(resident)
 app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
+app.register_blueprint(developer)
 app.register_blueprint(rewards)
 app.register_blueprint(assistant)
 app.register_blueprint(notifications)

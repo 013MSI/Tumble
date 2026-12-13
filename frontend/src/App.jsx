@@ -16,6 +16,9 @@ import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
 import Reports from './Reports'
 import Overview from './Overview'
+import DevOverview from './DevOverview'
+import DevBuildings from './DevBuildings'
+import DevBuilding from './DevBuilding'
 
 // Pages for people who are not logged in.
 const publicPages = {
@@ -39,6 +42,15 @@ const managerPages = {
   '/manager/reports': Reports,
   '/manager/settings': Settings,
 }
+
+// Tumble's own team: revenue and adoption across every building.
+const developerPages = {
+  '/dev': DevOverview,
+  '/dev/buildings': DevBuildings,
+  '/dev/building': DevBuilding,
+}
+
+const pagesByRole = { tenant: residentPages, manager: managerPages, developer: developerPages }
 
 function Redirect({ to }) {
   useEffect(() => {
@@ -89,7 +101,7 @@ function App() {
   }
 
   // Logged in: each role only sees its own pages.
-  const pages = user.role === 'manager' ? managerPages : residentPages
+  const pages = pagesByRole[user.role] ?? residentPages
   const Page = pages[path]
   if (!Page) return <Redirect to={homePathFor(user)} />
 

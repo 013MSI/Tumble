@@ -607,3 +607,37 @@ def test_machine_slots_migration_lets_one_machine_repeat_at_other_times(monkeypa
                 )
             cursor.execute("SELECT COUNT(*) FROM booking_hold WHERE cart_id = %s", (cart_id,))
             assert cursor.fetchone() == (2,)
+
+
+def test_developer_dashboard_migration_leaves_old_sign_up_dates_unknown(upgrade_db):
+    cursor = upgrade_db
+    cursor.execute("DROP TABLE developer")
+    for table in ("building", "tenant", "manager"):
+        cursor.execute(f"ALTER TABLE {table} DROP COLUMN created_at")
+    cursor.execute("SELECT COUNT(*) FROM tenant")
+    (tenants,) = cursor.fetchone()
+
+    assert migrate_database() == ["migrate_developer_dashboard.sql"]
+    assert migrate_database() == []
+    for table in ("building", "tenant", "manager"):
+        cursor.execute(f"SELECT COUNT(*) FROM {table} WHERE created_at IS NOT NULL")
+        assert cursor.fetchone() == (0,), table
+    cursor.execute(
+        "INSERT INTO tenant (building_id, name, email, password_hash)"
+        " VALUES (1, 'New tenant', 'new-dev-migration@tumble.test', 'unused')"
+    )
+    cursor.execute("SELECT COUNT(*) FROM tenant WHERE created_at >= UTC_TIMESTAMP() - INTERVAL 1 MINUTE")
+    assert cursor.fetchone() == (1,)
+    cursor.execute("SELECT COUNT(*) FROM tenant WHERE created_at IS NULL")
+    assert cursor.fetchone() == (tenants,)
+    cursor.execute("INSERT INTO developer (name, email, password_hash) VALUES ('Dev', 'dev@tumble.test', 'unused')")
+    assert_rejected(
+        cursor, DUPLICATE_KEY,
+        "INSERT INTO developer (name, email, password_hash) VALUES ('Dev 2', 'dev@tumble.test', 'unused')",
+    )
+
+
+def test_partial_developer_dashboard_upgrade_is_reported(upgrade_db):
+    upgrade_db.execute("ALTER TABLE manager DROP COLUMN created_at")
+    with pytest.raises(RuntimeError):
+        migrate_database()

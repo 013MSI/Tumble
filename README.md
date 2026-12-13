@@ -55,6 +55,21 @@ Tumble allows:
 - View laundry usage
 - View revenue and payment reports
 
+### Developers (the Tumble team)
+- See Tumble's net (its 20% commission minus the Tumble Points it pays for), revenue and refunds across every building
+- Compare a period with the previous one, by day or by week
+- Track active buildings and residents, new sign-ups, and unspent Tumble Points
+- Search, sort and export every building, and open one for its managers, machines and chart
+
+There is no developer sign-up. Create an account from the command line; it asks for a name, email and password:
+
+```sh
+docker compose run --rm migrate python -m backend.create_developer   # with Docker
+python -m backend.create_developer                                   # without Docker
+```
+
+Developers log in on the normal login page and land on `/dev`. Buildings and accounts that existed before this upgrade show "Before tracking" as their sign-up date.
+
 ### Machine outages
 
 When a manager marks a machine **Maintenance** or **Unavailable**, Tumble cancels all upcoming bookings and unfinished cycles on that machine, including checked-in cycles. Residents get a full simulated refund of the original charge. Other machines in the same checkout keep their reservations. Unpaid holds on the affected machine are released immediately.

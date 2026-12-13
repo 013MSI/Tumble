@@ -5,6 +5,7 @@
 USE tumble;
 
 -- Drop in reverse dependency order.
+DROP TABLE IF EXISTS developer;
 DROP TABLE IF EXISTS announcement;
 DROP TABLE IF EXISTS maintenance_window;
 DROP TABLE IF EXISTS waitlist_entry;

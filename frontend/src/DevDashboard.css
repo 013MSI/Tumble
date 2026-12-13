@@ -1,0 +1,283 @@
+/* Developer dashboard. Builds on the manager shell (ManagerLayout.css) and report panels (Reports.css). */
+.dev-shell {
+  /* Validated pair: net gain and net loss bars (each also carries a sign and a label). */
+  --dev-gain: #008a7a;
+  --dev-loss: #c0532a;
+}
+
+.dev-identity-name {
+  display: grid;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dev-identity-name small {
+  color: var(--mgr-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.report-filters.dev-filters {
+  grid-template-columns: repeat(2, minmax(145px, 0.6fr)) auto;
+  justify-content: start;
+}
+
+.dev-summary {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.dev-summary strong small {
+  color: var(--mgr-muted);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.report-summary .dev-change {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.dev-change[data-direction="up"] span[aria-hidden] { color: var(--dev-gain); }
+.dev-change[data-direction="down"] span[aria-hidden] { color: var(--dev-loss); }
+
+/* Bars. Each column is a full-height hover target with a tooltip. */
+.dev-bar-chart {
+  --dev-chart-height: 168px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: auto;
+  padding: 40px 0 34px;
+}
+
+.dev-bar-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: var(--dev-chart-height);
+  min-width: 0;
+  font-size: 12px;
+}
+
+.dev-net-up,
+.dev-net-down {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-basis: 0;
+  min-height: 0;
+}
+
+/* The zero line sits under the bars that grow up. */
+.dev-net-up {
+  justify-content: flex-end;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.dev-net-down { justify-content: flex-start; }
+.dev-growth-chart .dev-net-up { flex-grow: 1; }
+
+.dev-bar-column span:not(.dev-tip) {
+  flex: none;
+  width: min(80%, 48px);
+  background: var(--dev-gain);
+  border-radius: 4px 4px 0 0;
+}
+
+.dev-net-down span:not(.dev-tip) {
+  background: var(--dev-loss);
+  border-radius: 0 0 4px 4px;
+}
+
+.dev-bar-column strong {
+  flex: none;
+  padding: 3px 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dev-bar-column time {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: var(--mgr-muted);
+}
+
+.dev-net-chart.has-negative { padding-bottom: 56px; }
+.dev-net-chart.has-negative time { top: calc(100% + 30px); }
+
+.dev-bar-column:first-child time { left: 0; transform: none; }
+.dev-bar-column:last-child time { left: auto; right: 0; transform: none; }
+
+.dev-bar-column:hover span:not(.dev-tip) { filter: brightness(0.88); }
+
+.dev-tip {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 4px);
+  left: 0;
+  display: none;
+  width: max-content;
+  max-width: min(220px, 48cqi);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--color-text);
+  color: var(--color-surface);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+/* Tips open toward the middle of the chart so they never run off its edge. */
+.dev-bar-column[data-side="end"] .dev-tip { left: auto; right: 0; }
+.dev-bar-column:hover .dev-tip { display: block; }
+
+.dev-table-view {
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+.dev-table-view summary {
+  width: fit-content;
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-table-view table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  text-align: right;
+}
+
+.dev-table-view :is(th, td) {
+  padding: 8px 6px;
+  border-top: 1px solid var(--mgr-line);
+  font-weight: 500;
+}
+
+.dev-table-view :is(th:first-child) { text-align: left; }
+.dev-table-view thead th { color: var(--mgr-muted); font-size: 13px; }
+
+/* Top buildings */
+.dev-top ol {
+  display: grid;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dev-top li + li { border-top: 1px solid var(--mgr-line); }
+
+.dev-top li a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 2px;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.dev-top li a:hover span { text-decoration: underline; }
+.dev-top li span { font-weight: 600; overflow-wrap: anywhere; }
+.dev-top li strong { font-weight: 600; }
+.dev-top .dev-panel-link { margin-top: auto; padding-top: 12px; font-weight: 600; }
+
+/* Growth */
+.dev-growth header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.dev-growth .report-presets { flex-wrap: wrap; }
+.dev-growth .report-presets button { font-size: 13px; }
+.dev-growth-chart { --dev-chart-height: 150px; }
+
+.report-panel .dev-footnote { margin-top: 4px; }
+
+/* Buildings table */
+.dev-table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.dev-table-tools .manager-field { min-width: 0; }
+.dev-table-tools input { width: clamp(180px, 24vw, 260px); height: 44px; }
+.dev-table-tools select { height: 44px; }
+
+.report-breakdown th a {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text);
+}
+
+.report-breakdown td[data-negative] { color: var(--dev-loss); }
+.report-breakdown .dev-no-match { padding: 0 var(--report-pad) var(--report-pad); }
+
+.dev-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dev-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-color);
+}
+
+/* Building details */
+.dev-building-info dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.dev-building-info dt {
+  color: var(--mgr-muted);
+  font-size: 13px;
+}
+
+.dev-building-info dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dev-building-info ul { margin: 0; padding: 0; list-style: none; }
+.dev-building-info li a { display: block; font-weight: 400; font-size: 14px; }
+
+@media (max-width: 899px) {
+  .dev-shell .manager-sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dev-shell .manager-actions a { flex: 1; justify-content: center; }
+}
+
+@container (max-width: 835px) {
+  .report-filters.dev-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dev-filters .report-presets { grid-area: auto / 1 / auto / -1; }
+}
+
+@container (max-width: 540px) {
+  .report-filters.dev-filters .manager-field:first-child { grid-column: auto; }
+  .dev-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dev-summary article:first-child { grid-column: 1 / -1; }
+  .dev-summary strong small { font-size: 15px; }
+  .dev-bar-chart { --dev-chart-height: 132px; }
+  .dev-bar-column strong { font-size: 11px; }
+  .dev-table-tools { width: 100%; }
+  .dev-table-tools .manager-field { flex: 1 1 140px; }
+  .dev-table-tools input { width: 100%; }
+}
