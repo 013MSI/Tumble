@@ -7,6 +7,10 @@ services:
   web:
     ports:
       - "127.0.0.1:8443:443"
+    # Inside the container, use the endpoint that stays on HTTP. Compose
+    # checks the API separately before starting the web service.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
     secrets:
       - local_certificate
       - local_key
