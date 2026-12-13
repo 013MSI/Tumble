@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bookingSections, outageReason, paymentStates, receiptDetails, sameBookingIds } from './historyRecords.js'
+import { bookingSections, cancellationMessage, outageReason, paymentStates, receiptDetails, sameBookingIds } from './historyRecords.js'
 
 const now = new Date('2026-12-07T18:00:00Z')
 const paidAt = '2026-11-30T18:00:00Z'
@@ -250,4 +250,14 @@ test('payment filters find paid and pending checkouts alongside the booking filt
   assert.deepEqual(rows(bookingSections(items, 'pending', now)).map(row => row.bookings), [[pending]])
   assert.equal(rows(bookingSections(items, 'upcoming', now)).length, 2)
   assert.equal(rows(bookingSections(items, 'all', now)).length, 2)
+})
+
+test('the cancellation message totals refunds and mentions returned points only when there are some', () => {
+  const refunded = amount => ({ cancellation: { refund_amount: amount } })
+  assert.equal(cancellationMessage([refunded('2.51')], 0), 'Booking cancelled. $2.51 simulated refund recorded.')
+  assert.equal(cancellationMessage([refunded('0.00')], 0), 'Booking cancelled. No refund issued.')
+  assert.equal(
+    cancellationMessage([refunded('1.10'), refunded('2.20')], 1200),
+    '2 bookings cancelled. $3.30 simulated refund recorded. 1,200 points returned.',
+  )
 })

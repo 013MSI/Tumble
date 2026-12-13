@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
-import { PHASE_LABELS, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
+import { PHASE_LABELS, canCancelBooking, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { BUILDING_TIME_ZONE } from './buildingTime'
+import CancelBookingDialog from './CancelBookingDialog'
 import { machineLabel } from './cart'
 import './CurrentBookings.css'
 
@@ -50,6 +51,11 @@ function CurrentBookings() {
   const [now, setNow] = useState(() => Date.now())
   const lastLoad = useRef(0)
   const latestRequest = useRef(0)
+  // The booking in the cancel dialog, in a list because the dialog can also cancel a whole checkout.
+  const [cancelling, setCancelling] = useState(null)
+  const [notice, setNotice] = useState('')
+  const cancelTrigger = useRef(null)
+  const noticeLine = useRef(null)
 
   const load = useCallback(() => {
     const requestId = ++latestRequest.current
@@ -105,6 +111,37 @@ function CurrentBookings() {
     if (changed && Date.now() - lastLoad.current > 2000) load()
   }, [now, data, load])
 
+  // The cancelled card and its button are gone, so move focus to the result.
+  useEffect(() => {
+    if (notice && !cancelling) noticeLine.current?.focus()
+  }, [notice, cancelling])
+
+  function openCancellation(booking, trigger) {
+    cancelTrigger.current = trigger
+    setNotice('')
+    setCancelling([booking])
+  }
+
+  function closeCancellation(changed) {
+    setCancelling(null)
+    if (changed) {
+      setNotice('Your bookings changed. Review the updated reservations before cancelling.')
+      void load()
+    }
+    cancelTrigger.current?.focus()
+  }
+
+  function finishCancellation(updated, message) {
+    // Ignore a poll that began before the cancellation; it would bring the card back.
+    latestRequest.current += 1
+    const ids = new Set(updated.map((booking) => booking.booking_id))
+    setData((current) => ({
+      ...current,
+      bookings: current.bookings.filter((booking) => !ids.has(booking.booking_id)),
+    }))
+    setNotice(message)
+  }
+
   async function handleCheckIn(bookingId) {
     try {
       const updated = await checkInBooking(bookingId)
@@ -138,7 +175,8 @@ function CurrentBookings() {
     )
   }
 
-  const cards = currentBookingCards(data.bookings, now + data.offsetMs)
+  const serverNow = now + data.offsetMs
+  const cards = currentBookingCards(data.bookings, serverNow)
 
   return (
     <section className="current-bookings" aria-labelledby="current-bookings-title">
@@ -150,6 +188,12 @@ function CurrentBookings() {
         </p>
       )}
 
+      {notice && (
+        <p ref={noticeLine} className="settings-message current-bookings-notice" role="status" tabIndex={-1}>
+          {notice}
+        </p>
+      )}
+
       {cards.length === 0 ? (
         <p className="current-bookings-empty">You have no upcoming bookings.</p>
       ) : (
@@ -158,6 +202,16 @@ function CurrentBookings() {
             const start = new Date(booking.start_at)
             const opensAt = new Date(booking.check_in_opens_at)
             const machineName = machineLabel(booking)
+            const cancelButton = canCancelBooking(booking, serverNow) && (
+              <button
+                type="button"
+                className="current-booking-cancel"
+                aria-label={`Cancel ${machineName}, ${start.toLocaleDateString('en-US', dateFormat)} at ${start.toLocaleTimeString('en-US', timeFormat)}`}
+                onClick={(event) => openCancellation(booking, event.currentTarget)}
+              >
+                Cancel
+              </button>
+            )
 
             return (
               <article className="current-booking-card" key={booking.booking_id}
@@ -175,9 +229,12 @@ function CurrentBookings() {
                 </p>
 
                 {state.phase === 'upcoming' && (
-                  <p className="current-booking-note">
-                    Check-in opens at {opensAt.toLocaleTimeString('en-US', timeFormat)}
-                  </p>
+                  <div className="current-booking-upcoming">
+                    <p className="current-booking-note">
+                      Check-in opens at {opensAt.toLocaleTimeString('en-US', timeFormat)}
+                    </p>
+                    {cancelButton}
+                  </div>
                 )}
 
                 {state.phase === 'check_in_open' && (
@@ -200,6 +257,7 @@ function CurrentBookings() {
                           : 'Payment must be confirmed before you can check in.'}
                       </p>
                     )}
+                    {cancelButton}
                   </div>
                 )}
 
@@ -220,6 +278,21 @@ function CurrentBookings() {
             )
           })}
         </div>
+      )}
+
+      {cancelling && (
+        <CancelBookingDialog
+          bookings={cancelling}
+          scope="booking"
+          keepNote={cards.some(({ booking, state }) =>
+            state.phase !== 'completed' && booking.booking_id !== cancelling[0].booking_id
+          ) && 'Only this booking is cancelled. Your other bookings stay booked.'}
+          changed={!cards.some(({ booking }) =>
+            canCancelBooking(booking, serverNow) && booking.booking_id === cancelling[0].booking_id
+          )}
+          onCancelled={finishCancellation}
+          onClose={closeCancellation}
+        />
       )}
     </section>
   )
