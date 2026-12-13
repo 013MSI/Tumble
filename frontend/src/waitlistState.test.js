@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getWaitlist, joinWaitlist, leaveWaitlist, skipWaitlistOffer } from './residentExtras.js'
-import { offerTimeLeft, waitlistView } from './waitlistState.js'
+import { offerTimeLeft, waitingStatus, waitlistView } from './waitlistState.js'
 
 const day = '2030-03-05'
 const nextDay = '2030-03-06'
@@ -21,6 +21,12 @@ test('the booking overview keeps active offers and positions without a generic j
   const entries = [waiting, { waitlist_id: 5, machine_id: 2, date: day, offer }]
   assert.deepEqual(waitlistView({ eligible: true, entries }), { entries: [entries[1], waiting], canJoin: false })
   assert.deepEqual(waitlistView({ eligible: false, entries }, 2, day), { entries: [entries[1]], canJoin: false })
+})
+
+test('a legacy type-wide entry cannot promise a place in a machine-specific queue', () => {
+  assert.match(waitingStatus(waiting), /next in line/)
+  assert.match(waitingStatus({ ...waiting, position: 2 }), /2 ahead/)
+  assert.match(waitingStatus({ ...waiting, machine_id: null, date: null }), /inactive/)
 })
 
 test('the offer clock respects the server deadline even when the device clock is wrong', () => {

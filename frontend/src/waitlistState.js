@@ -12,6 +12,12 @@ export function waitlistView(data, machineId, date) {
   return { entries: selected, canJoin: data?.eligible === true && selected.length === 0 }
 }
 
+export function waitingStatus(entry) {
+  if (!entry.machine_id || !entry.date) return 'This list is inactive. Choose a machine and date below to join again.'
+  if (entry.offer) return 'This offer has expired.'
+  return entry.position === 0 ? 'You’re next in line.' : `In line · ${entry.position} ahead of you`
+}
+
 // Measure elapsed time locally, but use the server's clock for the deadline.
 export function offerTimeLeft(offer, serverTime, receivedAt, now) {
   const remaining = Date.parse(offer.expires_at) - Date.parse(serverTime) - (now - receivedAt)

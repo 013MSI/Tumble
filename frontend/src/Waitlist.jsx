@@ -4,7 +4,7 @@ import { subscribeToBookingUpdates } from './bookingUpdates'
 import { formatDuration } from './bookingPhase'
 import { buildingFormat, dateLabelInstant } from './buildingTime'
 import { cycleTime, machineLabel, money } from './cart'
-import { offerTimeLeft, waitlistView } from './waitlistState'
+import { offerTimeLeft, waitingStatus, waitlistView } from './waitlistState'
 import ManagerIcon from './ManagerIcon'
 import './Waitlist.css'
 
@@ -36,8 +36,7 @@ function WaitlistEntry({ entry, data, busy, run }) {
             {' · '}<span role="timer">{formatDuration(remaining)} left</span>
           </p>
         ) : (
-          <p role="status">{offer ? 'This offer has expired.' :
-            entry.position === 0 ? 'You’re next in line.' : `In line · ${entry.position} ahead of you`}</p>
+          <p role="status">{waitingStatus(entry)}</p>
         )}
       </div>
       <div className="waitlist-actions">
