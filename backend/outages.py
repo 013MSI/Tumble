@@ -8,23 +8,32 @@ else:
     from bookings import BookingError, database_now, machine_out_of_service, settle_bookings
 
 
-def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None):
-    """Run inside the caller's transaction with the machine already locked."""
+def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, window=None):
+    """Run inside the caller's transaction with the machine already locked.
+
+    window=(start_at, end_at) limits this to the bookings and holds overlapping
+    that time, as for scheduled maintenance. Without it, every booking is cancelled.
+    """
     machine_id = machine["machine_id"]
     now = database_now(cursor)
     settle_bookings(cursor, now, machine_ids=[machine_id])
+    overlap = ""
+    params = [machine_id]
+    if window is not None:
+        overlap = " AND b.start_at < %s AND b.end_at > %s"
+        params += [window[1], window[0]]
     cursor.execute(
-        """
+        f"""
         SELECT b.booking_id, b.tenant_id, p.payment_status,
                COALESCE(p.points_redeemed, 0) AS points_redeemed,
                CASE WHEN p.payment_status = 'paid'
                     THEN p.amount - COALESCE(p.points_redeemed, 0) / 100 ELSE 0 END AS refund
         FROM booking AS b
         LEFT JOIN payment AS p ON p.booking_id = b.booking_id
-        WHERE b.machine_id = %s AND b.status = 'booked'
+        WHERE b.machine_id = %s AND b.status = 'booked'{overlap}
         ORDER BY b.booking_id FOR UPDATE
         """,
-        (machine_id,),
+        tuple(params),
     )
     rows = cursor.fetchall()
     retry = not rows and machine_out_of_service(machine)
@@ -53,23 +62,30 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None):
                 "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
                 "VALUES (%s, %s, 'returned', %s, %s)", restored,
             )
+        booking_ids = [row["booking_id"] for row in rows]
+        placeholders = ", ".join(["%s"] * len(booking_ids))
         cursor.execute(
-            """
-            UPDATE payment AS p JOIN booking AS b ON b.booking_id = p.booking_id
-            SET p.payment_status = 'refunded'
-            WHERE b.machine_id = %s AND b.status = 'booked' AND p.payment_status = 'paid' AND p.amount > 0
+            f"""
+            UPDATE payment SET payment_status = 'refunded'
+            WHERE booking_id IN ({placeholders}) AND payment_status = 'paid' AND amount > 0
             """,
-            (machine_id,),
+            tuple(booking_ids),
         )
         cursor.execute(
-            "UPDATE booking SET status = 'cancelled' WHERE machine_id = %s AND status = 'booked'",
-            (machine_id,),
+            f"UPDATE booking SET status = 'cancelled' WHERE booking_id IN ({placeholders}) AND status = 'booked'",
+            tuple(booking_ids),
         )
 
-    cursor.execute(
-        "DELETE FROM booking_hold WHERE machine_id = %s AND expires_at > %s",
-        (machine_id, now),
-    )
+    if window is None:
+        cursor.execute(
+            "DELETE FROM booking_hold WHERE machine_id = %s AND expires_at > %s",
+            (machine_id, now),
+        )
+    else:
+        cursor.execute(
+            "DELETE FROM booking_hold WHERE machine_id = %s AND expires_at > %s AND start_at < %s AND end_at > %s",
+            (machine_id, now, window[1], window[0]),
+        )
     return {
         "cancelled_count": len(rows),
         "refund_total": format(sum((row["refund"] for row in rows), Decimal("0.00")), ".2f"),

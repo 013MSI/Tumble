@@ -631,19 +631,10 @@ def schedule_maintenance(machine_id):
         if cursor.fetchone():
             raise BookingError("Maintenance windows overlap", 409)
         cursor.execute("INSERT INTO maintenance_window (machine_id,start_at,end_at) VALUES (%s,%s,%s)", (machine_id,start,end))
-        cursor.execute("""SELECT b.booking_id, CASE WHEN p.payment_status='paid' THEN p.amount ELSE 0 END AS refund
-            FROM booking b LEFT JOIN payment p ON p.booking_id=b.booking_id
-            WHERE b.machine_id=%s AND b.status='booked' AND b.start_at < %s AND b.end_at > %s
-            ORDER BY b.booking_id FOR UPDATE""", (machine_id,end,start))
-        rows = cursor.fetchall()
-        for row in rows:
-            bid, refund = row["booking_id"], row["refund"]
-            cursor.execute("INSERT INTO booking_cancellation (booking_id,cancelled_at,reason,refund_percent,refund_amount) VALUES (%s,%s,'maintenance',%s,%s)", (bid,now,100 if refund else 0,refund))
-            cursor.execute("UPDATE payment SET payment_status='refunded' WHERE booking_id=%s AND payment_status='paid' AND amount>0", (bid,))
-            cursor.execute("UPDATE booking SET status='cancelled' WHERE booking_id=%s", (bid,))
-        cursor.execute("DELETE FROM booking_hold WHERE machine_id=%s AND start_at < %s AND end_at > %s", (machine_id,end,start))
+        # Same refund rules as an outage: cash actually paid is refunded and redeemed points are returned.
+        result = cancel_machine_bookings(cursor, machine, "maintenance", window=(start, end))
         cursor.execute("INSERT INTO announcement (building_id,message,created_at) VALUES (%s,%s,%s)", (machine["building_id"], f"Machine {machine_id}: scheduled maintenance from {utc_iso(start)} to {utc_iso(end)}.", now))
-    return {"cancelled_count": len(rows), "refund_total": format(sum((r["refund"] for r in rows), Decimal("0.00")), ".2f")}, 201
+    return {"cancelled_count": result["cancelled_count"], "refund_total": result["refund_total"]}, 201
 
 
 @buildings.post("/manager/announcements")
