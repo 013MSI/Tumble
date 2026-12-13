@@ -32,21 +32,28 @@ function outage(id, reason = 'maintenance', when = cancelledAt) {
   })
 }
 
-test('an interrupted washer stays visible but only the remaining dryer can be cancelled', () => {
+test('an interrupted washer moves out of upcoming while the remaining dryer can be cancelled', () => {
   const washer = outage(1, 'maintenance', '2026-12-07T19:03:00Z')
   const dryer = booking(2, {
     machine_type: 'dryer', start_at: '2026-12-07T19:35:00Z', end_at: '2026-12-07T20:20:00Z',
   })
   const items = [washer, dryer]
   const between = new Date('2026-12-07T19:10:00Z')
+  const sections = bookingSections(items, 'all', between)
+  assert.equal(sections[0][0], 'Active and upcoming')
+  assert.deepEqual(sections[0][1].map(row => row.bookings), [[dryer]])
+  assert.deepEqual(rows(sections.slice(1)).map(row => row.bookings), [[washer]])
   const [record] = rows(bookingSections(items, 'upcoming', between))
-  assert.deepEqual(rows(bookingSections(items, 'cancelled', between)), [record])
-  assert.deepEqual(record.bookings, items)
+  assert.deepEqual(record.bookings, [dryer])
   assert.equal(record.date.getTime(), Date.parse(dryer.start_at))
   assert.equal(record.amountCents, 251)
-  assert.equal(record.amountLabel, 'refunded')
+  assert.equal(record.amountLabel, 'paid')
   assert.equal(record.canCancel, true)
   assert.deepEqual(record.cancelBookings, [dryer])
+  const [refund] = rows(bookingSections(items, 'cancelled', between))
+  assert.deepEqual(refund.bookings, [washer])
+  assert.equal(refund.amountLabel, 'refunded')
+  assert.notEqual(refund.key, record.key)
   assert.equal(outageReason(washer), 'Machine under maintenance')
   assert.equal(outageReason(dryer), '')
   assert.equal(rows(bookingSections(items, 'all', new Date(dryer.start_at)))[0].canCancel, false)
@@ -220,7 +227,9 @@ test('each machine that has not started can be cancelled on its own', () => {
     payment: { payment_id: 1, amount: '2.51', status: 'refunded', paid_at: paidAt },
     cancellation: { refund_amount: '2.51', refund_percent: 100, cancelled_at: cancelledAt },
   })
-  const [rest] = rows(bookingSections([cancelledWasher, dryer], 'all', now))
+  const [rest, refunded] = rows(bookingSections([cancelledWasher, dryer], 'all', now))
+  assert.deepEqual(refunded.bookings, [cancelledWasher])
+  assert.deepEqual(rest.bookings, [dryer])
   assert.equal(rest.status, 'upcoming')
   assert.deepEqual(rest.cancelBookings, [dryer])
   assert.deepEqual(rest.cancelEach, [])

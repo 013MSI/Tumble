@@ -114,41 +114,55 @@ export function paymentStates(group) {
   return states
 }
 
-// One row per checkout. `filter` is 'all', a booking status or a payment state.
+function checkoutRecord(key, group, now) {
+  const statuses = new Set(group.map(booking => bookingStatus(booking, now)))
+  const isCurrent = statuses.has('active') || statuses.has('upcoming')
+  let status = statuses.size === 1 ? [...statuses][0] : 'mixed'
+  if (isCurrent) status = statuses.has('active') ? 'active' : 'upcoming'
+
+  // "Cancel all" covers the machines still booked while none has started.
+  const open = group.filter(booking => !outageReason(booking) && booking.status !== 'cancelled')
+  const isUpcoming = booking => bookingStatus(booking, now) === 'upcoming'
+  const canCancel = open.length > 0 && open.every(isUpcoming)
+  const schedule = isCurrent ? open : group
+  return {
+    key,
+    bookings: group,
+    statuses,
+    isCurrent,
+    date: new Date(schedule[0].start_at),
+    end: new Date(Math.max(...schedule.map(booking => Date.parse(booking.end_at)))),
+    status,
+    canCancel,
+    cancelBookings: canCancel ? open : [],
+    // Each machine that hasn't started can also be cancelled on its own,
+    // unless it is the only one left (then "Cancel all" is the same thing).
+    cancelEach: open.length > 1 || !canCancel ? open.filter(isUpcoming) : [],
+    ...checkoutAmount(group),
+  }
+}
+
+// One row per checkout. While a checkout is still active or upcoming, its
+// cancelled machines (by the resident or an outage) get their own row with
+// the past bookings. `filter` is 'all', a booking status or a payment state.
 export function bookingSections(bookings, filter = 'all', now = new Date()) {
   const upcoming = []
   const past = []
 
   for (const [key, group] of checkoutGroups(bookings)) {
-    const statuses = new Set(group.map(booking => bookingStatus(booking, now)))
-    const isCurrent = statuses.has('active') || statuses.has('upcoming')
-    const matches = paymentFilters.includes(filter) ? paymentStates(group).has(filter)
-      : filter === 'upcoming' ? isCurrent : statuses.has(filter)
-    if (filter !== 'all' && !matches) continue
+    const live = group.some(booking => ['active', 'upcoming'].includes(bookingStatus(booking, now)))
+    const kept = group.filter(booking => booking.status !== 'cancelled')
+    const parts = live && kept.length < group.length
+      ? [[key, kept], [key + '-cancelled', group.filter(booking => booking.status === 'cancelled')]]
+      : [[key, group]]
 
-    let status = statuses.size === 1 ? [...statuses][0] : 'mixed'
-    if (isCurrent) status = statuses.has('active') ? 'active' : 'upcoming'
-
-    // An outage or an earlier one-machine cancellation releases just that
-    // machine. "Cancel all" covers the rest while none of them has started.
-    const open = group.filter(booking => !outageReason(booking) && booking.status !== 'cancelled')
-    const isUpcoming = booking => bookingStatus(booking, now) === 'upcoming'
-    const canCancel = open.length > 0 && open.every(isUpcoming)
-    const schedule = isCurrent ? open : group
-    const records = isCurrent ? upcoming : past
-    records.push({
-      key,
-      bookings: group,
-      date: new Date(schedule[0].start_at),
-      end: new Date(Math.max(...schedule.map(booking => Date.parse(booking.end_at)))),
-      status,
-      canCancel,
-      cancelBookings: canCancel ? open : [],
-      // Each machine that hasn't started can also be cancelled on its own,
-      // unless it is the only one left (then "Cancel all" is the same thing).
-      cancelEach: open.length > 1 || !canCancel ? open.filter(isUpcoming) : [],
-      ...checkoutAmount(group),
-    })
+    for (const [partKey, part] of parts) {
+      const { statuses, isCurrent, ...record } = checkoutRecord(partKey, part, now)
+      const matches = paymentFilters.includes(filter) ? paymentStates(part).has(filter)
+        : filter === 'upcoming' ? isCurrent : statuses.has(filter)
+      if (filter !== 'all' && !matches) continue
+      ;(isCurrent ? upcoming : past).push(record)
+    }
   }
 
   const sections = groupByMonth(past)
