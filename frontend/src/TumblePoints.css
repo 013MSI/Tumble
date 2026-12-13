@@ -1,76 +1,181 @@
-.rewards-page > [role="status"],
-.points-wallet {
-  margin-top: 24px;
+.resident-profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }
 
-.rewards-page .form-message {
+.resident-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-blue);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.resident-profile a {
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.points-trigger,
+.points-dialog button,
+.points-guide summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.points-wallet {
-  --points-padding: clamp(18px, 2.5vw, 28px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  /* The last activity link can scroll clear of the floating assistant. */
-  margin-bottom: 72px;
+.points-trigger {
+  max-width: 100%;
+  min-height: 28px;
+  font-size: 13px;
+  line-height: 1.3;
 }
 
-.points-wallet section {
-  padding: var(--points-padding);
+.points-trigger svg {
+  flex: none;
+}
+
+.resident-profile a:hover,
+.points-trigger:hover,
+.points-more:hover,
+.points-guide summary:hover,
+.points-error button:hover,
+.points-activity a:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.settings-page > .resident-profile {
+  margin-top: 16px;
+  padding: 12px 16px 8px;
+  gap: 14px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
 }
 
-.points-wallet h2 {
-  font-size: 18px;
-  letter-spacing: -.02em;
+.settings-page > .resident-profile .resident-avatar {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
 }
 
-.points-wallet p {
-  margin-top: 10px;
-  color: var(--color-text-2);
+.settings-page > .resident-profile .points-trigger {
+  min-height: 36px;
   font-size: 14px;
 }
 
-.points-wallet .points-balance {
-  display: flex;
-  flex-direction: column;
-  background: var(--color-surface-2);
-  border-color: #d4e5e1;
+html:has(.points-dialog[open]) {
+  overflow: hidden;
 }
 
-.points-balance h2 {
+.points-dialog {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 480px;
+  max-height: 85dvh;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 64px;
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  box-shadow: var(--shadow-dialog);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.points-dialog::backdrop {
+  background: rgba(25, 59, 60, 0.32);
+}
+
+.points-content {
+  padding: 0 20px calc(10px + env(safe-area-inset-bottom));
+}
+
+.points-content header,
+.points-content h2 {
   display: flex;
   align-items: center;
   gap: 9px;
 }
 
+.points-content header {
+  position: sticky;
+  top: 0;
+  justify-content: space-between;
+  padding: 10px 0 8px;
+  background: var(--color-surface);
+}
+
+.points-content h2 {
+  font-size: 18px;
+  letter-spacing: -.02em;
+}
+
+.points-dialog .points-close {
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border-radius: 50%;
+}
+
+.points-close:hover {
+  background: var(--color-surface-2);
+}
+
+.points-error {
+  color: var(--color-danger);
+  margin-bottom: 10px;
+}
+
+.points-error button {
+  min-height: 36px;
+}
+
+.points-balance {
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-2);
+}
+
 .points-value {
   display: flex;
+  justify-content: space-between;
   align-items: baseline;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  margin-block: 14px 20px;
+  gap: 4px 12px;
   color: var(--color-primary);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .points-value strong {
-  font: 700 clamp(42px, 5vw, 56px)/1.1 var(--font-heading);
+  font: 700 30px/1.2 var(--font-heading);
   letter-spacing: -.04em;
 }
 
 .points-progress {
-  height: 8px;
-  margin-top: auto;
+  height: 6px;
+  margin: 10px 0 6px;
   border-radius: 99px;
   background: #cedfdb;
 }
@@ -82,22 +187,25 @@
   background: var(--color-primary);
 }
 
-.points-balance p,
-.points-guide strong {
-  color: var(--color-text);
+.points-activity h3 {
+  margin: 16px 0 4px;
+  font-size: 14px;
 }
 
-.points-activity {
-  grid-column: 1 / -1;
+.points-activity p,
+.points-guide p {
+  margin-bottom: 12px;
+  color: var(--color-text-2);
 }
 
 .points-activity ul {
-  margin: 16px 0 -12px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.points-activity li {
+.points-activity li + li,
+.points-guide {
   border-top: 1px solid var(--color-border);
 }
 
@@ -105,22 +213,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 2px 8px;
-  padding-block: 14px;
+  gap: 0 6px;
+  padding-block: 8px;
   color: inherit;
-  font-size: 14px;
+  font-weight: 500;
   text-decoration: none;
-}
-
-.points-activity a:hover span {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .points-activity time {
   grid-column: 1;
   color: var(--color-text-2);
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .points-activity strong,
@@ -132,60 +236,38 @@
 .points-activity strong { grid-column: 2; }
 .points-activity svg { grid-column: 3; }
 
-/* Keep activity amounts clear of the floating helper, including narrow phones. */
-.rewards-page ~ .assistant-widget .assistant-hint {
+.points-more,
+.points-guide summary {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 44px;
+  list-style: none;
+}
+
+.points-guide summary::-webkit-details-marker {
   display: none;
 }
 
-@media (max-width: 1400px) {
-  .rewards-page ~ .assistant-widget:not(:has(.assistant-panel)) {
-    right: 8px;
-  }
-
-  .rewards-page ~ .assistant-widget .assistant-launcher {
-    width: 46px;
-    height: 46px;
-  }
-
-  .rewards-page ~ .assistant-widget .assistant-mascot {
-    width: 34px;
-    height: 34px;
-  }
-
-  .points-activity a {
-    padding-right: 22px;
-  }
+.points-more[aria-expanded="true"] svg,
+.points-guide[open] svg {
+  transform: rotate(180deg);
 }
 
-@media (max-width: 380px) {
-  .points-activity a {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .points-activity svg {
-    display: none;
-  }
+.points-guide strong {
+  color: var(--color-text);
 }
 
-@media (min-width: 640px) {
-  .points-wallet {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+@media (min-width: 900px) {
+  .points-dialog {
+    inset: auto auto 74px calc(var(--resident-sidebar) + 12px);
+    margin: 0;
+    width: 340px;
+    max-height: calc(100dvh - 90px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-panel);
   }
 
-  .points-activity a {
-    grid-template-columns: 1fr auto minmax(96px, auto) 16px;
-    column-gap: 14px;
-    padding-block: 16px;
-    font-size: 15px;
-  }
-
-  .points-activity strong {
-    text-align: right;
-  }
-
-  .points-activity time,
-  .points-activity strong,
-  .points-activity svg {
-    grid-area: auto;
+  .points-dialog::backdrop {
+    background: rgba(25, 59, 60, 0.06);
   }
 }

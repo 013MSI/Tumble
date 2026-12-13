@@ -81,7 +81,7 @@ The resident bell links each cancellation to **History**, which keeps the reason
 - The bell checks for updates every 20 seconds while a resident page is open. It shows upcoming bookings within 30 minutes, check-in reminders during the final three minutes, finished cycles, machine cancellations and live waitlist offers. Opening it marks messages read.
 - In **Book**, choose a machine and date. **Join waitlist** appears only when reservations fill all of that machine’s regular start times that day. Temporary holds and maintenance alone do not qualify. Existing lines and offers appear under Current bookings. Residents with older building-wide entries can leave them and select a specific machine and date.
 - A cancellation gives the first eligible resident an exclusive hold for up to ten minutes, ending no later than the start time. Opening the offer takes the resident through checkout, with points available and their normal cart preserved. Skipping or timing out passes that time to the next person and keeps the resident eligible for different openings that day.
-- **Rewards** shows the balance, discount value, progress and recent activity. Completed bookings earn ten points per dollar, rounded down per machine. Checkouts that use points do not earn more points. Each point is worth one cent at checkout.
+- **Tumble Points** appear under the resident’s name in the desktop sidebar or at the top of Account on phones and tablets. Select the balance to see its dollar value, progress and recent activity. Completed bookings earn ten points per dollar, rounded down per machine. Checkouts that use points do not earn more points. Each point is worth one cent at checkout.
 
 
 ## Run the demo with Docker

@@ -109,7 +109,8 @@ export default function AssistantWidget({ introTitle }) {
 
   function hide() {
     setOpen(false)
-    launcher.current?.focus()
+    // The phone launcher is hidden until the full-screen chat unmounts.
+    window.requestAnimationFrame(() => launcher.current?.focus())
   }
 
   function startOver() {

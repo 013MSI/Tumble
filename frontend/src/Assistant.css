@@ -493,6 +493,46 @@
   }
 }
 
+/* Keep the helper clear of the Account fields and Save button. */
+@media (max-width: 1199px) {
+  .settings-heading .assistant-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 899px) {
+  .settings-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 16px;
+    min-height: 44px;
+  }
+
+  .settings-heading .signup-intro {
+    margin-top: 0;
+  }
+
+  .settings-heading .assistant-widget:not(:has(.assistant-panel)) {
+    position: static;
+    z-index: auto;
+  }
+
+  .settings-heading .assistant-launcher {
+    width: 44px;
+    height: 44px;
+  }
+
+  .settings-heading .assistant-launcher:hover {
+    transform: none;
+  }
+
+  .settings-heading .assistant-mascot {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 /* Phones: the open chat takes the whole screen. */
 @media (max-width: 639px) {
   .assistant-panel {

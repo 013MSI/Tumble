@@ -53,7 +53,7 @@
 
 **Manager → Machines → Add/Edit:** retain current machine price field, display the estimated Tumble cut (20%) and building earnings (80%) as the price changes, and optionally show a comparable-machine median as a suggested price. Use existing Tumble colors, borders, input spacing and dialog styles. Suggested values never silently overwrite a manager-entered price.
 
-**Resident → Account:** add a restrained Tumble Points card displaying whole-point balance, monetary discount equivalent, progress toward a future 100-point milestone, and recent points activity (earned/spent/returned). Clearly state “Earn after completed paid bookings; no points for forfeited, cancelled, refunded, or points-assisted bookings.”
+Residents can select **Tumble Points** under their name in the desktop sidebar or at the top of Account on phones and tablets. The pop-up or bottom sheet shows the balance, discount value, progress toward the next dollar and the three most recent entries. Expand the list to see up to eight entries or select one to open its booking in History. Only completed bookings paid entirely by card earn points.
 
 **Resident → Checkout:** show available points, an accessible points control and an optional “Use available points” action, followed by itemized list price, points discount, and remaining card total. Prevent spending more than balance or booking value. Preserve checkout details through retry using the existing checkout ID. For fully points-paid purchases, hide/skip the simulated card input.
 

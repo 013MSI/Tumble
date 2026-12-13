@@ -8,6 +8,8 @@ export function useLiveData(load, query, subscribe = subscribeToBookingUpdates) 
   const [version, setVersion] = useState(0)
 
   useEffect(() => {
+    // Hidden views can pass a null loader to suspend fetching and polling.
+    if (!load) return
     let current = 0
     async function fetchLatest() {
       const id = ++current

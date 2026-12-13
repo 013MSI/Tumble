@@ -12,7 +12,6 @@ import CartProvider from './CartProvider'
 import PointsProvider from './PointsProvider'
 import Payment from './Payment'
 import History from './History'
-import Rewards from './Rewards'
 import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
@@ -34,7 +33,6 @@ const residentPages = {
   '/cart': Cart,
   '/pay': Payment,
   '/history': History,
-  '/rewards': Rewards,
   '/settings': Settings,
 }
 
@@ -104,6 +102,7 @@ function App() {
   }
 
   // Logged in: each role only sees its own pages.
+  if (user.role === 'tenant' && path === '/rewards') return <Redirect to="/settings#points" />
   const pages = pagesByRole[user.role] ?? residentPages
   const Page = pages[path]
   if (!Page) return <Redirect to={homePathFor(user)} />
@@ -112,11 +111,13 @@ function App() {
     <UserContext.Provider value={{ user, setUser }}>
       {user.role === 'tenant' ? (
         <CartProvider key={user.id}>
-          <PointsProvider>
+          <PointsProvider path={path}>
             <Page machinesTitle={machinesTitle} />
           </PointsProvider>
-          {/* The booking helper floats on resident pages, but not during payment. */}
-          {path !== '/pay' && <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />}
+          {/* Account places the helper next to its heading on small screens. */}
+          {path !== '/pay' && path !== '/settings' && (
+            <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />
+          )}
         </CartProvider>
       ) : <Page />}
     </UserContext.Provider>
