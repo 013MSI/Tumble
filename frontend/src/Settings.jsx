@@ -5,7 +5,6 @@ import ManagerLayout from './ManagerLayout'
 import { initials } from './managerData'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { useUser } from './UserContext'
-import TumblePoints from './TumblePoints'
 import './ManagerPlaces.css'
 
 function AccountForm({ section = 'resident' }) {
@@ -170,10 +169,7 @@ function Settings() {
         <h1>Account</h1>
       </section>
 
-      <div className="settings-content">
-        <AccountForm />
-        <TumblePoints />
-      </div>
+      <AccountForm />
       <ResidentNav active="account" />
     </main>
   )

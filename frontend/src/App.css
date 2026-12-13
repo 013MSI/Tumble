@@ -722,13 +722,14 @@ select {
 }
 
 /* =====================================================================
-   Resident app (machines, book, pay, history, account)
+   Resident app (machines, book, pay, history, rewards, account)
    ===================================================================== */
 
 .machines-page,
 .book-page,
 .payment-page,
 .history-page,
+.rewards-page,
 .settings-page {
   max-width: 560px;
   /* Room for the fixed tab bar (61px) plus breathing space. */
@@ -767,7 +768,7 @@ select {
   inset: auto 0 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   margin: 0;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
@@ -794,6 +795,17 @@ select {
 a.machines-nav-item:hover {
   background: var(--color-surface-2);
   color: var(--color-primary);
+}
+
+@media (max-width: 380px) {
+  .machines-nav {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+
+  .machines-nav .machines-nav-item {
+    font-size: 12px;
+  }
 }
 
 .machines-nav-item[aria-current="page"] {
@@ -1269,7 +1281,7 @@ a.machines-nav-item:hover {
 
 /* Tablets: resident pages use the full width, like the manager pages. */
 @media (min-width: 640px) and (max-width: 899px) {
-  .signup-page:is(.machines-page, .book-page, .payment-page, .history-page, .settings-page) {
+  .signup-page:is(.machines-page, .book-page, .payment-page, .history-page, .rewards-page, .settings-page) {
     max-width: 850px;
   }
 }
@@ -2645,6 +2657,7 @@ a.machines-nav-item:hover {
   .book-page,
   .payment-page,
   .history-page,
+  .rewards-page,
   .settings-page {
     max-width: 1120px;
     padding: 24px 40px 64px;

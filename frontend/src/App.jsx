@@ -11,6 +11,7 @@ import Cart from './Cart.jsx'
 import CartProvider from './CartProvider'
 import Payment from './Payment'
 import History from './History'
+import Rewards from './Rewards'
 import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
@@ -32,6 +33,7 @@ const residentPages = {
   '/cart': Cart,
   '/pay': Payment,
   '/history': History,
+  '/rewards': Rewards,
   '/settings': Settings,
 }
 

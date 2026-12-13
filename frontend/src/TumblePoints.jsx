@@ -1,58 +1,64 @@
-import { useEffect, useState } from 'react'
-import { getTumblePoints } from './api'
+import { buildingFormat } from './buildingTime'
+import { money } from './cart'
+import ManagerIcon from './ManagerIcon'
 import './TumblePoints.css'
 
-const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const dateFormat = buildingFormat({ month: 'short', day: 'numeric', year: 'numeric' })
+const changeFormat = new Intl.NumberFormat('en-US', { signDisplay: 'always' })
 const names = { earned: 'Completed booking', redeemed: 'Points used', returned: 'Points returned' }
 
-export default function TumblePoints() {
-  const [wallet, setWallet] = useState(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    getTumblePoints().then((data) => {
-      if (active) setWallet(data)
-    }).catch((err) => {
-      if (active) setError(err.message)
-    })
-    return () => { active = false }
-  }, [])
-
-  const balance = wallet?.balance ?? 0
-  const towardNext = balance % 100
+function RecentActivity({ activity }) {
   return (
-    <section className="points-wallet" aria-label="Tumble Points">
-      <div className="points-wallet-heading">
-        <h2>Tumble Points</h2>
-        <span className="points-wallet-symbol" aria-hidden="true">✦</span>
-      </div>
-      {error ? (
-        <p role="alert" className="points-wallet-error">{error}</p>
+    <section className="points-activity">
+      <h2>Recent activity</h2>
+      {activity.length === 0 ? (
+        <p>Your points will appear here after your first paid cycle.</p>
       ) : (
-        <>
-          <div className="points-wallet-summary">
-            <div><strong>{wallet ? balance.toLocaleString() : '—'}</strong><span> points</span></div>
-            <span className="points-wallet-value">{wallet ? `$${wallet.discount_value} value` : 'Loading…'}</span>
-          </div>
-          <div className="points-wallet-progress" role="progressbar" aria-label="Progress toward next 100 points"
-            aria-valuemin={0} aria-valuemax={100} aria-valuenow={towardNext}>
-            <span style={{ width: `${towardNext}%` }} />
-          </div>
-          <p className="points-wallet-meta">{wallet && balance === 0 ? 'Complete a paid cycle to earn 10 pts per $1' : wallet ? `${100 - towardNext} points to your next $1` : 'Earn 10 points for every $1 spent'}</p>
-          {wallet?.activity?.length > 0 && (
-            <details className="points-wallet-activity">
-              <summary>Recent activity <span aria-hidden="true">⌄</span></summary>
-              {wallet.activity.map((entry) => (
-                <div className="points-wallet-entry" key={`${entry.booking_id}-${entry.event}`}>
-                  <span>{names[entry.event] ?? entry.event} <small>{dateFormat.format(new Date(entry.created_at))}</small></span>
-                  <strong>{entry.points > 0 ? '+' : ''}{entry.points}</strong>
-                </div>
-              ))}
-            </details>
-          )}
-        </>
+        <ul>
+          {activity.map(entry => (
+            <li key={entry.booking_id + '-' + entry.event}>
+              <a href={'/history?booking=' + entry.booking_id}>
+                <span>{names[entry.event]}</span>
+                <time dateTime={entry.created_at}>{dateFormat.format(new Date(entry.created_at))}</time>
+                <strong>{changeFormat.format(entry.points)} pts</strong>
+                <ManagerIcon name="chevron-right" size={16} />
+              </a>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
+  )
+}
+
+export default function TumblePoints({ wallet }) {
+  const { balance, discount_value, activity } = wallet
+  const progress = balance % 100
+  const remaining = 100 - progress
+
+  return (
+    <div className="points-wallet">
+      <section className="points-balance">
+        <h2><ManagerIcon name="gift" /> Tumble Points</h2>
+        <div className="points-value">
+          <strong>{balance.toLocaleString()}</strong>
+          <span>{money.format(discount_value)} value</span>
+        </div>
+        <div className="points-progress" role="progressbar" aria-label="Progress toward the next dollar"
+          aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+          <span style={{ width: progress + '%' }} />
+        </div>
+        <p>{remaining} {remaining === 1 ? 'point' : 'points'} to your next $1</p>
+      </section>
+
+      <section className="points-guide">
+        <h2>How it works</h2>
+        <p>Earn <strong>10 points per $1</strong> on completed cycles when you pay for the entire order by card.</p>
+        <p>Select <strong>Use Tumble Points</strong> at checkout to save $1 for every 100 points.
+          You can use fewer than 100 points, too.</p>
+      </section>
+
+      <RecentActivity activity={activity} />
+    </div>
   )
 }

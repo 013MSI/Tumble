@@ -40,6 +40,7 @@ const navItems = [
   { key: 'machines', label: 'Machines', href: '/machines', icon: 'machines' },
   { key: 'book', label: 'Book', href: '/book', icon: 'calendar' },
   { key: 'history', label: 'History', href: '/history', icon: 'history' },
+  { key: 'rewards', label: 'Rewards', href: '/rewards', icon: 'gift' },
   { key: 'account', label: 'Account', href: '/settings', icon: 'user' },
 ]
 
