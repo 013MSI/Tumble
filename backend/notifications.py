@@ -103,7 +103,7 @@ def cancellation_message(machine_type, machine_id, refund, points, reason):
     if points:
         amounts.append(f"{points:,} {'point' if points == 1 else 'points'}")
     outcome = " + ".join(amounts) + " refunded" if amounts else "No charge"
-    event = "cancelled" if reason == "maintenance" else "offline"
+    event = "cancelled" if reason == "maintenance" else "is out of order. Booking cancelled"
     return f"{machine_label(machine_type).title()} {machine_id} {event} · {outcome}."
 
 

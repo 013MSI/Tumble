@@ -56,7 +56,7 @@ def test_report_reaches_the_manager_and_is_resolved_once(database, machine_manag
 
 def test_taking_the_machine_out_of_order_keeps_the_report_open(database, machine_manager):
     assert send(signed_in_client()).status_code == 201
-    add_booking(database, start_in=3600)
+    booking_id = add_booking(database, start_in=3600)
     report, = machine_manager.get(REPORTS).json["reports"]
     assert (report["reservation_count"], report["in_use"]) == (1, False)
     # The count shown on the page is the one the machine update checks.
@@ -65,6 +65,10 @@ def test_taking_the_machine_out_of_order_keeps_the_report_open(database, machine
     })
     assert changed.status_code == 200, changed.json
     assert changed.json["outage"]["cancelled_count"] == 1
+    # The resident who lost the booking is told, whoever sent the report.
+    alert, = signed_in_client().get("/api/resident/notifications").json["notifications"]
+    assert (alert["kind"], alert["booking_id"]) == ("machine_cancelled", booking_id)
+    assert alert["body"] == "Washer 1 is out of order. Booking cancelled · $2.50 refunded."
     report, = machine_manager.get(REPORTS).json["reports"]
     assert (report["machine_status"], report["resolved_at"], report["reservation_count"]) == ("out_of_order", None, 0)
 
