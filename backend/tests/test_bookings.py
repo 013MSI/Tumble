@@ -762,9 +762,13 @@ def test_paired_checkout_updates_schedule_and_capacity_for_the_catalog(database,
         assert machine["active_booking_until"] is None
         assert shared_machines[booking["machine_id"]]["next_booking_at"] == booking["start_at"]
 
+    # At the booking limit the times are still shown; booking them is refused.
     full = read_availability(resident, 2, future_start)
-    assert full.status_code == 409
-    assert full.json["code"] == "booking_capacity"
+    assert full.status_code == 200
+    assert full.json["slots"][0]["available"] is True
+    refused = resident.post("/api/checkout", json=checkout_body(future_start, machine_id=2))
+    assert refused.status_code == 409
+    assert refused.json["code"] == "booking_capacity"
     assert read_availability(other, 2, future_start).json["slots"][0]["available"] is True
 
 

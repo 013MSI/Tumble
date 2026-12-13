@@ -824,7 +824,8 @@ def resident_availability():
         check_machine_pair(machine_ids, machines)
         now = database_now(cursor)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
-        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids), exclude_cart=cart_id)
+        # Residents at their booking limit may still look at times. Holding a
+        # cart and checking out enforce the limit.
         slots = [
             {
                 "start_at": utc_iso(start_at),

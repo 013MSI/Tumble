@@ -39,9 +39,10 @@ function MachinePicker({ catalog, missing }) {
         </a>
       )}
       {full && <p className="book-picker-notice" role="status">
-        You’ve reached your booking limit. <a href="/history">View booking history</a>
+        You’ve reached your booking limit. You can still look at open times.{' '}
+        <a href="/history">View booking history</a>
       </p>}
-      {!full && !cart.expired && !cart.pending && ['washer', 'dryer'].map((type) => {
+      {!cart.expired && !cart.pending && ['washer', 'dryer'].map((type) => {
         const group = machines.filter((item) => item.type === type)
         if (!group.length) return null
         return (
@@ -59,7 +60,7 @@ function MachinePicker({ catalog, missing }) {
           </section>
         )
       })}
-      {!full && !cart.items.length && !machines.length && (
+      {!cart.items.length && !machines.length && (
         <p className="book-picker-empty">No machines have open booking times. <a href="/machines">See all machines</a></p>
       )}
     </>
@@ -84,6 +85,7 @@ function ChooseTime({ machine, remaining, retry }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const full = !existing && (remaining === 0 || items.length >= cartLimit)
+  // Times stay visible and selectable at the limit; only adding is blocked.
   const blocked = cart.loading || full || cart.pending || (cart.expired && !existing)
 
   const { type: machineType, open_hour: openHour, close_hour: closeHour, duration_min: cycleMinutes } = machine
@@ -99,7 +101,7 @@ function ChooseTime({ machine, remaining, retry }) {
   }, [closeHour, cycleMinutes, dates, day, existing, fixedDay, items, machineType, openHour])
 
   useEffect(() => {
-    if (blocked) return
+    if (cart.loading) return
     let active = true
     getSlotAvailability({ machineId, cartId, starts }).then((slots) => {
       const times = new Map(slots.map((slot) => [slot.start_at, slot.available]))
@@ -111,18 +113,19 @@ function ChooseTime({ machine, remaining, retry }) {
       if (active) setAvailability({ error: failure.message, starts })
     })
     return () => { active = false }
-  }, [blocked, cartId, machineId, starts, machine])
+  }, [cart.loading, cartId, machineId, starts, machine])
 
   const current = availability?.starts === starts ? availability : null
   const slots = current?.times
   const dayStarts = starts.filter((start) => localDate(start) === day)
-  const available = Boolean(!blocked && slots?.get(choice) && dayStarts.includes(choice))
+  const available = Boolean(slots?.get(choice) && dayStarts.includes(choice))
+  const canAdd = available && !blocked
   const end = choice && new Date(Date.parse(choice) + machine.duration_min * 60000)
   const washers = items.filter((item) => item.machine_type === 'washer')
   const action = existing ? 'Save time' : 'Add to cart'
 
   async function add() {
-    if (!available || saving) return
+    if (!canAdd || saving) return
     setSaving(true)
     setError('')
     const item = {
@@ -144,7 +147,6 @@ function ChooseTime({ machine, remaining, retry }) {
 
   let notice = ''
   if (cart.pending) notice = 'Review your last payment before changing the cart.'
-  else if (full) notice = 'You’ve reached your booking limit.'
   else if (cart.expired && !existing) notice = 'Your hold expired. Review your cart to hold the times again.'
   else if (current?.error) notice = current.error
   else if (!slots) notice = 'Checking start times…'
@@ -192,7 +194,7 @@ function ChooseTime({ machine, remaining, retry }) {
             const handoff = machine.type === 'dryer' && finishing.length > 0
             return (
               <button key={start} className={selected ? 'selected' : ''} aria-pressed={selected}
-                disabled={blocked || saving || !open} onClick={() => { setChoice(start); setError('') }}>
+                disabled={saving || !open} onClick={() => { setChoice(start); setError('') }}>
                 {cycleTime.format(new Date(start))}
                 {open === false ? <span className="booking-slot-label">Unavailable</span>
                   : handoff && (
@@ -212,15 +214,16 @@ function ChooseTime({ machine, remaining, retry }) {
           <h2>Selected cycle</h2>
           <p>{cartDate.format(dateLabelInstant(day))}</p>
           <p>{available ? cycleTime.formatRange(new Date(choice), end) : 'Select a start time'}</p>
-          <p className="booking-summary-note">
-            {cart.expired ? 'Check availability in your cart to hold this time.'
+          <p className="booking-summary-note" role={full ? 'status' : undefined}>
+            {full ? 'You’ve reached your booking limit, so you can look at times but not book more.'
+              : cart.expired ? 'Check availability in your cart to hold this time.'
               : items.length ? 'All machines share the same timer.'
                 : 'Your 5-minute hold starts when you add the first machine.'}
           </p>
         </section>
         {error && <p className="payment-notice" role="alert">{error}</p>}
-        <button className="booking-continue" disabled={!available || saving} onClick={add}>
-          {saving ? 'Saving…' : action}
+        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}>
+          {saving ? 'Saving…' : full ? 'Booking limit reached' : action}
         </button>
         <a className="cart-browse" href={items.length ? '/cart' : '/machines'}>
           {items.length ? 'View cart' : 'Back to machines'}
