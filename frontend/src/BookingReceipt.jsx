@@ -47,7 +47,7 @@ export function BookingSummary({ bookings, isReceipt = false }) {
   )
 }
 
-function BookingReceipt({ receipt, onUnavailable }) {
+function BookingReceipt({ receipt, paidWith, onUnavailable }) {
   const heading = useRef(null)
   const [details, setDetails] = useState(null)
   const verified = details !== null
@@ -150,7 +150,7 @@ function BookingReceipt({ receipt, onUnavailable }) {
           {refundedCents > 0 && (
             <p>{amountFormat.format(receipt.cash_paid ?? receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
           )}
-          <p>Simulated payment.</p>
+          <p>{paidWith ? 'Simulated payment with ' + paidWith + '.' : 'Simulated payment.'}</p>
         </section>
 
         <a

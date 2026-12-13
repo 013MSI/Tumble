@@ -22,6 +22,7 @@ if __package__:
     from .reports import reports
     from .rewards import rewards
     from .routes import buildings, health, machines
+    from .saved_cards import saved_cards
     from .waitlist import waitlist
 else:
     from assistant import assistant
@@ -34,6 +35,7 @@ else:
     from reports import reports
     from rewards import rewards
     from routes import buildings, health, machines
+    from saved_cards import saved_cards
     from waitlist import waitlist
 
 app = Flask(__name__)
@@ -67,6 +69,7 @@ app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
 app.register_blueprint(developer)
 app.register_blueprint(rewards)
+app.register_blueprint(saved_cards)
 app.register_blueprint(assistant)
 app.register_blueprint(notifications)
 app.register_blueprint(waitlist)

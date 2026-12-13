@@ -11,7 +11,9 @@ import { subscribeToBookingUpdates } from './bookingUpdates'
 import { formatDuration } from './bookingPhase'
 import PaymentCard from './PaymentCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
-import { initialTestCard, validateTestCard } from './testCard'
+import SavedCards from './SavedCards'
+import { cardLabel, checkoutCard, isDeclineCard, prefilledTestCard, validateTestCard } from './testCard'
+import { useSavedCards } from './useSavedCards'
 import { useUser } from './UserContext'
 
 const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -91,7 +93,8 @@ function Payment() {
   const [quote, setQuote] = useState(null)
   const [quoteError, setQuoteError] = useState(null)
   const [requestVersion, setRequestVersion] = useState(0)
-  const [card, setCard] = useState(() => initialTestCard(window.location.protocol))
+  const [card, setCard] = useState(prefilledTestCard)
+  const [selectedCardId, setSelectedCardId] = useState(null)
   const [cardErrors, setCardErrors] = useState({})
   const [paymentError, setPaymentError] = useState(null)
   const { wallet, error: pointsError } = useWallet()
@@ -99,6 +102,8 @@ function Payment() {
   const [paying, setPaying] = useState(false)
   const inFlight = useRef(false)
   const hasAttempt = Boolean(checkout?.request)
+  const saved = useSavedCards(validSelection && !hasAttempt)
+  const selected = checkoutCard(saved.cards, selectedCardId, window.location.protocol)
   const cartReady = validSelection && !cart.loading && !cart.error && !cart.expired && !cart.notice
   const cartReview = cartReady ? { bookings: cart.items, total: cart.total } : null
   const review = checkout?.review ?? (cartId ? cartReview : quote)
@@ -155,6 +160,11 @@ function Payment() {
   const expired = paymentError?.status === 401
   const accountChanged = paymentError?.code === 'checkout_account_changed'
 
+  function selectCard(id) {
+    setSelectedCardId(id)
+    setCardErrors({})
+  }
+
   function updateCard(field, value) {
     setCard((previous) => ({ ...previous, [field]: value }))
     setCardErrors((previous) => {
@@ -171,13 +181,17 @@ function Payment() {
     if (inFlight.current || !review || rejected || expired || offerEnded || needsReview) return
 
     if (!hasAttempt && !payWithPointsOnly) {
-      const errors = validateTestCard(card)
+      if (!selected) return
+      if (isDeclineCard(selected)) {
+        setCardErrors({ saved: 'This test card was declined. Edit it or choose another card.' })
+        Array.from(event.currentTarget.elements).find(field => field.checked)?.focus()
+        return
+      }
+      const errors = selected.manual ? validateTestCard(card) : {}
       const firstError = Object.keys(errors)[0]
       setCardErrors(errors)
       if (firstError) {
-        const field = firstError === 'choice'
-          ? event.currentTarget.querySelector('input:checked')
-          : event.currentTarget.elements.namedItem('checkout-card-' + firstError)
+        const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
         window.requestAnimationFrame(() => field?.focus())
         return
       }
@@ -197,6 +211,8 @@ function Payment() {
           points_to_redeem: selectedPoints,
         },
         review,
+        // Keep the masked label on this receipt even if the card is edited later.
+        paidWith: !payWithPointsOnly && selected?.card_id ? cardLabel(selected) : null,
       }
       setCheckout(attempt)
       saveCheckout(storageKey, attempt)
@@ -224,7 +240,7 @@ function Payment() {
   }
 
   if (checkout?.receipt?.bookings?.length) {
-    return <BookingReceipt receipt={checkout.receipt} onUnavailable={returnToBooking} />
+    return <BookingReceipt receipt={checkout.receipt} paidWith={checkout.paidWith} onUnavailable={returnToBooking} />
   }
 
   if (!review || accountChanged || offerEnded) {
@@ -289,16 +305,20 @@ function Payment() {
       </section>
 
       <BookingSummary bookings={review.bookings} />
-      {payWithPointsOnly ? (
-        <form id="checkout-points-form" onSubmit={pay} />
-      ) : (
+      {!payWithPointsOnly && !hasAttempt && (
+        <SavedCards saved={saved} selected={selected} onSelect={selectCard}
+          disabled={paying || rejected || expired} error={cardErrors.saved} />
+      )}
+      {!payWithPointsOnly && !hasAttempt && selected?.manual ? (
         <PaymentCard
           card={card}
           errors={cardErrors}
           onChange={updateCard}
           onSubmit={pay}
-          disabled={hasAttempt || paying || rejected || expired}
+          disabled={paying || rejected || expired}
         />
+      ) : (
+        <form id="checkout-card-form" onSubmit={pay} />
       )}
 
       <div className="checkout-aside">
@@ -339,13 +359,13 @@ function Payment() {
         <button
           className="payment-submit"
           type="submit"
-          form={payWithPointsOnly ? 'checkout-points-form' : 'checkout-card-form'}
+          form="checkout-card-form"
           aria-busy={paying}
-          disabled={paying || rejected || expired || needsReview}
+          disabled={paying || rejected || expired || needsReview || (!hasAttempt && !payWithPointsOnly && !selected)}
         >
           {buttonLabel}
         </button>
-        {invalidFields > 0 && !cardErrors.choice && !payWithPointsOnly && (
+        {invalidFields > 0 && selected?.manual && !payWithPointsOnly && (
           <p className="payment-notice" role="status">
             Check {invalidFields === 1 ? 'the highlighted card field' : 'the ' + invalidFields + ' highlighted card fields'}.
           </p>
