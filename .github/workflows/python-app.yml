@@ -1,39 +1,93 @@
-# This workflow will install Python dependencies, run tests and lint with a single version of Python
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
-
-name: Python application
+# Checks for every pull request into main. The three job names (Backend, Frontend, Docker)
+# are the required status checks in the branch ruleset, so update it if you rename one.
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+    branches: [main]
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build:
-
+  backend:
+    name: Backend
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysql -h127.0.0.1 -uroot -pci-only -e 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.10
-      uses: actions/setup-python@v3
-      with:
-        python-version: "3.10"
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install flake8 pytest
-        python -m pip install -r backend/requirements.txt
-    - name: Lint with flake8
-      run: |
-        # stop the build if there are Python syntax errors or undefined names
-        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    - name: Test with pytest
-      run: |
-        python -m pytest
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13" # Same as backend/Dockerfile
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt flake8 pytest
+      - name: Lint (syntax errors, undefined names, unused imports)
+        run: |
+          flake8 backend --select=E9,F63,F7,F82 --show-source
+          flake8 backend --exclude=tests --select=F --show-source
+      - name: Test
+        env:
+          # Without these, pytest skips every test that needs a database and still passes.
+          TUMBLE_TEST_MYSQL_PORT: "3306"
+          TUMBLE_TEST_MYSQL_PASSWORD: ci-only
+        run: python -m pytest backend/tests
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22" # Same as frontend/Dockerfile
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Test
+        run: node --test src/*.test.js
+      - run: npm run build
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MYSQL_PASSWORD: ci-only
+      MYSQL_ROOT_PASSWORD: ci-only-root
+      FLASK_SECRET_KEY: ci-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start the app
+        run: docker compose up --build --detach --wait --wait-timeout 300
+      - name: Log in through the web server
+        run: |
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/login
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/auth/login \
+            --json '{"email": "james@tumble.test", "password": "password123"}'
+      - name: Show logs
+        if: failure()
+        run: docker compose logs --no-color
