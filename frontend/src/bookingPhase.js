@@ -29,6 +29,11 @@ export function getPhase(booking, nowMs) {
   return { phase: 'upcoming', opensInMs: opensAt - nowMs }
 }
 
+// The server allows cancelling until the start time, whenever check-in opens.
+export function canCancelBooking(booking, nowMs) {
+  return booking.status === 'booked' && !booking.checked_in_at && nowMs < Date.parse(booking.start_at)
+}
+
 // Use the same server-adjusted clock as check-in so a missed booking drops
 // off the Book tab even before the next response confirms the forfeit.
 export function currentBookingCards(bookings, nowMs) {

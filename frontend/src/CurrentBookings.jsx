@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
-import { PHASE_LABELS, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
+import { PHASE_LABELS, canCancelBooking, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { BUILDING_TIME_ZONE } from './buildingTime'
 import CancelBookingDialog from './CancelBookingDialog'
@@ -175,7 +175,8 @@ function CurrentBookings() {
     )
   }
 
-  const cards = currentBookingCards(data.bookings, now + data.offsetMs)
+  const serverNow = now + data.offsetMs
+  const cards = currentBookingCards(data.bookings, serverNow)
 
   return (
     <section className="current-bookings" aria-labelledby="current-bookings-title">
@@ -201,6 +202,16 @@ function CurrentBookings() {
             const start = new Date(booking.start_at)
             const opensAt = new Date(booking.check_in_opens_at)
             const machineName = machineLabel(booking)
+            const cancelButton = canCancelBooking(booking, serverNow) && (
+              <button
+                type="button"
+                className="current-booking-cancel"
+                aria-label={`Cancel ${machineName}, ${start.toLocaleDateString('en-US', dateFormat)} at ${start.toLocaleTimeString('en-US', timeFormat)}`}
+                onClick={(event) => openCancellation(booking, event.currentTarget)}
+              >
+                Cancel
+              </button>
+            )
 
             return (
               <article className="current-booking-card" key={booking.booking_id}
@@ -222,14 +233,7 @@ function CurrentBookings() {
                     <p className="current-booking-note">
                       Check-in opens at {opensAt.toLocaleTimeString('en-US', timeFormat)}
                     </p>
-                    <button
-                      type="button"
-                      className="current-booking-cancel"
-                      aria-label={`Cancel ${machineName}, ${start.toLocaleDateString('en-US', dateFormat)} at ${start.toLocaleTimeString('en-US', timeFormat)}`}
-                      onClick={(event) => openCancellation(booking, event.currentTarget)}
-                    >
-                      Cancel
-                    </button>
+                    {cancelButton}
                   </div>
                 )}
 
@@ -253,6 +257,7 @@ function CurrentBookings() {
                           : 'Payment must be confirmed before you can check in.'}
                       </p>
                     )}
+                    {cancelButton}
                   </div>
                 )}
 
@@ -282,9 +287,8 @@ function CurrentBookings() {
           keepNote={cards.some(({ booking, state }) =>
             state.phase !== 'completed' && booking.booking_id !== cancelling[0].booking_id
           ) && 'Only this booking is cancelled. Your other bookings stay booked.'}
-          // Bookings can't be cancelled once they start.
-          changed={!cards.some(({ booking, state }) =>
-            state.phase === 'upcoming' && booking.booking_id === cancelling[0].booking_id
+          changed={!cards.some(({ booking }) =>
+            canCancelBooking(booking, serverNow) && booking.booking_id === cancelling[0].booking_id
           )}
           onCancelled={finishCancellation}
           onClose={closeCancellation}

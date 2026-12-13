@@ -119,6 +119,11 @@
   cursor: pointer;
 }
 
+.current-booking-action .current-booking-cancel {
+  align-self: flex-end;
+  margin: 0 -10px -8px 0;
+}
+
 .current-booking-cancel:hover {
   background: var(--color-danger-bg);
 }
