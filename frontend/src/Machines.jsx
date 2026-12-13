@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { cartLimit, useCart } from './cart'
+import { useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
 import MachineCard from './MachineCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
@@ -118,9 +118,9 @@ function Machines({ machinesTitle }) {
         {visibleMachines.map((machine) => {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
           const selected = cart.items.some((item) => item.machine_id === machine.machine_id)
-          const hasCapacity = cart.items.length < cartLimit && (remainingCapacity === null || remainingCapacity > 0)
+          // Times stay viewable at the booking limit; the Book page blocks adding.
           const canBook = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
-            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0 && hasCapacity))
+            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0))
           return (
             <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
               {machine.active_booking_until && (
@@ -157,11 +157,11 @@ function Machines({ machinesTitle }) {
                   className={canBook ? 'machine-book primary' : 'machine-book disabled'}
                   disabled={!canBook}
                   onClick={() => {
-                    // With room left, a machine already in the cart can take another time.
-                    window.location.href = selected && !hasCapacity ? '/cart' : '/book?machine=' + machine.machine_id
+                    // A machine already in the cart can take more times; at the limit, times can still be viewed.
+                    window.location.href = '/book?machine=' + machine.machine_id
                   }}
                 >
-                  {selected && !hasCapacity ? 'View in cart' : 'View times'} <span aria-hidden="true">→</span>
+                  View times <span aria-hidden="true">→</span>
                 </button>
               </div>
             </MachineCard>

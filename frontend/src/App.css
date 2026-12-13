@@ -296,8 +296,7 @@ select {
    ===================================================================== */
 
 .role-toggle,
-.machine-filters,
-.history-tabs {
+.machine-filters {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
@@ -308,8 +307,7 @@ select {
 }
 
 .role-option,
-.machine-filters button,
-.history-tabs button {
+.machine-filters button {
   position: relative;
   display: flex;
   align-items: center;
@@ -329,14 +327,12 @@ select {
 }
 
 .role-option:hover,
-.machine-filters button:hover,
-.history-tabs button:hover {
+.machine-filters button:hover {
   color: var(--color-text);
 }
 
 .role-option.selected,
-.machine-filters button.selected,
-.history-tabs button.selected {
+.machine-filters button.selected {
   border-color: var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
@@ -1809,9 +1805,22 @@ a.machines-nav-item:hover {
   .cart-page .payment-summary {
     padding: 16px;
   }
+}
 
+/* The item layout follows the width of the cart box, not the screen: on
+   desktop the sidebar and the checkout column can make the box narrow. */
+.cart-page .payment-summary {
+  container-type: inline-size;
+}
+
+.cart-item-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 459px) {
   .cart-item {
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     padding: 14px 0 4px;
   }
@@ -2121,7 +2130,6 @@ a.machines-nav-item:hover {
 /* ---- History ---- */
 
 .history-toolbar,
-.history-filters,
 .history-actions {
   display: flex;
   align-items: center;
@@ -2133,11 +2141,6 @@ a.machines-nav-item:hover {
   margin-top: 20px;
 }
 
-.history-filters {
-  gap: 2px;
-}
-
-.history-filters button,
 .history-actions button,
 .history-empty button {
   min-height: 38px;
@@ -2151,18 +2154,36 @@ a.machines-nav-item:hover {
   cursor: pointer;
 }
 
-.history-filters button:hover,
 .history-empty button:hover {
   background: var(--color-surface-2);
 }
 
-.history-filters button[aria-pressed="true"] {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
+/* One dropdown filters by booking status or payment state. */
+.history-filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-text-2);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .history-select {
-  display: none;
+  min-width: 200px;
+  height: 44px;
+  padding: 0 40px 0 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  appearance: none;
+  background: var(--color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%23205457' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 7 4.5 4.5L13.5 7'/%3E%3C/svg%3E") no-repeat right 14px center;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-select:hover {
+  border-color: var(--color-text-2);
 }
 
 .history-records {
@@ -2340,12 +2361,29 @@ a.machines-nav-item:hover {
   padding: 8px 12px;
 }
 
-.history-actions button {
+.history-actions button,
+.history-line-cancel {
   color: var(--color-danger);
 }
 
-.history-actions button:hover {
+.history-actions button:hover,
+.history-line-cancel:hover {
   background: var(--color-danger-bg);
+}
+
+/* Cancel one machine: sits in the line's empty date column. */
+.history-line-cancel {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  min-height: 36px;
+  margin-left: -10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: 600 13px var(--font-body);
+  cursor: pointer;
 }
 
 @media (max-width: 899px) {
@@ -2357,33 +2395,13 @@ a.machines-nav-item:hover {
     margin-top: 4px;
   }
 
-  .history-toolbar {
-    gap: 8px;
-  }
-
-  .history-tabs {
-    flex: 1;
-  }
-
-  .history-tabs button {
-    padding-inline: 4px;
-    font-size: 13px;
-  }
-
-  .history-filters,
   .history-columns {
     display: none;
   }
 
+  .history-filter,
   .history-select {
-    display: block;
-    height: 44px;
-    padding-inline: 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-control);
-    background: var(--color-surface);
-    font-size: 13px;
-    font-weight: 500;
+    flex: 1;
   }
 
   .history-list li:first-child {
@@ -2436,7 +2454,7 @@ a.machines-nav-item:hover {
     grid-template-areas:
       "machine amount"
       "time amount"
-      "status status";
+      "status cancel";
     gap: 4px 8px;
     padding: 12px 14px;
   }
@@ -2444,6 +2462,7 @@ a.machines-nav-item:hover {
   .history-line-machine { grid-area: machine; }
   .history-line-time { grid-area: time; }
   .history-line-status { grid-area: status; }
+  .history-line-cancel { grid-area: cancel; justify-self: end; margin: 0 -10px 0 0; }
 
   .history-line-machine small,
   .history-line-status small,
@@ -2735,11 +2754,6 @@ a.machines-nav-item:hover {
     font-size: 40px;
   }
 
-  .history-tabs {
-    align-self: flex-start;
-    min-width: 320px;
-  }
-
   .book-picker-list {
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
     gap: 12px;
@@ -2911,6 +2925,49 @@ a.machines-nav-item:hover {
   justify-content: center;
   align-items: center;
   gap: 12px;
+}
+
+/* Expired cart popup: hold the times again, or let them go. */
+.cart-expired-dialog {
+  text-align: left;
+}
+
+.cart-expired-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.cart-expired-actions button {
+  justify-content: center;
+  width: 100%;
+  min-height: 46px;
+}
+
+.cart-expired-dialog .logout-error {
+  margin: -8px 0 16px;
+}
+
+/* An expired hold "breathes" red in the header until the resident acts. */
+.cart-clock[data-expired] {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cart-link:has(.cart-clock[data-expired]) {
+    animation: cart-expired-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes cart-expired-breathe {
+  0%, 100% {
+    border-color: var(--color-border);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-danger) 18%, transparent);
+  }
 }
 
 .logout-dialog .logout-actions button {

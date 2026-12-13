@@ -36,9 +36,10 @@ function MachinePicker({ catalog, missing }) {
         </a>
       )}
       {full && <p className="book-picker-notice" role="status">
-        You’ve reached your booking limit. <a href="/history">View booking history</a>
+        You’ve reached your booking limit. You can still look at open times.{' '}
+        <a href="/history">View booking history</a>
       </p>}
-      {!full && !cart.expired && !cart.pending && ['washer', 'dryer'].map((type) => {
+      {!cart.expired && !cart.pending && ['washer', 'dryer'].map((type) => {
         const group = machines.filter((item) => item.type === type)
         if (!group.length) return null
         return (
@@ -56,7 +57,7 @@ function MachinePicker({ catalog, missing }) {
           </section>
         )
       })}
-      {!full && !cart.items.length && !machines.length && (
+      {!cart.items.length && !machines.length && (
         <p className="book-picker-empty">No machines have open booking times. <a href="/machines">See all machines</a></p>
       )}
     </>
@@ -159,6 +160,7 @@ function ChooseTime({ machine, remaining, retry }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const full = !existing && (remaining === 0 || items.length >= cartLimit)
+  // Times stay visible and selectable at the limit; only adding is blocked.
   const blocked = cart.loading || full || cart.pending || (cart.expired && !existing)
   // Bookings left for this visit. remaining already counts what's in the cart.
   const room = existing ? 1 : Math.max(0, Math.min(cartLimit - items.length, remaining ?? cartLimit))
@@ -177,7 +179,7 @@ function ChooseTime({ machine, remaining, retry }) {
   }, [closeHour, cycleMinutes, existing, items, machineType, openHour, weekDates])
 
   useEffect(() => {
-    if (blocked) return
+    if (cart.loading) return
     let active = true
     // The server checks at most 100 starts per request.
     const batches = []
@@ -194,7 +196,7 @@ function ChooseTime({ machine, remaining, retry }) {
       if (active) setChecked({ starts, error: failure.message })
     })
     return () => { active = false }
-  }, [blocked, cartId, machineId, starts, machine])
+  }, [cart.loading, cartId, machineId, starts, machine])
 
   const current = checked?.starts === starts ? checked : null
   const ready = Boolean(current && !current.error)
@@ -204,7 +206,9 @@ function ChooseTime({ machine, remaining, retry }) {
   const inCart = (start) => overlapsCart(items, machineId, start, endOf(start).getTime(), existing)
   const openAt = (start) => known.get(start) === true && !inCart(start)
   const dayStarts = starts.filter((start) => localDate(start) === day)
-  const chosen = blocked ? [] : picked.filter(openAt).sort()
+  // At the limit, times can still be picked to look at; only adding is blocked.
+  const chosen = picked.filter(openAt).sort()
+  const canAdd = chosen.length > 0 && !blocked
   // Two picked times on one machine can't overlap (a dryer handoff can start mid-hour).
   const clashes = (start) => chosen.some((other) => other !== start &&
     Date.parse(other) < endOf(start).getTime() && Date.parse(start) < endOf(other).getTime())
@@ -226,7 +230,7 @@ function ChooseTime({ machine, remaining, retry }) {
   }
 
   async function add() {
-    if (!chosen.length || saving) return
+    if (!canAdd || saving) return
     setSaving(true)
     setError('')
     const added = chosen.map((start) => ({
@@ -248,7 +252,6 @@ function ChooseTime({ machine, remaining, retry }) {
 
   let notice = ''
   if (cart.pending) notice = 'Review your last payment before changing the cart.'
-  else if (full) notice = 'You’ve reached your booking limit.'
   else if (cart.expired && !existing) notice = 'Your hold expired. Review your cart to hold the times again.'
   else if (current?.error) notice = current.error
   else if (!ready) notice = 'Checking start times…'
@@ -308,12 +311,12 @@ function ChooseTime({ machine, remaining, retry }) {
             const open = openAt(start)
             const selected = chosen.includes(start)
             // Once every place left is picked, only picked times stay clickable.
-            const unavailable = !selected && (clashes(start) || (!existing && chosen.length >= room))
+            const unavailable = !selected && (clashes(start) || (!existing && chosen.length >= Math.max(room, 1)))
             const finishing = washers.filter((washer) => washer.end_at === start)
             const handoff = machine.type === 'dryer' && finishing.length > 0
             return (
               <button key={start} className={selected ? 'selected' : ''} aria-pressed={selected}
-                disabled={blocked || saving || !ready || !open || unavailable} onClick={() => toggle(start)}>
+                disabled={saving || !ready || !open || unavailable} onClick={() => toggle(start)}>
                 {cycleTime.format(new Date(start))}
                 {held ? <span className="booking-slot-label">In cart</span>
                   : ready && known.get(start) === false ? <span className="booking-slot-label">Unavailable</span>
@@ -349,15 +352,16 @@ function ChooseTime({ machine, remaining, retry }) {
             </ul>
           ) : <p>{existing ? 'Select a start time' : 'Select one or more start times'}</p>}
           {chosen.length > 1 && <p>{money.format(chosen.length * Number(machine.cost))} total</p>}
-          <p className="booking-summary-note">
-            {cart.expired ? 'Check availability in your cart to hold this time.'
+          <p className="booking-summary-note" role={full ? 'status' : undefined}>
+            {full ? 'You’ve reached your booking limit, so you can look at times but not book more.'
+              : cart.expired ? 'Check availability in your cart to hold this time.'
               : items.length ? 'All machines share the same timer.'
                 : 'Your 5-minute hold starts when you add the first machine.'}
           </p>
         </section>
         {error && <p className="payment-notice" role="alert">{error}</p>}
-        <button className="booking-continue" disabled={!chosen.length || saving} onClick={add}>
-          {saving ? 'Saving…' : action}
+        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}>
+          {saving ? 'Saving…' : full ? 'Booking limit reached' : action}
         </button>
         <a className="cart-browse" href={items.length ? '/cart' : '/machines'}>
           {items.length ? 'View cart' : 'Back to machines'}
