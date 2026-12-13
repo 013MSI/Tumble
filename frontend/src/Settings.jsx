@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { updateMe } from './api'
-import AssistantWidget from './Assistant'
 import LogoutButton from './LogoutButton'
 import ManagerLayout from './ManagerLayout'
 import { initials } from './managerData'
-import { ResidentHeader, ResidentNav, ResidentProfile } from './ResidentLayout'
+import { ResidentHeader, ResidentHeading, ResidentNav, ResidentProfile } from './ResidentLayout'
 import { useUser } from './UserContext'
 import './ManagerPlaces.css'
 
@@ -166,10 +165,7 @@ function Settings() {
   return (
     <main className="signup-page settings-page">
       <ResidentHeader />
-      <div className="settings-heading">
-        <div className="signup-intro"><h1>Account</h1></div>
-        <AssistantWidget />
-      </div>
+      <ResidentHeading><h1>Account</h1></ResidentHeading>
       <ResidentProfile inAccount />
 
       <AccountForm />

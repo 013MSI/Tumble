@@ -114,8 +114,8 @@ function App() {
           <PointsProvider path={path}>
             <Page machinesTitle={machinesTitle} />
           </PointsProvider>
-          {/* Account places the helper next to its heading on small screens. */}
-          {path !== '/pay' && path !== '/settings' && (
+          {/* Book, Cart and Account put the helper beside the title on small screens. */}
+          {(path === '/machines' || path === '/history') && (
             <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />
           )}
         </CartProvider>

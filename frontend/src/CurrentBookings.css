@@ -182,7 +182,7 @@
   /* On the booking screen the page is a two-column grid; this section spans both columns. */
   .book-page > .current-bookings {
     grid-column: 1 / -1;
-    margin-top: 8px;
+    margin-top: 24px;
   }
 
   .current-bookings-list {

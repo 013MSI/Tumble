@@ -6,7 +6,7 @@ import { bookingDates, bookingStartAt, hoursLabel, machineStarts } from './booki
 import { buildingFormat, dateLabelInstant } from './buildingTime'
 import { cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, overlapsCart, useCart } from './cart'
 import { checkoutStorageKey, readCheckout } from './checkoutSession'
-import { ResidentHeader, ResidentNav } from './ResidentLayout'
+import { ResidentHeader, ResidentHeading, ResidentNav } from './ResidentLayout'
 import CurrentBookings from './CurrentBookings'
 import Waitlist from './Waitlist'
 import MachineIcon from './MachineIcon'
@@ -26,10 +26,10 @@ function MachinePicker({ catalog, missing }) {
   const machines = (catalog?.machines ?? []).filter(canChooseMachine)
   return (
     <>
-      <section className="signup-intro">
+      <ResidentHeading>
         <h1>Book a machine</h1>
         {remaining != null && <p>{remaining} {remaining === 1 ? 'booking' : 'bookings'} left</p>}
-      </section>
+      </ResidentHeading>
       <CurrentBookings />
       <Waitlist />
       {missing && <p className="book-picker-notice" role="alert">This machine is unavailable.</p>}
@@ -52,6 +52,7 @@ function MachinePicker({ catalog, missing }) {
             <div className="book-picker-list">
               {group.map((item) => (
                 <a href={'/book?machine=' + item.machine_id} className="book-picker-item" key={item.machine_id}>
+                  <MachineIcon type={item.type} />
                   <span className="book-picker-name">{machineLabel(item)}</span>
                   <span className="book-picker-meta">{money.format(item.cost)} · {item.duration_min} min</span>
                   <span className="book-picker-arrow" aria-hidden="true">→</span>
@@ -271,9 +272,9 @@ function ChooseTime({ machine, remaining, retry }) {
 
   return (
     <>
-      <section className="signup-intro">
+      <ResidentHeading>
         <h1>{existing ? 'Edit your time' : 'Choose times'}</h1>
-      </section>
+      </ResidentHeading>
       <section className="booking-summary">
         <MachineIcon type={machine.type} />
         <div>

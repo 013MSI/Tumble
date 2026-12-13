@@ -1,4 +1,5 @@
 import LogoutButton from './LogoutButton'
+import AssistantWidget from './Assistant'
 import { CartIcon } from './CartFlight'
 import NotificationsBell from './NotificationsBell'
 import ManagerIcon from './ManagerIcon'
@@ -6,6 +7,7 @@ import { useCart } from './cart'
 import { initials } from './managerData'
 import { useWallet } from './PointsContext'
 import { useUser } from './UserContext'
+import './ResidentLayout.css'
 
 export function ResidentHeader() {
   const { items, countdown, expired, pending, cartLink } = useCart()
@@ -30,6 +32,15 @@ export function ResidentHeader() {
         <LogoutButton className="resident-account-link" />
       </div>
     </header>
+  )
+}
+
+export function ResidentHeading({ children }) {
+  return (
+    <div className="resident-heading">
+      <section className="signup-intro">{children}</section>
+      <AssistantWidget />
+    </div>
   )
 }
 

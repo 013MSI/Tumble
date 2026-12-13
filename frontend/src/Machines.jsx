@@ -66,7 +66,9 @@ function Machines({ machinesTitle }) {
   return (
     <main className="signup-page machines-page">
       <ResidentHeader />
-      {notices?.announcements.map(item => <p key={item.announcement_id} role="status" className="inventory-notice" style={{padding: 12, background: "#fff3cd", color: "#332700"}}>{item.message}</p>)}
+      {notices?.announcements.map(item => (
+        <p key={item.announcement_id} role="status" className="building-notice">{item.message}</p>
+      ))}
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
@@ -79,6 +81,15 @@ function Machines({ machinesTitle }) {
         </div>
         <div className="machines-heading-art" aria-hidden="true">
           <img src={laundryRoom} alt="" width="640" height="481" />
+          <svg className="laundry-suds" viewBox="0 0 72 74" fill="none">
+            <g stroke="currentColor" strokeWidth="1.5">
+              <circle cx="39" cy="40" r="16" fill="currentColor" fillOpacity=".1" />
+              <circle cx="15" cy="62" r="7" />
+              <circle cx="63" cy="14" r="5" />
+              <path d="M30 36q2-5 7-6" strokeLinecap="round" strokeWidth="3" />
+            </g>
+            <path d="M14 10q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Z" fill="currentColor" />
+          </svg>
         </div>
       </section>
 
@@ -128,7 +139,8 @@ function Machines({ machinesTitle }) {
           const canView = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
             !outOfService.has(machine.status) && (selected || slotsVerified)
           return (
-            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
+            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}
+              className={selected ? 'in-cart' : ''}>
               {machine.active_booking_until && (
                 <p className="machine-details">
                   Booked until{' '}
@@ -149,6 +161,7 @@ function Machines({ machinesTitle }) {
                 <p className="machine-details">{machine.reservation_count} bookings</p>
               )}
 
+              {selected && <p className="machine-in-cart">In cart</p>}
               <div className="machine-card-bottom">
                 {slotsVerified && (
                   <p className="machine-openings">

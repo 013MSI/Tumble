@@ -1365,13 +1365,13 @@ a.machines-nav-item:hover {
 
 .book-picker-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    'name arrow'
-    'meta arrow';
+    'tile name arrow'
+    'tile meta arrow';
   align-items: center;
-  column-gap: 16px;
-  padding: 16px 20px;
+  column-gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-surface);
@@ -1380,6 +1380,10 @@ a.machines-nav-item:hover {
   transition:
     border-color var(--duration) var(--ease),
     background-color var(--duration) var(--ease);
+}
+
+.book-picker-item .machine-icon {
+  grid-area: tile;
 }
 
 .book-picker-item:hover {
@@ -1497,7 +1501,7 @@ a.machines-nav-item:hover {
   cursor: not-allowed;
 }
 
-.booking-options button.selected:not(:disabled) {
+.booking-options button.selected {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-on-primary);
@@ -1740,6 +1744,23 @@ a.machines-nav-item:hover {
   }
 }
 
+/* At the first desktop widths the sidebar and summary leave less room
+   than on a tablet. Give each day and the calendar a full tap target. */
+@media (min-width: 900px) and (max-width: 1119px) {
+  .booking-date-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .booking-options.booking-week {
+    display: contents;
+  }
+
+  .booking-calendar-button {
+    width: 100%;
+  }
+}
+
 .booking-availability-retry,
 .payment-history-link {
   display: inline-flex;
@@ -1852,6 +1873,11 @@ a.machines-nav-item:hover {
 
   .booking-summary {
     padding: 14px;
+  }
+
+  .booking-summary p {
+    font-size: 13px;
+    text-wrap: pretty;
   }
 }
 
@@ -2749,10 +2775,18 @@ a.machines-nav-item:hover {
     align-content: start;
   }
 
+  @media (max-width: 1199px) {
+    .book-page:has(.booking-summary),
+    .cart-page:has(.payment-summary) {
+      grid-template-columns: minmax(0, 1fr) clamp(275px, 29vw, 348px);
+      column-gap: 24px;
+    }
+  }
+
   /* Header and title span both columns (the sidebar is outside the grid);
      details fill the left column; the aside sticks on the right. */
   .book-page > .signup-header,
-  .book-page > .signup-intro,
+  .resident-heading,
   .payment-page > .signup-header,
   .payment-page > .signup-intro {
     grid-column: 1 / -1;
@@ -2799,7 +2833,7 @@ a.machines-nav-item:hover {
   }
 
   /* Account: a focused form on its own surface */
-  .settings-page > .settings-heading,
+  .settings-page > .resident-heading,
   .settings-page > .settings-form,
   .settings-page > .settings-logout-button {
     width: 100%;

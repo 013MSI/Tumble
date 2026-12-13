@@ -493,41 +493,42 @@
   }
 }
 
-/* Keep the helper clear of the Account fields and Save button. */
+/* Leave form fields, times, and checkout buttons unobstructed. */
 @media (max-width: 1199px) {
-  .settings-heading .assistant-hint {
+  .resident-heading .assistant-hint {
     display: none;
   }
-}
 
-@media (max-width: 899px) {
-  .settings-heading {
+  .resident-heading {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    margin-top: 16px;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: clamp(16px, 3vw, 34px);
     min-height: 44px;
   }
 
-  .settings-heading .signup-intro {
-    margin-top: 0;
+  .resident-heading .signup-intro {
+    margin-top: 4px;
+    min-width: 0;
   }
 
-  .settings-heading .assistant-widget:not(:has(.assistant-panel)) {
+  .resident-heading .assistant-widget:not(:has(.assistant-panel)) {
     position: static;
+    flex: none;
     z-index: auto;
   }
 
-  .settings-heading .assistant-launcher {
+  .resident-heading .assistant-launcher {
     width: 44px;
     height: 44px;
   }
 
-  .settings-heading .assistant-launcher:hover {
+  .resident-heading .assistant-launcher:hover {
     transform: none;
   }
 
-  .settings-heading .assistant-mascot {
+  .resident-heading .assistant-mascot {
     width: 32px;
     height: 32px;
   }
