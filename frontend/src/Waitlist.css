@@ -52,6 +52,12 @@
   color: var(--color-primary);
 }
 
+.waitlist-copy .waitlist-open {
+  color: var(--color-success);
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
 .waitlist-copy [role="timer"] {
   font-weight: 600;
   white-space: nowrap;

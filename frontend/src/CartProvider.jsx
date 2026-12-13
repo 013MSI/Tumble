@@ -141,8 +141,9 @@ function CartProvider({ children }) {
     if (cartId === id) store(empty)
   }
 
-  // The popup appears on any resident page the moment the hold expires.
-  const expiredNotice = showExpiredNotice({
+  // An unrelated five-minute hold must not interrupt the offer's own checkout.
+  const reviewingOffer = window.location.pathname === '/pay' && new URLSearchParams(window.location.search).has('offer')
+  const expiredNotice = !reviewingOffer && showExpiredNotice({
     expired,
     pending,
     paymentStarted: Boolean(id && readCheckout(cartCheckoutKey(user.id, id))?.request),

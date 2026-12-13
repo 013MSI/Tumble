@@ -4,6 +4,10 @@ import BookingReceipt, { BookingSummary } from './BookingReceipt'
 import { bookingStartAt } from './bookingTimes'
 import { cartCheckoutKey, checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
 import { useCart } from './cart'
+import { getWaitlist } from './residentExtras'
+import { offerTimeLeft } from './waitlistState'
+import { subscribeToBookingUpdates } from './bookingUpdates'
+import { formatDuration } from './bookingPhase'
 import PaymentCard from './PaymentCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { prefilledTestCard, validateTestCard } from './testCard'
@@ -46,13 +50,28 @@ async function loadReview(machineId, dryerId, startAt) {
   return { bookings, total: (totalCents / 100).toFixed(2) }
 }
 
+// Offers have independent, nonrenewable carts. Never replace the resident's
+// regular cart or reset the offer deadline on refresh or payment retry.
+async function loadOffer(offerId) {
+  const data = await getWaitlist()
+  const entry = data.entries.find((row) => String(row.offer?.offer_id) === offerId)
+  if (!entry?.offer) throw new Error('This waitlist offer has ended. Check your waitlist for other openings.')
+  const { cart_id, machine_id, start_at, end_at, amount, expires_at } = entry.offer
+  return {
+    cart_id, expires_at, serverTime: data.server_time, receivedAt: Date.now(),
+    bookings: [{ machine_id, machine_type: entry.machine_type, start_at, end_at, amount }],
+    total: amount,
+  }
+}
+
 function Payment() {
   const { user } = useUser()
   const cart = useCart()
   const [checkoutResidentId] = useState(user.id)
   const search = window.location.search
   const params = new URLSearchParams(search)
-  const cartId = params.get('cart')
+  const offerId = params.get('offer')
+  const cartId = offerId ? null : params.get('cart')
   const machineId = Number(params.get('machine'))
   const dryerParam = params.get('dryer')
   const dryerId = !dryerParam || dryerParam === 'false' ? null : Number(dryerParam)
@@ -61,10 +80,12 @@ function Payment() {
   const startAt = bookingStartAt(date, time)
   const legacySelection = Number.isSafeInteger(machineId) && machineId > 0 && startAt !== null &&
     (dryerId === null || (Number.isSafeInteger(dryerId) && dryerId > 0))
-  const validSelection = cartId ? cartId === cart.id && cart.items.length > 0 : legacySelection
-  const storageKey = cartId ? cartCheckoutKey(checkoutResidentId, cartId)
+  const validSelection = offerId ? /^[1-9]\d*$/.test(offerId)
+    : cartId ? cartId === cart.id && cart.items.length > 0 : legacySelection
+  const storageKey = offerId ? cartCheckoutKey(checkoutResidentId, 'offer-' + offerId)
+    : cartId ? cartCheckoutKey(checkoutResidentId, cartId)
     : checkoutStorageKey(checkoutResidentId, machineId, dryerId, date, time)
-  const bookingPath = cartId ? '/cart' : '/book' + search
+  const bookingPath = offerId ? '/book#waitlist' : cartId ? '/cart' : '/book' + search
   const [checkout, setCheckout] = useState(() => (cartId || validSelection) ? readCheckout(storageKey) : null)
   const [quote, setQuote] = useState(null)
   const [quoteError, setQuoteError] = useState(null)
@@ -81,6 +102,16 @@ function Payment() {
   const cartReady = validSelection && !cart.loading && !cart.error && !cart.expired && !cart.notice
   const cartReview = cartReady ? { bookings: cart.items, total: cart.total } : null
   const review = checkout?.review ?? (cartId ? cartReview : quote)
+  const [now, setNow] = useState(Date.now)
+  const countdown = offerId && review && !hasAttempt
+    ? offerTimeLeft(review, review.serverTime, review.receivedAt, Math.max(now, review.receivedAt)) : null
+  const offerEnded = countdown === 0
+  const ticking = countdown > 0
+  useEffect(() => {
+    if (!ticking) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [ticking])
 
   const grossCents = Math.round(Number(review?.total ?? 0) * 100)
   const availablePoints = Math.max(0, wallet?.balance ?? 0)
@@ -110,11 +141,29 @@ function Payment() {
     if (cartId || !validSelection || hasAttempt || checkout?.receipt) return
 
     let active = true
-    loadReview(machineId, dryerId, startAt)
-      .then((next) => { if (active) setQuote(next) })
-      .catch((error) => { if (active) setQuoteError(error) })
-    return () => { active = false }
-  }, [cartId, validSelection, hasAttempt, checkout?.receipt, machineId, dryerId, startAt, requestVersion])
+    let latest = 0
+    async function refresh() {
+      const id = ++latest
+      try {
+        const next = await (offerId ? loadOffer(offerId) : loadReview(machineId, dryerId, startAt))
+        if (active && id === latest) {
+          setQuote(next)
+          setQuoteError(null)
+        }
+      } catch (error) {
+        if (active && id === latest) {
+          setQuote(null)
+          setQuoteError(error)
+        }
+      }
+    }
+    void refresh()
+    const unsubscribe = offerId ? subscribeToBookingUpdates(refresh) : null
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [offerId, cartId, validSelection, hasAttempt, checkout?.receipt, machineId, dryerId, startAt, requestVersion])
 
   const rejected = rejectedStatuses.includes(paymentError?.status)
   const expired = paymentError?.status === 401
@@ -133,7 +182,7 @@ function Payment() {
 
   async function pay(event) {
     event.preventDefault()
-    if (inFlight.current || !review || rejected || expired) return
+    if (inFlight.current || !review || rejected || expired || offerEnded) return
 
     if (!hasAttempt && !payWithPointsOnly) {
       const errors = validateTestCard(card)
@@ -153,8 +202,8 @@ function Payment() {
       const attempt = checkout ?? {
         request: {
           checkout_id: crypto.randomUUID(),
-          ...(cartId
-            ? { cart_id: cartId, items: review.bookings }
+          ...(cartId || offerId
+            ? { cart_id: cartId || review.cart_id, items: review.bookings }
             : { machine_id: machineId, dryer_id: dryerId, start_at: startAt }),
           expected_total: review.total,
           points_to_redeem: selectedPoints,
@@ -190,13 +239,15 @@ function Payment() {
     return <BookingReceipt receipt={checkout.receipt} onUnavailable={returnToBooking} />
   }
 
-  if (!review || accountChanged) {
+  if (!review || accountChanged || offerEnded) {
     return (
       <main className="signup-page payment-page">
         <ResidentHeader />
         <section className="signup-intro">
           <h1>Review &amp; pay</h1>
-          {accountChanged ? (
+          {offerEnded ? (
+            <p role="alert">This waitlist offer has expired. Check your waitlist for other openings.</p>
+          ) : accountChanged ? (
             <p className="form-message" role="alert">{paymentError.message}</p>
           ) : cartId && !cart.loading ? (
             <p className="form-message" role="alert">
@@ -224,7 +275,7 @@ function Payment() {
           ) : <p role="status">Checking your booking details…</p>}
         </section>
         <a className="payment-history-link" href={bookingPath}>
-          {accountChanged ? 'Review booking again' : cartId ? 'Back to cart' : 'Back to booking'}
+          {offerId ? 'Back to waitlist' : accountChanged ? 'Review booking again' : cartId ? 'Back to cart' : 'Back to booking'}
         </a>
         <ResidentNav active="book" />
       </main>
@@ -264,6 +315,10 @@ function Payment() {
 
       <div className="checkout-aside">
         <section className="payment-total">
+          {ticking && <div className="payment-total-row">
+            <span>Waitlist offer ends in</span>
+            <strong role="timer">{formatDuration(countdown)}</strong>
+          </div>}
           <div className="payment-total-row">
             <span>Subtotal</span>
             <strong>{formattedTotal}</strong>
@@ -311,7 +366,7 @@ function Payment() {
           </p>
         )}
         {canChangeBooking && <a className="payment-history-link" href={bookingPath}>
-          {cartId ? 'Back to cart' : 'Back to booking'}
+          {offerId ? 'Back to waitlist' : cartId ? 'Back to cart' : 'Back to booking'}
         </a>}
       </div>
       <ResidentNav active="book" />

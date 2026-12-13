@@ -29,6 +29,7 @@ function WaitlistEntry({ entry, data, busy, run }) {
   return (
     <div className={live ? 'waitlist-row waitlist-highlight' : 'waitlist-row'}>
       <div className="waitlist-copy">
+        {live && <p className="waitlist-open">A spot opened up!</p>}
         <strong>{label}</strong>
         {live ? (
           <p>
