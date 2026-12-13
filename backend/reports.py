@@ -25,9 +25,11 @@ MAX_DAYS = 366
 COMMISSION_RATE = Decimal("0.20")
 CENT = Decimal("0.01")
 MONEY_FIELDS = ("payments", "refunds", "revenue", "tumble_commission", "building_share")
-# Internal gross amounts are used for the subsidy allocation, not exposed as cash totals.
+# Gross (list) amounts drive the building's share. gross_payments is reported as
+# gross_booking_value; gross_refunds is only an intermediate (cash refunds + points returned).
 GROSS_FIELDS = ("gross_payments", "gross_refunds")
-COUNT_FIELDS = ("paid_bookings", "cancelled_bookings", "booked_minutes")
+# points_redeemed and points_returned are whole Tumble Points (100 points = $1.00).
+COUNT_FIELDS = ("paid_bookings", "cancelled_bookings", "booked_minutes", "points_redeemed", "points_returned")
 
 
 @reports.after_request
@@ -121,7 +123,14 @@ def activity_rows(cursor, building_ids, start_date, end_date):
                    WHEN b.status <> 'cancelled' THEN 0
                    WHEN c.booking_id IS NOT NULL THEN c.refund_amount + COALESCE(restored.points_returned, 0) / 100
                    WHEN p.payment_status = 'refunded' THEN p.amount
-                   ELSE 0 END) AS gross_refunds
+                   ELSE 0 END) AS gross_refunds,
+               SUM(CASE WHEN b.status = 'cancelled' AND c.booking_id IS NULL AND p.payment_status = 'paid'
+                        THEN 0 ELSE COALESCE(p.points_redeemed, 0) END) AS points_redeemed,
+               SUM(CASE
+                   WHEN b.status <> 'cancelled' THEN 0
+                   WHEN c.booking_id IS NOT NULL THEN COALESCE(restored.points_returned, 0)
+                   WHEN p.payment_status = 'refunded' THEN COALESCE(p.points_redeemed, 0)
+                   ELSE 0 END) AS points_returned
         FROM machine AS m
         JOIN booking AS b ON b.machine_id = m.machine_id
         JOIN payment AS p ON p.booking_id = b.booking_id
@@ -189,6 +198,7 @@ def formatted(totals):
     return {
         **{field: totals[field] for field in COUNT_FIELDS},
         **{field: format(totals[field], ".2f") for field in MONEY_FIELDS},
+        "gross_booking_value": format(totals["gross_payments"], ".2f"),
     }
 
 

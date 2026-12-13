@@ -86,16 +86,21 @@ function ReportSummary({ totals, commission }) {
         <h2>Building share</h2>
         <strong>{money.format(totals.building_share)}</strong>
         <p>{100 - commission}% of retained booking value</p>
+        <p>{money.format(totals.gross_booking_value)} gross booking value</p>
       </article>
       <article>
         <h2>Net revenue</h2>
         <strong>{money.format(totals.revenue)}</strong>
-        <p>{money.format(totals.payments)} before refunds</p>
+        <p>{money.format(totals.payments)} card cash before refunds</p>
       </article>
       <article>
         <h2>Refunds</h2>
         <strong>{money.format(totals.refunds)}</strong>
         <p>{totals.cancelled_bookings} cancelled {totals.cancelled_bookings === 1 ? 'booking' : 'bookings'}</p>
+        <p>
+          {totals.points_redeemed.toLocaleString()} Tumble Points redeemed
+          · {totals.points_returned.toLocaleString()} returned
+        </p>
       </article>
       <article>
         <h2>Paid bookings</h2>
@@ -133,6 +138,9 @@ function MachineBreakdown({ machines, totals, commission }) {
   const columns = [
     ['Paid bookings', 'paid_bookings'],
     ['Minutes', 'booked_minutes'],
+    ['Gross value', 'gross_booking_value', money],
+    ['Points redeemed', 'points_redeemed'],
+    ['Points returned', 'points_returned'],
     ['Refunds', 'refunds', money],
     ['Net revenue', 'revenue', money],
     ['Tumble net after rewards', 'tumble_commission', money],

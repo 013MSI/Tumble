@@ -918,7 +918,10 @@ BOOKING_HISTORY_QUERY = """
     SELECT b.booking_id, b.machine_id, m.type AS machine_type,
            b.start_at, b.end_at, b.status, b.checkout_id,
            p.payment_id, p.amount, p.points_redeemed, p.payment_status, p.paid_at,
-           c.cancelled_at, c.refund_percent, c.refund_amount, c.reason
+           c.cancelled_at, c.refund_percent, c.refund_amount, c.reason,
+           -- A subquery, so FOR UPDATE on the outer query does not lock the ledger.
+           (SELECT l.points_delta FROM tenant_points_ledger AS l
+            WHERE l.booking_id = b.booking_id AND l.event = 'returned') AS points_returned
     FROM booking AS b
     JOIN machine AS m ON m.machine_id = b.machine_id
     LEFT JOIN payment AS p ON p.booking_id = b.booking_id
@@ -939,6 +942,7 @@ def history_entry(booking):
     refund_percent = booking.pop("refund_percent")
     refund_amount = booking.pop("refund_amount")
     reason = booking.pop("reason")
+    points_returned = booking.pop("points_returned") or 0
 
     payment = None
 
@@ -962,6 +966,7 @@ def history_entry(booking):
             "cancelled_at": utc_iso(cancelled_at),
             "refund_percent": refund_percent,
             "refund_amount": format(refund_amount, ".2f"),
+            "points_returned": points_returned,
         }
         if reason is not None:
             result["cancellation"]["reason"] = reason

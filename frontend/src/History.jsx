@@ -96,6 +96,9 @@ function HistoryDetails({ record, linkedBookingId, now, onCancel }) {
         const showRefund = cancellation && payment?.paid_at
         const reason = outageReason(booking)
         const cancelOne = record.cancelEach.includes(booking)
+        const pointsReturned = cancellation?.points_returned > 0 && (
+          cancellation.points_returned.toLocaleString() + ' Tumble Points returned'
+        )
 
         return (
           <div
@@ -115,6 +118,7 @@ function HistoryDetails({ record, linkedBookingId, now, onCancel }) {
                 {showRefund && (
                   <span>{cancellation.refund_percent}% refund on {amountFormat.format(Number(payment.cash_amount ?? payment.amount))}</span>
                 )}
+                {pointsReturned && <span>{pointsReturned}</span>}
               </>
             ) : (
               <>
@@ -132,6 +136,7 @@ function HistoryDetails({ record, linkedBookingId, now, onCancel }) {
                   {showRefund && Number(cancellation.refund_percent) < 100 && (
                     <small>{cancellation.refund_percent}% of {amountFormat.format(Number(payment.cash_amount ?? payment.amount))}</small>
                   )}
+                  {pointsReturned && <small>{pointsReturned}</small>}
                 </span>
                 <HistoryAmount amountCents={amount.amountCents} amountLabel={amount.amountLabel} />
                 {cancelOne && (

@@ -860,6 +860,7 @@ def test_manager_report_uses_paid_noncancelled_cycles_in_the_active_building(dat
         "paid_bookings": 3, "cancelled_bookings": 1, "booked_minutes": 35 + 45 + 30,
         "payments": "7.50", "refunds": "0.00", "revenue": "7.50",
         "tumble_commission": "1.50", "building_share": "6.00",
+        "gross_booking_value": "7.50", "points_redeemed": 0, "points_returned": 0,
     }
     first, second = report["buildings"]
     machines = {row["machine_id"]: row for row in first["machines"]}
@@ -1767,6 +1768,9 @@ def test_manager_gross_share_funded_by_tumble_points(database, future_start):
     report = manager.get('/api/manager/reports').json['totals']
     assert (report['payments'], report['revenue'], report['building_share'],
             report['tumble_commission']) == ('0.00', '0.00', '2.80', '-2.80')
+    assert (report['gross_booking_value'], report['points_redeemed'], report['points_returned']) == (
+        '3.50', 350, 0
+    )
 
     # A 50% cancellation returns 175 points and retains $1.75 of gross value.
     start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
@@ -1787,6 +1791,15 @@ def test_manager_gross_share_funded_by_tumble_points(database, future_start):
     assert (report['revenue'], report['building_share'], report['tumble_commission']) == (
         '0.00', '1.40', '-1.40'
     )
+    assert (report['gross_booking_value'], report['points_redeemed'], report['points_returned']) == (
+        '3.50', 350, 175
+    )
+    assert cancelled.json['bookings'][0]['cancellation']['points_returned'] == 175
+    # Residents can still see the returned points after revisiting their history.
+    history = resident.get('/api/resident/history').json['bookings']
+    entry = next(row for row in history if row['booking_id'] == booking_id)
+    assert entry['cancellation']['points_returned'] == 175
+    assert entry['payment']['points_redeemed'] == 350
     # The module's MySQL fixture is shared between tests.
     database.execute("UPDATE machine SET cost = 2.50 WHERE machine_id = 1")
 
