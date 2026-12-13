@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getResidentHistory } from './api'
 import { subscribeToBookingUpdates } from './bookingUpdates'
-import { buildingFormat } from './buildingTime'
+import { buildingDate, buildingFormat } from './buildingTime'
 import { outageReason, receiptDetails } from './historyRecords'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
@@ -13,8 +13,9 @@ const statusLabels = { booked: 'Booked', cancelled: 'Cancelled', completed: 'Com
 export function BookingSummary({ bookings, isReceipt = false }) {
   return (
     <section className="payment-summary" aria-label={isReceipt ? 'Booking details' : 'Selected cycles'}>
-      <h2 className="payment-date">{dateFormat.format(new Date(bookings[0].start_at))}</h2>
       {bookings.map((booking, index) => {
+        // A checkout can cover several days. Each new day gets its own heading.
+        const newDay = index === 0 || buildingDate(bookings[index - 1].start_at) !== buildingDate(booking.start_at)
         const start = new Date(booking.start_at)
         const end = new Date(booking.end_at)
         const duration = Math.round((end - start) / 60000)
@@ -22,8 +23,9 @@ export function BookingSummary({ bookings, isReceipt = false }) {
         const reason = outageReason(booking)
 
         return (
-          <div className="payment-machine" key={booking.machine_id}>
+          <div className="payment-machine" key={booking.machine_id + '@' + booking.start_at}>
             {index > 0 && <hr className="payment-separator" />}
+            {newDay && <h2 className="payment-date">{dateFormat.format(new Date(booking.start_at))}</h2>}
             <div className="payment-machine-heading">
               <h3>{booking.machine_type === 'dryer' ? 'Dryer' : 'Washer'} {booking.machine_id}</h3>
               <span>{amountFormat.format(booking.amount)}</span>

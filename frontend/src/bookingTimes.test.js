@@ -39,8 +39,11 @@ test('daylight saving days keep the right hours', () => {
 
 test('booking dates follow the building calendar', () => {
   // 11:30 PM on Mar 4 in New York is already Mar 5 in UTC and in Tokyo.
-  assert.deepEqual(bookingDates(new Date('2030-03-05T04:30:00Z')), ['2030-03-05', '2030-03-06', '2030-03-07'])
-  assert.deepEqual(bookingDates(new Date('2030-12-30T17:00:00Z')), ['2030-12-31', '2031-01-01', '2031-01-02'])
+  assert.deepEqual(bookingDates(new Date('2030-03-05T04:30:00Z'), 3), ['2030-03-05', '2030-03-06', '2030-03-07'])
+  assert.deepEqual(bookingDates(new Date('2030-12-30T17:00:00Z'), 3), ['2030-12-31', '2031-01-01', '2031-01-02'])
+  const month = bookingDates(new Date('2030-12-30T17:00:00Z'))
+  assert.equal(month.length, 30)
+  assert.equal(month.at(-1), '2031-01-29')
   assert.equal(buildingDate('2030-03-05T04:30:00Z'), '2030-03-04')
 })
 

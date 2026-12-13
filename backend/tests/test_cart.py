@@ -182,9 +182,9 @@ def test_cart_replacement_rejects_the_whole_selection_on_failure(database, cart_
     assert other.post("/api/checkout", json=checkout_body(start, machine_id=2)).status_code == 201
     for selection, status in (
         ([], 400),
-        ([item(1, start), item(1, start + timedelta(hours=1))], 400),
+        ([item(1, start), item(1, start)], 400),
+        ([item(1, start), item(1, start + timedelta(minutes=20))], 409),
         ([item(i, start) for i in (1, 2, 3, 6, 7, 8)], 400),
-        ([item(1, start), item(3, start + timedelta(days=1))], 400),
         ([item(3, start), item(5, start)], 403),
         ([item(3, start), item(4, start)], 409),
         ([item(3, start), item(2, start)], 409),
@@ -193,6 +193,47 @@ def test_cart_replacement_rejects_the_whole_selection_on_failure(database, cart_
         assert resident.get(cart_url).json["items"] == original["items"]
     assert read_availability(other, 3, start).json["slots"][0]["available"] is True
     assert_booking_and_payment_counts(database, 1)
+
+
+def test_one_machine_can_be_held_and_paid_at_several_times(database, cart_url, start):
+    resident = signed_in_client()
+    times = [start + timedelta(hours=offset) for offset in range(5)]
+    cart = hold(resident, cart_url, [item(1, when) for when in times])
+    assert cart.status_code == 200
+    assert [row["machine_id"] for row in cart.json["items"]] == [1] * 5
+    # Each time counts toward the five-booking limit.
+    assert cart.json["remaining_capacity"] == 0
+    sixth = hold(resident, cart_url, [item(1, when) for when in times] + [item(2, start)], cart.json["expires_at"])
+    assert sixth.status_code == 400
+
+    # Removing one time keeps the others on the same machine.
+    removed = resident.delete(
+        f"{cart_url}/1?start_at={utc_stamp(times[2])}",
+        json={"expected_items": [item(1, when) for when in times], "expires_at": cart.json["expires_at"]},
+        headers={"X-Checkout-Resident-ID": "2"},
+    )
+    assert removed.status_code == 200
+    assert [row["start_at"] for row in removed.json["items"]] == [utc_stamp(when) for when in times if when != times[2]]
+    assert removed.json["remaining_capacity"] == 1
+
+    receipt = pay(resident, checkout_request(removed.json))
+    assert receipt.status_code == 201
+    assert [row["machine_id"] for row in receipt.json["bookings"]] == [1] * 4
+    assert_booking_and_payment_counts(database, 4)
+    assert resident.get(cart_url).json["items"] == []
+
+
+def test_one_cart_can_hold_and_pay_for_times_on_different_days(database, cart_url, start):
+    resident = signed_in_client()
+    selection = [item(1, start), item(1, start + timedelta(days=1)), item(3, start + timedelta(days=3))]
+    cart = hold(resident, cart_url, selection)
+    assert cart.status_code == 200
+    assert [row["start_at"] for row in cart.json["items"]] == [row["start_at"] for row in selection]
+    assert cart.json["remaining_capacity"] == 2
+    receipt = pay(resident, checkout_request(cart.json))
+    assert receipt.status_code == 201
+    assert len(receipt.json["bookings"]) == 3
+    assert_booking_and_payment_counts(database, 3)
 
 
 def test_concurrent_edits_of_one_cart_keep_the_first_successful_change(cart_url, start):

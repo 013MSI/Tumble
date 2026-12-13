@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCart, removeFromCart, updateCart } from './api'
-import { CartContext, cartCountdown, cartTotal, reconcileHolds } from './cart'
+import { CartContext, cartCountdown, cartTotal, reconcileHolds, sameSlot } from './cart'
 import { cartCheckoutKey, cartStorageKey, readCheckout, saveCheckout } from './checkoutSession'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 import { useUser } from './UserContext'
@@ -119,14 +119,14 @@ function CartProvider({ children }) {
     }
   }
 
-  async function remove(machineId) {
+  async function remove(line) {
     revision.current += 1
     if (expired) {
-      store({ ...cart, items: items.filter((item) => item.machine_id !== machineId) })
+      store({ ...cart, items: items.filter((item) => !sameSlot(item, line)) })
       return
     }
     try {
-      const result = await removeFromCart(user.id, id, machineId, cart)
+      const result = await removeFromCart(user.id, id, line, cart)
       store(withServerClock(result))
       notifyBookingUpdate()
     } catch (failure) {

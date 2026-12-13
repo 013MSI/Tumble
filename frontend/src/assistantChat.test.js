@@ -29,10 +29,15 @@ test('confirm is blocked when the cart cannot take this proposal', () => {
   assert.equal(confirmProblem(emptyCart, proposal), '')
   assert.match(confirmProblem({ ...emptyCart, pending: true }, proposal), /last payment/)
   assert.match(confirmProblem({ ...emptyCart, items: [proposal], expired: true }, proposal), /expired/)
-  assert.equal(confirmProblem({ ...emptyCart, items: [proposal] }, proposal), 'Washer 2 is already in your cart.')
+  assert.equal(confirmProblem({ ...emptyCart, items: [proposal] }, proposal),
+    'Washer 2 is already in your cart at that time.')
+  // The same washer at a later time can still be added.
+  const later = { ...proposal, start_at: '2030-03-06T02:00:00Z', end_at: '2030-03-06T02:35:00Z' }
+  assert.equal(confirmProblem({ ...emptyCart, items: [proposal] }, later), '')
 
   const otherDay = { machine_id: 3, machine_type: 'dryer', start_at: '2030-03-07T15:00:00Z' }
-  assert.equal(confirmProblem({ ...emptyCart, items: [otherDay] }, proposal), 'Your cart is for another day.')
+  // A cart can hold times on different days.
+  assert.equal(confirmProblem({ ...emptyCart, items: [otherDay] }, proposal), '')
   const sameDay = { machine_id: 3, machine_type: 'dryer', start_at: '2030-03-05T15:00:00Z' }
   assert.equal(confirmProblem({ ...emptyCart, items: [sameDay] }, proposal), '')
 

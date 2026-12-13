@@ -43,8 +43,12 @@ def checkout_upgrade_needed(cursor):
         raise RuntimeError("booking.checkout_id must be a nullable CHAR(36) with ascii_bin collation and a NULL default.")
     if not index:
         raise RuntimeError(f"booking.checkout_id exists while booking.{CHECKOUT_INDEX} is missing.")
-    if index != [(name, 0, None) for name in ("tenant_id", "checkout_id", "machine_id")]:
-        raise RuntimeError(f"booking.{CHECKOUT_INDEX} must be a unique index on (tenant_id, checkout_id, machine_id).")
+    columns = ("tenant_id", "checkout_id", "machine_id")
+    # migrate_machine_slots.sql later adds start_at to the same index.
+    if index not in ([(name, 0, None) for name in columns], [(name, 0, None) for name in (*columns, "start_at")]):
+        raise RuntimeError(
+            f"booking.{CHECKOUT_INDEX} must be a unique index on (tenant_id, checkout_id, machine_id[, start_at])."
+        )
     return False
 
 
@@ -91,6 +95,24 @@ def machine_hours_upgrade_needed(cursor):
     if found != {"open_hour", "close_hour"}:
         raise RuntimeError("machine must have both open_hour and close_hour, or neither.")
     return False
+
+
+def machine_slots_upgrade_needed(cursor):
+    # Older carts and checkouts allowed each machine once. Several times need start_at
+    # in both keys. A missing key is created with start_at by its own migration.
+    cursor.execute(
+        """
+        SELECT TABLE_NAME, MAX(COLUMN_NAME = 'start_at') AS has_start
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND (
+            (TABLE_NAME = 'booking_hold' AND INDEX_NAME = 'PRIMARY')
+            OR (TABLE_NAME = 'booking' AND INDEX_NAME = %s)
+        )
+        GROUP BY TABLE_NAME
+        """,
+        (CHECKOUT_INDEX,),
+    )
+    return any(not has_start for _, has_start in cursor.fetchall())
 
 
 def manager_links_missing(cursor):
@@ -143,6 +165,9 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cart.sql")
     elif tables["booking_hold"] != "BASE TABLE":
         raise RuntimeError("booking_hold must be a base table.")
+    # Runs last: it needs booking_hold and the checkout index from the migrations above.
+    if machine_slots_upgrade_needed(cursor):
+        migrations.append("migrate_machine_slots.sql")
     return migrations
 
 
