@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getResidentHistory } from './api'
 import { subscribeToBookingUpdates } from './bookingUpdates'
-import { buildingFormat } from './buildingTime'
+import { buildingDate, buildingFormat } from './buildingTime'
 import { outageReason, receiptDetails } from './historyRecords'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 
@@ -13,25 +13,32 @@ const statusLabels = { booked: 'Booked', cancelled: 'Cancelled', completed: 'Com
 export function BookingSummary({ bookings, isReceipt = false }) {
   return (
     <section className="payment-summary" aria-label={isReceipt ? 'Booking details' : 'Selected cycles'}>
-      <h2 className="payment-date">{dateFormat.format(new Date(bookings[0].start_at))}</h2>
       {bookings.map((booking, index) => {
+        // A checkout can cover several days. Each new day gets its own heading.
+        const newDay = index === 0 || buildingDate(bookings[index - 1].start_at) !== buildingDate(booking.start_at)
         const start = new Date(booking.start_at)
         const end = new Date(booking.end_at)
         const duration = Math.round((end - start) / 60000)
         const refund = Number(booking.cancellation?.refund_amount)
+        const pointsReturned = booking.cancellation?.points_returned || 0
+        const refunds = [
+          refund > 0 && amountFormat.format(refund) + ' refunded',
+          pointsReturned > 0 && pointsReturned.toLocaleString() + ' Tumble Points returned',
+        ].filter(Boolean).join(' · ')
         const reason = outageReason(booking)
 
         return (
-          <div className="payment-machine" key={booking.machine_id}>
+          <div className="payment-machine" key={booking.machine_id + '@' + booking.start_at}>
             {index > 0 && <hr className="payment-separator" />}
+            {newDay && <h2 className="payment-date">{dateFormat.format(new Date(booking.start_at))}</h2>}
             <div className="payment-machine-heading">
               <h3>{booking.machine_type === 'dryer' ? 'Dryer' : 'Washer'} {booking.machine_id}</h3>
               <span>{amountFormat.format(booking.amount)}</span>
             </div>
             <p>{timeFormat.formatRange(start, end)} · {duration} min</p>
             {isReceipt && <p>Booking #{booking.booking_id} · {statusLabels[booking.status]}</p>}
-            {isReceipt && (reason || refund > 0) && (
-              <p>{reason}{reason && refund > 0 && ' · '}{refund > 0 && amountFormat.format(refund) + ' refunded'}</p>
+            {isReceipt && (reason || refunds) && (
+              <p>{reason}{reason && refunds && ' · '}{refunds}</p>
             )}
           </div>
         )
@@ -136,8 +143,12 @@ function BookingReceipt({ receipt, onUnavailable }) {
             <span>{refundedCents ? 'Net paid' : 'Total paid'}</span>
             <strong>{amountFormat.format(netCents / 100)}</strong>
           </div>
+          {receipt.points_redeemed > 0 && (
+            <p>{receipt.points_redeemed.toLocaleString()} Tumble Points applied
+              (−{amountFormat.format(receipt.points_redeemed / 100)}).</p>
+          )}
           {refundedCents > 0 && (
-            <p>{amountFormat.format(receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
+            <p>{amountFormat.format(receipt.cash_paid ?? receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
           )}
           <p>Simulated payment.</p>
         </section>

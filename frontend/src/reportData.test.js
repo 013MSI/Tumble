@@ -13,6 +13,7 @@ test('overview links keep the active building and an inclusive UTC period', () =
 const totals = {
   paid_bookings: 1, cancelled_bookings: 1, booked_minutes: 45,
   payments: '5.03', refunds: '2.50', revenue: '2.53', tumble_commission: '0.51', building_share: '2.02',
+  gross_booking_value: '5.53', points_redeemed: 50, points_returned: 0,
 }
 const report = {
   building_id: 21,
@@ -32,7 +33,7 @@ test('CSV keeps refunds and rounded shares for each machine, building and UTC pa
   assert.equal(filename, 'tumble-report-north-a-2026-12-11.csv')
   assert.match(csv, /"Period start \(UTC\)","2026-12-12"/)
   assert.match(csv, /"'+\+North, ""A""","Dryer 5"/)
-  const figures = '"1","1","45","5.03","2.50","2.53","0.51","2.02"'
+  const figures = '"1","1","45","5.53","5.03","2.50","50","0","2.53","0.51","2.02"'
   for (const label of ['Dryer 5', 'Building total', 'Total', '2026-12-12']) {
     assert.ok(csv.includes('"' + label + '",' + figures))
   }

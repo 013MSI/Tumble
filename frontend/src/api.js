@@ -132,6 +132,10 @@ export function askAssistant({ message, previousIntent, cartId }) {
   })
 }
 
+export function getTumblePoints() {
+  return request('/api/resident/points', { fallbackError: 'Could not load Tumble Points' })
+}
+
 export function getCart(cartId) {
   return request('/api/resident/cart/' + encodeURIComponent(cartId), {
     fallbackError: 'Unable to refresh your cart.',
@@ -155,8 +159,10 @@ export function updateCart(userId, cartId, items, expiresAt, previous) {
   })
 }
 
-export function removeFromCart(userId, cartId, machineId, previous) {
-  const suffix = machineId == null ? '' : '/' + encodeURIComponent(machineId)
+// `item` is the cart line to release, or null to release the whole cart.
+export function removeFromCart(userId, cartId, item, previous) {
+  const suffix = item == null ? ''
+    : '/' + encodeURIComponent(item.machine_id) + '?start_at=' + encodeURIComponent(item.start_at)
   return request('/api/resident/cart/' + encodeURIComponent(cartId) + suffix, {
     method: 'DELETE',
     headers: { 'X-Checkout-Resident-ID': String(userId) },
@@ -170,9 +176,11 @@ export function getResidentHistory() {
 }
 
 
-export function getCancellationQuote(bookingId) {
+// scope 'checkout' cancels every machine still booked in the checkout;
+// 'booking' cancels just this one.
+export function getCancellationQuote(bookingId, scope = 'checkout') {
   return request(
-    `/api/resident/bookings/${bookingId}/cancellation-quote`,
+    `/api/resident/bookings/${bookingId}/cancellation-quote?scope=${scope}`,
     {
       fallbackError: 'Could not calculate refund',
     }
@@ -182,15 +190,22 @@ export function getCancellationQuote(bookingId) {
 export function cancelResidentBooking(
   bookingId,
   expectedRefundTotal,
-  expectedBookingIds
+  expectedBookingIds,
+  expectedPointsRefundTotal,
+  scope = 'checkout'
 ) {
   return request(
     `/api/resident/bookings/${bookingId}/cancel`,
     {
       method: 'POST',
       body: expectedRefundTotal === undefined
-        ? {}
-        : { expected_refund_total: expectedRefundTotal, expected_booking_ids: expectedBookingIds },
+        ? { scope }
+        : {
+          scope,
+          expected_refund_total: expectedRefundTotal,
+          expected_booking_ids: expectedBookingIds,
+          expected_points_refund_total: expectedPointsRefundTotal,
+        },
       fallbackError: 'Could not cancel your booking',
     }
   )

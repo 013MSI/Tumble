@@ -15,7 +15,10 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None):
     settle_bookings(cursor, now, machine_ids=[machine_id])
     cursor.execute(
         """
-        SELECT b.booking_id, CASE WHEN p.payment_status = 'paid' THEN p.amount ELSE 0 END AS refund
+        SELECT b.booking_id, b.tenant_id, p.payment_status,
+               COALESCE(p.points_redeemed, 0) AS points_redeemed,
+               CASE WHEN p.payment_status = 'paid'
+                    THEN p.amount - COALESCE(p.points_redeemed, 0) / 100 ELSE 0 END AS refund
         FROM booking AS b
         LEFT JOIN payment AS p ON p.booking_id = b.booking_id
         WHERE b.machine_id = %s AND b.status = 'booked'
@@ -39,8 +42,17 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None):
             INSERT INTO booking_cancellation (booking_id, cancelled_at, reason, refund_percent, refund_amount)
             VALUES (%s, %s, %s, %s, %s)
             """,
-            [(row["booking_id"], now, reason, 100 if row["refund"] else 0, row["refund"]) for row in rows],
+            [(row["booking_id"], now, reason, 100 if row["payment_status"] == "paid" else 0, row["refund"]) for row in rows],
         )
+        # An outage cancels the cycle, so restore every redeemed point.
+        # The booked-status filter makes this idempotent on retries.
+        restored = [(row["tenant_id"], row["booking_id"], int(row["points_redeemed"]), now)
+                    for row in rows if row["payment_status"] == "paid" and row["points_redeemed"]]
+        if restored:
+            cursor.executemany(
+                "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
+                "VALUES (%s, %s, 'returned', %s, %s)", restored,
+            )
         cursor.execute(
             """
             UPDATE payment AS p JOIN booking AS b ON b.booking_id = p.booking_id

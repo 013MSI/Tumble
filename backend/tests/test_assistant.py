@@ -109,7 +109,7 @@ def test_a_follow_up_changes_only_what_it_mentions():
     assert {row["machine_id"] for row in second["proposals"]} == {3}
 
 
-def test_the_cart_day_and_its_machines_are_respected(database):
+def test_held_cart_times_are_skipped_on_any_day(database):
     cart_id = str(uuid4())
     held = signed_in_client().put(
         "/api/resident/cart/" + cart_id,
@@ -117,12 +117,21 @@ def test_the_cart_day_and_its_machines_are_respected(database):
         headers={"X-Checkout-Resident-ID": "2"},
     )
     assert held.status_code == 200
+    # A cart can span days, so a cart for tomorrow doesn't limit the search.
     body = ask("washer in 2 days", cart_id=cart_id).json
-    assert "Your cart is for tomorrow" in body["reply"]
-    assert {row["machine_id"] for row in body["proposals"]} == {2}
-    tomorrow = local(0).date()
+    assert "Your cart is for" not in body["reply"]
+    assert body["proposals"]
+    later = (datetime.now(NEW_YORK) + timedelta(days=2)).date()
     for row in body["proposals"]:
-        assert datetime.fromisoformat(row["start_at"].replace("Z", "+00:00")).astimezone(NEW_YORK).date() == tomorrow
+        assert datetime.fromisoformat(row["start_at"].replace("Z", "+00:00")).astimezone(NEW_YORK).date() == later
+
+    # The washer already in the cart can be offered again, but not over its held time.
+    at_ten = ask("washer tomorrow at 10am", cart_id=cart_id).json["proposals"]
+    assert {"machine_id": 1, "start_at": stamp(local(10))} not in [
+        {"machine_id": row["machine_id"], "start_at": row["start_at"]} for row in at_ten
+    ]
+    later = ask("washer tomorrow after 8pm", cart_id=cart_id).json["proposals"]
+    assert 1 in {row["machine_id"] for row in later}
 
 
 def test_booking_limit_stops_new_proposals(database):

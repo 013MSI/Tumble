@@ -2,7 +2,7 @@ import { getAnnouncements } from './api'
 import { useLiveData } from './useLiveData'
 import { useUser } from './UserContext'
 import { useState } from 'react'
-import { cartLimit, useCart } from './cart'
+import { useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
 import MachineCard from './MachineCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
@@ -46,7 +46,7 @@ function BookingAllowance({ remaining, cart }) {
   )
 }
 
-function Machines() {
+function Machines({ machinesTitle }) {
   const { user } = useUser()
   const { data: notices } = useLiveData(getAnnouncements, user?.building_id)
   const [filter, setFilter] = useState('All')
@@ -70,7 +70,10 @@ function Machines() {
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
-          <h1>Laundry machines</h1>
+          <h1 ref={machinesTitle} aria-label="Laundry machines">
+            <span><span className="hop-letter">L</span>aun<span className="hop-letter">d</span>ry</span>{' '}
+            <span><span className="hop-letter">m</span>achine<span className="hop-letter hop-letter-final">s</span></span>
+          </h1>
           <BookingAllowance remaining={remainingCapacity} cart={cart} />
           {cart.notice && <p role="status">{cart.notice} <a href="/cart">Review cart</a></p>}
         </div>
@@ -121,9 +124,9 @@ function Machines() {
         {visibleMachines.map((machine) => {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
           const selected = cart.items.some((item) => item.machine_id === machine.machine_id)
-          const hasCapacity = cart.items.length < cartLimit && (remainingCapacity === null || remainingCapacity > 0)
+          // Times stay viewable at the booking limit; the Book page blocks adding.
           const canBook = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
-            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0 && hasCapacity))
+            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0))
           return (
             <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
               {machine.active_booking_until && (
@@ -160,10 +163,11 @@ function Machines() {
                   className={canBook ? 'machine-book primary' : 'machine-book disabled'}
                   disabled={!canBook}
                   onClick={() => {
+                    // A machine already in the cart can take more times; at the limit, times can still be viewed.
                     window.location.href = '/book?machine=' + machine.machine_id
                   }}
                 >
-                  {selected ? 'Edit time' : 'View times'} <span aria-hidden="true">→</span>
+                  View times <span aria-hidden="true">→</span>
                 </button>
               </div>
             </MachineCard>
