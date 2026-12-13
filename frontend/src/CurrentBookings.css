@@ -149,11 +149,6 @@
   color: var(--color-success);
 }
 
-.current-booking-status.forfeited {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-}
-
 /* Countdown */
 .current-booking-timer {
   display: flex;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
-import { PHASE_LABELS, formatDuration, getPhase } from './bookingPhase'
+import { PHASE_LABELS, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { BUILDING_TIME_ZONE } from './buildingTime'
 import { machineLabel } from './cart'
@@ -138,7 +138,7 @@ function CurrentBookings() {
     )
   }
 
-  const serverNow = now + data.offsetMs
+  const cards = currentBookingCards(data.bookings, now + data.offsetMs)
 
   return (
     <section className="current-bookings" aria-labelledby="current-bookings-title">
@@ -150,12 +150,11 @@ function CurrentBookings() {
         </p>
       )}
 
-      {data.bookings.length === 0 ? (
+      {cards.length === 0 ? (
         <p className="current-bookings-empty">You have no upcoming bookings.</p>
       ) : (
         <div className="current-bookings-list">
-          {data.bookings.map((booking) => {
-            const state = getPhase(booking, serverNow)
+          {cards.map(({ booking, state }) => {
             const start = new Date(booking.start_at)
             const opensAt = new Date(booking.check_in_opens_at)
             const machineName = machineLabel(booking)
@@ -216,12 +215,6 @@ function CurrentBookings() {
                     <span>Cycle</span>
                     <strong>Completed</strong>
                   </div>
-                )}
-
-                {state.phase === 'forfeited' && (
-                  <p className="current-booking-note">
-                    The check-in window closed, so this booking was forfeited.
-                  </p>
                 )}
               </article>
             )
