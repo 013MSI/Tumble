@@ -32,7 +32,7 @@ export function subscribeToExternalUpdates(refresh) {
   }
 }
 
-export function subscribeToBookingUpdates(refresh) {
+export function subscribeToBookingUpdates(refresh, intervalMs = refreshInterval) {
   let active = true
   let refreshing = false
   let queued = false
@@ -59,7 +59,7 @@ export function subscribeToBookingUpdates(refresh) {
   const unsubscribe = subscribeToExternalUpdates(refreshVisible)
   window.addEventListener(updatedEvent, refreshVisible)
   document.addEventListener('visibilitychange', refreshVisible)
-  const interval = window.setInterval(refreshVisible, refreshInterval)
+  const interval = window.setInterval(refreshVisible, intervalMs)
 
   return () => {
     active = false

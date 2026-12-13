@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getMachineCatalog, getSlotAvailability, getTumblePoints, submitCheckout } from './api'
+import { getMachineCatalog, getSlotAvailability, submitCheckout } from './api'
 import BookingReceipt, { BookingSummary } from './BookingReceipt'
 import { bookingStartAt } from './bookingTimes'
-import { cartCheckoutKey, checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { cartCheckoutKey, checkoutPoints, checkoutStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { useWallet } from './PointsContext'
 import { useCart } from './cart'
 import { getWaitlist } from './residentExtras'
 import { offerTimeLeft } from './waitlistState'
@@ -93,9 +94,8 @@ function Payment() {
   const [card, setCard] = useState(prefilledTestCard)
   const [cardErrors, setCardErrors] = useState({})
   const [paymentError, setPaymentError] = useState(null)
-  const [wallet, setWallet] = useState(null)
-  const [pointsError, setPointsError] = useState('')
-  const [usePoints, setUsePoints] = useState(false)
+  const { wallet, error: pointsError } = useWallet()
+  const [chosenPoints, setChosenPoints] = useState(0)
   const [paying, setPaying] = useState(false)
   const inFlight = useRef(false)
   const hasAttempt = Boolean(checkout?.request)
@@ -114,23 +114,9 @@ function Payment() {
   }, [ticking])
 
   const grossCents = Math.round(Number(review?.total ?? 0) * 100)
-  const availablePoints = Math.max(0, wallet?.balance ?? 0)
-  const selectedPoints = checkout?.request
-    ? (checkout.request.points_to_redeem ?? 0)
-    : usePoints ? Math.min(availablePoints, grossCents) : 0
-  const cashCents = Math.max(0, grossCents - selectedPoints)
+  const { availablePoints, selectedPoints, needsReview, cashCents } =
+    checkoutPoints(grossCents, wallet?.balance, chosenPoints, checkout?.request)
   const payWithPointsOnly = cashCents === 0 && grossCents > 0
-
-  useEffect(() => {
-    if (!validSelection || checkout?.receipt) return
-    let active = true
-    getTumblePoints().then((data) => {
-      if (active) { setWallet(data); setPointsError('') }
-    }).catch((error) => {
-      if (active) setPointsError(error.message)
-    })
-    return () => { active = false }
-  }, [validSelection, checkout?.receipt])
 
   const returnToBooking = useCallback(() => {
     saveCheckout(storageKey, null)
@@ -182,7 +168,7 @@ function Payment() {
 
   async function pay(event) {
     event.preventDefault()
-    if (inFlight.current || !review || rejected || expired || offerEnded) return
+    if (inFlight.current || !review || rejected || expired || offerEnded || needsReview) return
 
     if (!hasAttempt && !payWithPointsOnly) {
       const errors = validateTestCard(card)
@@ -323,15 +309,20 @@ function Payment() {
             <span>Subtotal</span>
             <strong>{formattedTotal}</strong>
           </div>
-          {availablePoints > 0 && (
+          {(availablePoints > 0 || selectedPoints > 0) && (
             <label className="checkout-points-option">
               <input type="checkbox" checked={selectedPoints > 0}
                 disabled={hasAttempt || paying || rejected || expired}
-                onChange={(event) => setUsePoints(event.target.checked)} />
+                onChange={(event) => setChosenPoints(event.target.checked ? Math.min(availablePoints, grossCents) : 0)} />
               <span>Use Tumble Points <small>{availablePoints.toLocaleString()} available</small></span>
             </label>
           )}
-          {pointsError && <p className="checkout-points-error">Points unavailable: {pointsError}</p>}
+          {pointsError && <p className="checkout-points-error">Couldn’t refresh points. {pointsError.message}</p>}
+          {needsReview && (
+            <p className="checkout-points-error" role="alert">
+              Your balance changed. Uncheck Use Tumble Points to review your total.
+            </p>
+          )}
           {selectedPoints > 0 && (
             <div className="payment-total-row checkout-points-discount">
               <span>{selectedPoints.toLocaleString()} points applied</span>
@@ -348,7 +339,7 @@ function Payment() {
           type="submit"
           form={payWithPointsOnly ? 'checkout-points-form' : 'checkout-card-form'}
           aria-busy={paying}
-          disabled={paying || rejected || expired}
+          disabled={paying || rejected || expired || needsReview}
         >
           {buttonLabel}
         </button>

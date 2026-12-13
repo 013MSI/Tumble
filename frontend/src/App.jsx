@@ -9,6 +9,7 @@ import Book from './Book'
 import AssistantWidget from './Assistant'
 import Cart from './Cart.jsx'
 import CartProvider from './CartProvider'
+import PointsProvider from './PointsProvider'
 import Payment from './Payment'
 import History from './History'
 import Rewards from './Rewards'
@@ -111,7 +112,9 @@ function App() {
     <UserContext.Provider value={{ user, setUser }}>
       {user.role === 'tenant' ? (
         <CartProvider key={user.id}>
-          <Page machinesTitle={machinesTitle} />
+          <PointsProvider>
+            <Page machinesTitle={machinesTitle} />
+          </PointsProvider>
           {/* The booking helper floats on resident pages, but not during payment. */}
           {path !== '/pay' && <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />}
         </CartProvider>

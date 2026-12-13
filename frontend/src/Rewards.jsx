@@ -1,12 +1,9 @@
-import { getTumblePoints } from './api'
+import { useWallet } from './PointsContext'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import TumblePoints from './TumblePoints'
-import { useLiveData } from './useLiveData'
-import { useUser } from './UserContext'
 
 export default function Rewards() {
-  const { user } = useUser()
-  const { data: wallet, error, refresh } = useLiveData(getTumblePoints, user.id)
+  const { wallet, error, refresh } = useWallet()
 
   return (
     <main className="signup-page rewards-page">
