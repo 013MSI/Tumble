@@ -232,12 +232,11 @@ CREATE TABLE notification (
   INDEX idx_notification_tenant_unread (tenant_id, read_at)
 );
 
--- Resident waitlist (issue #64).
--- One line per building + machine type. The person at the front is "offered" a freed
--- machine + time for a limited window (offered_* / offer_expires_at); if it lapses they
--- are re-queued and the next person is offered it.
+-- FIFO lines for each machine and building-local day. Older type-only entries have no target.
 CREATE TABLE waitlist_entry (
   waitlist_id        INT AUTO_INCREMENT PRIMARY KEY,
+  machine_id         INT NULL,
+  requested_date     DATE NULL,
   tenant_id          INT NOT NULL,
   building_id        INT NOT NULL,
   machine_type       VARCHAR(16) NOT NULL,
@@ -275,7 +274,26 @@ CREATE TABLE waitlist_entry (
       AND offered_end_at IS NULL AND offer_expires_at IS NULL)
   ),
 
+  CONSTRAINT fk_waitlist_target FOREIGN KEY (machine_id) REFERENCES machine(machine_id) ON DELETE CASCADE,
+  INDEX idx_waitlist_day (machine_id, requested_date, status, joined_at, waitlist_id),
+  INDEX idx_waitlist_resident (tenant_id, status),
   INDEX idx_waitlist_line (building_id, machine_type, status, joined_at)
+);
+
+-- Offer history survives expiry. Its one-item, nonrenewable cart uses booking_hold,
+-- so ordinary availability and every checkout already respect the reservation.
+CREATE TABLE waitlist_offer (
+  offer_id INT AUTO_INCREMENT PRIMARY KEY,
+  waitlist_id INT NOT NULL,
+  tenant_id INT NOT NULL,
+  cart_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  start_at DATETIME NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  CONSTRAINT fk_offer_entry FOREIGN KEY (waitlist_id) REFERENCES waitlist_entry(waitlist_id) ON DELETE CASCADE,
+  CONSTRAINT chk_offer_state CHECK (status IN ('active', 'skipped', 'expired', 'claimed', 'released')),
+  UNIQUE KEY uk_offer_time (waitlist_id, start_at),
+  INDEX idx_offer_active (status, expires_at)
 );
 
 -- Sample data for a fresh database.

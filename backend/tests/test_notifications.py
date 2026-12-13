@@ -103,8 +103,22 @@ def test_old_banner_is_imported_only_for_recent_machine_cancellations(database):
         )
     client = signed_in_client()
     alert, = alerts(client)["notifications"]
-    assert alert["body"] == "Washer 1 offline · $2.50 refunded."
+    assert alert["body"] == "Washer 1 cancelled · $2.50 refunded."
     assert alerts(client)["unread_count"] == 1
+
+
+def test_upgrade_copies_recent_legacy_alert_without_refunding_again(database):
+    booking = add_booking(database, start_in=3600, status="cancelled")
+    database.execute(
+        """INSERT INTO booking_cancellation (booking_id, cancelled_at, reason, refund_percent, refund_amount)
+           VALUES (%s, UTC_TIMESTAMP() - INTERVAL 25 HOUR, 'maintenance', 100, 2.50)""", (booking,),
+    )
+    for _ in range(2):
+        migrate_database()
+        alert, = alerts(signed_in_client())["notifications"]
+        assert alert["body"] == "Washer 1 cancelled · $2.50 refunded."
+    database.execute("SELECT COUNT(*) AS n FROM booking_cancellation WHERE booking_id=%s", (booking,))
+    assert database.fetchone()["n"] == 1
 
 
 def test_bell_picks_up_and_retires_waitlist_offer(database, machine_manager):

@@ -81,14 +81,15 @@ def machine_label(machine_type):
     return machine_type if machine_type in ("washer", "dryer") else "machine"
 
 
-def cancellation_message(machine_type, machine_id, refund, points):
+def cancellation_message(machine_type, machine_id, refund, points, reason):
     amounts = []
     if refund:
         amounts.append(f"${refund:.2f}")
     if points:
         amounts.append(f"{points:,} {'point' if points == 1 else 'points'}")
     outcome = " + ".join(amounts) + " refunded" if amounts else "No charge"
-    return f"{machine_label(machine_type).title()} {machine_id} offline · {outcome}."
+    event = "cancelled" if reason == "maintenance" else "offline"
+    return f"{machine_label(machine_type).title()} {machine_id} {event} · {outcome}."
 
 
 def building_time(timestamp):
@@ -101,7 +102,7 @@ def deliver_cancellations(cursor, tenant_id, lookback):
     # for days. Only import older-format notices still covered by the old banner.
     cursor.execute(
         """
-        SELECT b.booking_id, b.machine_id, m.type, c.notification_body, c.cancelled_at,
+        SELECT b.booking_id, b.machine_id, m.type, c.notification_body, c.cancelled_at, c.reason,
                c.refund_amount, l.points_delta
         FROM booking b
         JOIN booking_cancellation c ON c.booking_id = b.booking_id
@@ -118,7 +119,7 @@ def deliver_cancellations(cursor, tenant_id, lookback):
     )
     for row in cursor.fetchall():
         body = row["notification_body"] or cancellation_message(
-            row["type"], row["machine_id"], row["refund_amount"], row["points_delta"],
+            row["type"], row["machine_id"], row["refund_amount"], row["points_delta"], row["reason"],
         )
         create_notification(
             cursor, tenant_id, "machine_cancelled", body,

@@ -1,6 +1,7 @@
 """Apply pending Tumble migrations to an initialized MySQL schema."""
 
 import sys
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from dotenv import load_dotenv
 from mysql.connector import Error as MySQLError
 
 from .db import connect_db
+from .bookings import database_now
+from .notifications import deliver_cancellations
 from .outages import cancel_machine_bookings
 
 
@@ -211,6 +214,16 @@ def pending_migrations(cursor):
         raise RuntimeError("waitlist_entry must be a base table.")
     cursor.execute(
         """SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'waitlist_entry' AND COLUMN_NAME = 'requested_date'"""
+    )
+    if cursor.fetchone() is None:
+        migrations.append("migrate_waitlist_days.sql")
+    if "waitlist_offer" not in tables:
+        migrations.append("migrate_waitlist_offers.sql")
+    elif tables["waitlist_offer"] != "BASE TABLE":
+        raise RuntimeError("waitlist_offer must be a base table.")
+    cursor.execute(
+        """SELECT 1 FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'
         AND COLUMN_NAME = 'points_redeemed'"""
     )
@@ -250,6 +263,17 @@ def migrate_database():
         # schema was upgraded on a previous attempt that stopped before refunds.
         connection.start_transaction(isolation_level="READ COMMITTED")
         with connection.cursor(dictionary=True) as cursor:
+            # Allow an extra day for older banners crossing the 24-hour cutoff
+            # during deployment. Copy only the recorded event, never pay it again.
+            cutoff = database_now(cursor) - timedelta(days=2)
+            cursor.execute(
+                """SELECT DISTINCT b.tenant_id FROM booking_cancellation c
+                   JOIN booking b USING (booking_id)
+                   WHERE c.notification_body IS NULL AND c.reason IS NOT NULL
+                     AND c.cancelled_at > %s ORDER BY b.tenant_id""", (cutoff,),
+            )
+            for resident in cursor.fetchall():
+                deliver_cancellations(cursor, resident["tenant_id"], cutoff)
             cursor.execute(
                 """
                 SELECT machine_id, type, status FROM machine
