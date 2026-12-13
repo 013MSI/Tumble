@@ -6,6 +6,7 @@ import { cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, over
 import { checkoutStorageKey, readCheckout } from './checkoutSession'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import CurrentBookings from './CurrentBookings'
+import Waitlist from './Waitlist'
 import MachineIcon from './MachineIcon'
 import { useMachineCatalog } from './useMachineCatalog'
 import { useUser } from './UserContext'
@@ -28,6 +29,7 @@ function MachinePicker({ catalog, missing }) {
         {remaining != null && <p>{remaining} {remaining === 1 ? 'booking' : 'bookings'} left</p>}
       </section>
       <CurrentBookings />
+      <Waitlist />
       {missing && <p className="book-picker-notice" role="alert">This machine is unavailable.</p>}
       {cart.items.length > 0 && (
         <a className="cart-preview" href="/cart">

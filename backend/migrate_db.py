@@ -165,6 +165,14 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cart.sql")
     elif tables["booking_hold"] != "BASE TABLE":
         raise RuntimeError("booking_hold must be a base table.")
+    if "notification" not in tables:
+        migrations.append("migrate_notifications.sql")
+    elif tables["notification"] != "BASE TABLE":
+        raise RuntimeError("notification must be a base table.")
+    if "waitlist_entry" not in tables:
+        migrations.append("migrate_waitlist.sql")
+    elif tables["waitlist_entry"] != "BASE TABLE":
+        raise RuntimeError("waitlist_entry must be a base table.")
     cursor.execute(
         """SELECT 1 FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'
