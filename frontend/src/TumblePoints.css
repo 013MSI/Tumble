@@ -26,7 +26,7 @@
 
 .points-trigger,
 .points-dialog button,
-.points-guide summary {
+.points-dialog summary {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -51,8 +51,7 @@
 
 .resident-profile a:hover,
 .points-trigger:hover,
-.points-more:hover,
-.points-guide summary:hover,
+.points-dialog summary:hover,
 .points-error button:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -83,28 +82,33 @@ html:has(.points-dialog[open]) {
 }
 
 .points-dialog {
-  --points-gutter: 20px;
+  --points-ink: #163e3e;
+  --points-accent: #0f735f;
+  --points-muted: #526e6b;
+  --points-border: #e7eeeb;
+  --points-gutter: 18px;
+  --points-mint: #f4fbf9;
   position: fixed;
   inset: auto 0 0;
   margin: 0 auto;
   width: 100%;
-  max-width: 480px;
+  max-width: 460px;
   max-height: 85dvh;
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-top: 60px;
+  scroll-padding-top: 50px;
   border: 0;
-  border-radius: 22px 22px 0 0;
-  box-shadow: var(--shadow-dialog);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 16px 46px -5px #1238362e, 0 1px 4px #142d2c0a;
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
 .points-dialog::backdrop {
-  background: rgba(25, 59, 60, .32);
+  background: rgba(25, 59, 60, .3);
 }
 
 .points-content {
@@ -112,84 +116,119 @@ html:has(.points-dialog[open]) {
 }
 
 .points-header,
-.points-header h2,
-.points-balance,
-.points-activity-heading {
+.points-header h2 {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  align-items: center;
 }
 
 .points-header {
   position: sticky;
   z-index: 1;
   top: 0;
-  padding: 8px var(--points-gutter) 4px;
-  background: var(--color-primary);
+  justify-content: space-between;
+  background: var(--points-mint);
+  padding: 1px var(--points-gutter);
 }
 
 .points-header h2 {
-  font-size: 17px;
-  letter-spacing: -.02em;
-  color: var(--color-on-primary);
+  color: var(--points-ink);
+  font: 600 14.5px/20px var(--font-heading);
+  letter-spacing: -.026em;
+}
+
+.points-header h2 svg {
+  color: var(--points-accent);
 }
 
 .points-dialog .points-close {
-  flex: none;
-  justify-content: center;
+  margin-right: -12px;
   width: 44px;
   height: 44px;
-  margin-right: -6px;
+  justify-content: center;
+  border: 8px solid transparent;
   border-radius: 50%;
-  color: var(--color-on-primary);
-  background: #ffffff1a;
-  border: 6px solid transparent;
   background-clip: padding-box;
+  color: var(--points-muted);
 }
 
 .points-close:hover {
-  background-color: #ffffff30;
+  background-color: #87baba28;
 }
 
 .points-close:focus-visible {
-  outline-color: var(--color-on-primary);
-  outline-offset: -4px;
+  outline-offset: -6px;
+  outline-color: var(--points-accent);
 }
 
 .points-balance {
-  padding: 0 var(--points-gutter) 18px;
-  color: var(--color-on-primary);
-  background: linear-gradient(var(--color-primary), #286467);
+  padding: 0 var(--points-gutter) 16px;
+  text-align: center;
+  background: linear-gradient(var(--points-mint), #ddf3ee);
+  color: var(--points-ink);
+}
+
+.points-dial {
+  position: relative;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  width: 114px;
+  height: 114px;
+}
+
+.points-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .points-value {
-  font-weight: 600;
-  font-size: 18px;
-  color: #d3efeb;
+  display: grid;
+  justify-items: center;
+  color: var(--points-muted);
+  font-size: 12.5px;
+  line-height: 17px;
 }
 
 .points-value strong {
-  font: 700 44px/1.12 var(--font-heading);
-  letter-spacing: -.045em;
-  color: var(--color-on-primary);
-}
-
-.points-value p {
-  margin-top: 5px;
-  font-weight: 400;
-  font-size: 13px;
-}
-
-.points-value b {
-  color: #ffe19a;
+  /* Fit longer balances and their thousands separators inside the ring. */
+  font-size: clamp(11px, 140px / var(--digits), 28px);
+  line-height: 1.15;
+  font-family: var(--font-heading);
   font-weight: 600;
+  letter-spacing: -.035em;
+  color: var(--points-ink);
 }
 
-.points-coins {
-  flex: none;
-  width: 32%;
-  max-width: 110px;
+.points-twinkles {
+  position: absolute;
+  width: 196px;
+  height: 80px;
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  fill: #57b69d;
+  pointer-events: none;
+}
+
+.points-worth {
+  margin-top: 9px;
+  font-weight: 500;
+  letter-spacing: -.015em;
+  line-height: 19px;
+}
+
+.points-worth strong {
+  color: var(--points-accent);
+}
+
+.points-target {
+  font-size: 12px;
+  line-height: 17px;
+  margin-top: 2px;
+  color: var(--points-muted);
 }
 
 .points-error,
@@ -204,63 +243,121 @@ html:has(.points-dialog[open]) {
 }
 
 .points-error button {
-  min-height: 36px;
-}
-
-.points-activity {
-  padding: 6px var(--points-gutter) 8px;
-}
-
-.points-activity-heading {
   min-height: 44px;
 }
 
-.points-activity h3 {
-  font-size: 16px;
-  letter-spacing: -.025em;
+.points-dialog details {
+  margin-inline: var(--points-gutter);
 }
 
-.points-dialog .points-more {
-  min-height: 44px;
-  font-size: 13px;
-  gap: 3px;
+.points-dialog details + details {
+  border-top: 1px solid var(--points-border);
 }
 
-.points-activity ul {
-  margin: 0;
-  padding: 0;
+.points-dialog summary {
+  min-height: 48px;
+  font-weight: 500;
+  letter-spacing: -.015em;
+  gap: 10px;
+  color: var(--color-text);
   list-style: none;
 }
 
-.points-activity li + li {
-  border-top: 1px solid #edf0ec;
+.points-dialog summary::-webkit-details-marker {
+  display: none;
+}
+
+.points-dialog summary svg:first-child {
+  color: #37625e;
+}
+
+.points-dialog summary svg:last-child {
+  margin-left: auto;
+  color: var(--points-muted);
+}
+
+.points-dialog details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.points-dialog details p {
+  color: var(--points-muted);
+  padding-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.54;
+}
+
+.points-guide strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.points-activity ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 9px;
+}
+
+.points-activity time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #61736f;
+  font-size: 11.5px;
+  line-height: 17px;
+  margin-bottom: 3px;
+}
+
+.points-activity time::after {
+  content: '';
+  background: var(--points-border);
+  height: 1px;
+  flex: 1;
 }
 
 .points-activity a {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px;
-  margin-inline: -8px;
-  padding: 10px 8px;
-  border-radius: var(--radius-control);
-  color: inherit;
+  gap: 5px;
+  padding: 4px 7px;
+  margin-inline: -7px;
+  min-height: 44px;
+  border-radius: 9px;
+  color: #314946;
+  font-size: 12.5px;
+  line-height: 17px;
+  letter-spacing: -.012em;
   font-weight: 500;
   text-decoration: none;
 }
 
-.points-activity a:hover {
-  background: #f5f9f8;
+.points-activity a:is(:hover, :focus-visible) {
+  background: #f4f9f8;
 }
 
 .points-activity a > svg:first-child {
-  width: 34px;
-  height: 34px;
-  padding: 8px;
-  margin-right: 5px;
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  margin-right: 3px;
   border-radius: 50%;
-  color: var(--color-success);
-  background: var(--color-success-bg);
+  color: #157059;
+  background: #e6f6ee;
+  stroke-width: 2.3;
+}
+
+.points-activity a > svg:last-child {
+  color: #859893;
+}
+
+.points-activity strong {
+  color: var(--points-accent);
+  font-weight: 600;
+}
+
+.points-activity [data-event="redeemed"] strong {
+  color: var(--color-text);
 }
 
 .points-activity [data-event="redeemed"] svg:first-child {
@@ -273,111 +370,30 @@ html:has(.points-dialog[open]) {
   background: #def0f2;
 }
 
-.points-activity time,
-.points-activity a > svg:last-child {
-  color: var(--color-text-2);
-}
-
-.points-activity time {
-  display: block;
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.points-activity strong {
-  color: var(--color-success);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.points-activity [data-event="redeemed"] strong {
-  color: var(--color-text);
-}
-
-.points-empty {
-  padding-block: 18px;
-}
-
-.points-empty p,
-.points-guide p {
-  margin-top: 6px;
-  color: var(--color-text-2);
-}
-
-.points-guide {
-  border-top: 1px solid var(--color-border);
-  padding-inline: var(--points-gutter);
-}
-
-.points-guide summary {
-  min-height: 52px;
-  justify-content: space-between;
-  list-style: none;
-}
-
-.points-guide summary::-webkit-details-marker {
-  display: none;
-}
-
-.points-more[aria-expanded="true"] svg,
-.points-guide[open] summary svg {
-  transform: rotate(180deg);
-}
-
-.points-guide[open] {
-  padding-bottom: 18px;
-}
-
-.points-guide strong {
-  color: var(--color-text);
-  font-weight: 600;
-}
-
-.points-goal {
-  font-size: 13px;
-  font-weight: 500;
-  margin-top: 16px;
-}
-
-.points-progress {
-  height: 6px;
-  margin-bottom: 7px;
-  border-radius: 99px;
-  background: #cedfdb;
-}
-
-.points-progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-primary);
-}
-
-@media (max-width: 355px) {
-  .points-dialog {
-    --points-gutter: 16px;
-  }
-
-  .points-coins {
-    width: 28%;
-  }
-
-  .points-activity a {
-    font-size: 13px;
-    gap: 4px;
-  }
-}
-
 @media (min-width: 900px) {
   .points-dialog {
     inset: auto auto 74px calc(var(--resident-sidebar) + 12px);
     margin: 0;
-    width: 360px;
+    width: 300px;
     max-height: calc(100dvh - 90px);
-    border-radius: var(--radius-panel);
+    border-radius: 18px;
   }
 
   .points-dialog::backdrop {
     background: rgba(25, 59, 60, .1);
   }
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  .points-dialog summary { min-height: 45px; }
+  .points-activity a { min-height: 34px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .points-fill { animation: points-sweep 700ms var(--ease); }
+  .points-dialog summary svg:last-child { transition: transform 160ms var(--ease); }
+}
+
+@keyframes points-sweep {
+  from { stroke-dashoffset: 100; }
 }

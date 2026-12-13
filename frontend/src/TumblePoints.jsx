@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { buildingFormat } from './buildingTime'
+import { useId, useLayoutEffect, useRef } from 'react'
+import { buildingFormat, dateLabelInstant } from './buildingTime'
+import { activityByDay, pointsProgress } from './pointsDisplay'
 import { money } from './cart'
 import ManagerIcon from './ManagerIcon'
 import './TumblePoints.css'
@@ -11,115 +12,107 @@ const events = {
   redeemed: { label: 'Points used', icon: 'gift' },
   returned: { label: 'Points returned', icon: 'history' },
 }
-const previewCount = 3
 
-function RecentActivity({ activity }) {
-  const [expanded, setExpanded] = useState(false)
-  const entries = expanded ? activity : activity.slice(0, previewCount)
-
-  if (!activity.length) {
-    return (
-      <section className="points-activity points-empty">
-        <h3>Earn your first points</h3>
-        <p>Pay for your entire order by card. A $2.50 cycle earns 25 points when it finishes.</p>
-      </section>
-    )
+function PointsSection({ className, label, icon, children }) {
+  function reveal(event) {
+    const section = event.currentTarget
+    if (!section.open) return
+    // Keep the balance in view when the first transaction already fits.
+    const first = section.querySelector('li') ?? section
+    if (first.getBoundingClientRect().bottom > section.closest('dialog').getBoundingClientRect().bottom) {
+      section.scrollIntoView({ block: 'start' })
+    }
   }
 
   return (
-    <section className="points-activity">
-      <div className="points-activity-heading">
-        <h3>Recent activity</h3>
-        {activity.length > previewCount && (
-          <button type="button" className="points-more" aria-expanded={expanded} aria-controls="points-entries"
-            onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Show less' : 'Show more'}
-            <ManagerIcon name="chevron-down" size={15} />
-          </button>
-        )}
-      </div>
-      <ul id="points-entries">
-        {entries.map(entry => (
-          <li key={entry.booking_id + '-' + entry.event} data-event={entry.event}>
-            <a href={'/history?booking=' + entry.booking_id}>
-              <ManagerIcon name={events[entry.event].icon} />
-              <span>
-                {events[entry.event].label}
-                <time dateTime={entry.created_at}>{dateFormat.format(new Date(entry.created_at))}</time>
-              </span>
-              <strong>{changeFormat.format(entry.points)} {Math.abs(entry.points) === 1 ? 'pt' : 'pts'}</strong>
-              <ManagerIcon name="chevron-right" size={16} />
-            </a>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <details className={className} onToggle={reveal}>
+      <summary>
+        <ManagerIcon name={icon} size={17} />
+        {label}
+        <ManagerIcon name="chevron-down" size={16} />
+      </summary>
+      {children}
+    </details>
   )
 }
 
-function PointsCoins() {
+function RecentActivity({ activity }) {
   return (
-    <svg className="points-coins" viewBox="0 0 120 96" aria-hidden="true">
-      <ellipse cx="60" cy="83" rx="50" ry="6" fill="#103d40" opacity=".55" />
-      <g stroke="#79511e" strokeWidth="1.4">
-        {[71, 61, 51].map(y => (
-          <g key={y} transform={'translate(12 ' + y + ')'}>
-            <path d="M0 0v8a27 6 0 0 0 54 0V0" fill="#eaa948" />
-            <path d="M7 4v7m5-6v7m5-6v7" stroke="#ffd989" strokeWidth="3" />
-            <ellipse cx="27" rx="27" ry="6.5" fill="#ffe398" />
-          </g>
-        ))}
-        <g transform="rotate(14 78 51)">
-          <circle cx="75" cy="54" r="30" fill="#df9436" />
-          <circle cx="79" cy="51" r="30" fill="#ffd475" />
-          <circle cx="79" cy="51" r="25" fill="#ffe59f" stroke="#d7993b" />
-          <path d="M52 51a27 27 0 0 1 27-27" fill="none" stroke="#fff3c9" strokeWidth="3" />
-          <image href="/favicon.svg" x="61" y="33" width="36" height="36" />
-        </g>
-      </g>
-      <path fill="#fff3c9" d="M36 10q1 12 11 13-10 1-11 13-1-12-11-13 10-1 11-13ZM103 5q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Z" />
-      <g fill="#9cdad4">
-        <circle cx="13" cy="36" r="2.5" />
-        <circle cx="60" cy="12" r="2" />
-        <circle cx="110" cy="74" r="2" />
-      </g>
-    </svg>
+    <PointsSection className="points-activity" label="Recent activity" icon="history">
+      {activity.length === 0 && (
+        <p>Pay for your entire order by card to earn points when your first cycle finishes.</p>
+      )}
+      {activityByDay(activity).map(([day, entries]) => (
+        <div key={day}>
+          <time dateTime={day}>{dateFormat.format(dateLabelInstant(day))}</time>
+          <ul>
+            {entries.map(entry => (
+              <li key={entry.booking_id + '-' + entry.event} data-event={entry.event}>
+                <a href={'/history?booking=' + entry.booking_id}>
+                  <ManagerIcon name={events[entry.event].icon} />
+                  <span>{events[entry.event].label}</span>
+                  <strong>{changeFormat.format(entry.points)} {Math.abs(entry.points) === 1 ? 'pt' : 'pts'}</strong>
+                  <ManagerIcon name="chevron-right" size={14} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </PointsSection>
   )
 }
 
 function Balance({ wallet }) {
+  const gradientId = useId()
+  const balance = wallet.balance
+  const amount = balance.toLocaleString()
+  const { remaining, goal, percent } = pointsProgress(balance)
+  const target = money.format(goal / 100)
+  const unit = balance === 1 ? 'point' : 'points'
+  // Round caps add about 2% of the circumference and can close a small gap.
+  const cap = percent > 97 || percent < 3 ? 'butt' : 'round'
+
   return (
     <div className="points-balance">
-      <div className="points-value">
-        <div><strong>{wallet.balance.toLocaleString()}</strong> {wallet.balance === 1 ? 'pt' : 'pts'}</div>
-        <p><b>{money.format(wallet.discount_value)}</b> available at checkout</p>
+      <div className="points-dial" role="progressbar" aria-label="Tumble Points balance"
+        aria-valuemin={0} aria-valuenow={balance} aria-valuemax={goal}
+        aria-valuetext={amount + ' of ' + goal.toLocaleString() + ' points toward ' + target}>
+        <svg viewBox="0 0 120 120" className="points-ring" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+              <stop stopColor="#10665f" />
+              <stop offset="1" stopColor="#2bb995" />
+            </linearGradient>
+          </defs>
+          <circle cx="60" cy="60" r="54" fill="none" stroke="#c6e5dc" strokeWidth="7" />
+          {balance > 0 && (
+            <circle className="points-fill" cx="60" cy="60" r="54" fill="none" pathLength="100"
+              stroke={'url(#' + gradientId + ')'} strokeWidth="7" strokeLinecap={cap}
+              strokeDasharray="100" strokeDashoffset={100 - percent} transform="rotate(-90 60 60)" />
+          )}
+        </svg>
+        <div className="points-value">
+          <strong style={{ '--digits': amount.length }}>{amount}</strong>
+          {unit}
+        </div>
+        <svg className="points-twinkles" viewBox="0 0 196 80" aria-hidden="true">
+          <path d="M21 10Q22 20 31 21Q22 22 21 32Q20 22 11 21Q20 20 21 10ZM173 47Q174 55 181 56Q174 57 173 65Q172 57 165 56Q172 55 173 47Z" />
+          <path opacity=".57" d="M9 32q0 5 5 5-5 0-5 6 0-6-5-6 5 0 5-5Zm176 4q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6Z" />
+        </svg>
       </div>
-      <PointsCoins />
+      <p className="points-worth"><strong>{money.format(wallet.discount_value)}</strong> available at checkout</p>
+      <p className="points-target">{remaining} more {remaining === 1 ? 'point' : 'points'} to reach {target}</p>
     </div>
   )
 }
 
-function PointsGuide({ wallet }) {
-  const progress = (wallet?.balance ?? 0) % 100
-  const remaining = 100 - progress
-
+function PointsGuide() {
   return (
-    <details className="points-guide" onToggle={event => {
-      if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'nearest' })
-    }}>
-      <summary>How points work <ManagerIcon name="chevron-down" size={18} /></summary>
-      <p>When you pay for the whole order by card, each completed cycle earns <strong>10 points per $1.</strong></p>
+    <PointsSection className="points-guide" label="How points work" icon="info">
+      <p>Pay for the whole order by card to earn <strong>10 points per $1</strong> as each cycle finishes.</p>
       <p><strong>Each point saves 1¢.</strong> Select <strong>Use Tumble Points</strong> at checkout. There’s no minimum.</p>
-      {wallet && (
-        <div className="points-goal">
-          <div className="points-progress" role="progressbar" aria-label="Progress toward the next dollar"
-            aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-            <span style={{ width: progress + '%' }} />
-          </div>
-          {remaining} more {remaining === 1 ? 'point' : 'points'} to reach {money.format((wallet.balance + remaining) / 100)} in savings
-        </div>
-      )}
-    </details>
+    </PointsSection>
   )
 }
 
@@ -151,10 +144,10 @@ export default function TumblePoints({ wallet, error, refresh, onClose }) {
       }}>
       <div className="points-content">
         <header className="points-header">
-          <h2 id="points-title"><ManagerIcon name="gift" size={19} /> Tumble Points</h2>
+          <h2 id="points-title"><ManagerIcon name="gift" size={17} /> Tumble Points</h2>
           <button type="button" className="points-close" aria-label="Close Tumble Points" ref={closeButton}
             onClick={dismiss}>
-            <ManagerIcon name="close" size={18} />
+            <ManagerIcon name="close" size={17} />
           </button>
         </header>
         {wallet && <Balance wallet={wallet} />}
@@ -171,7 +164,7 @@ export default function TumblePoints({ wallet, error, refresh, onClose }) {
           </div>
         )}
         {wallet && <RecentActivity activity={wallet.activity} />}
-        <PointsGuide wallet={wallet} />
+        <PointsGuide />
       </div>
     </dialog>
   )
