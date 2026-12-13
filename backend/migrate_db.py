@@ -165,6 +165,14 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cancellation.sql")
     elif tables["booking_cancellation"] != "BASE TABLE":
         raise RuntimeError("booking_cancellation must be a base table.")
+    else:
+        cursor.execute(
+            """SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking_cancellation'
+              AND COLUMN_NAME = 'notification_body'"""
+        )
+        if cursor.fetchone() is None:
+            migrations.append("migrate_cancellation_notices.sql")
     cursor.execute(
         """
         SELECT 1 FROM information_schema.COLUMNS
@@ -189,6 +197,14 @@ def pending_migrations(cursor):
         migrations.append("migrate_notifications.sql")
     elif tables["notification"] != "BASE TABLE":
         raise RuntimeError("notification must be a base table.")
+    else:
+        # The new offer reference and expanded kind check ship in one atomic ALTER.
+        cursor.execute(
+            """SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification' AND COLUMN_NAME = 'offer_id'"""
+        )
+        if cursor.fetchone() is None:
+            migrations.append("migrate_notification_events.sql")
     if "waitlist_entry" not in tables:
         migrations.append("migrate_waitlist.sql")
     elif tables["waitlist_entry"] != "BASE TABLE":
@@ -236,7 +252,7 @@ def migrate_database():
         with connection.cursor(dictionary=True) as cursor:
             cursor.execute(
                 """
-                SELECT machine_id, status FROM machine
+                SELECT machine_id, type, status FROM machine
                 WHERE status IN ('maintenance', 'out_of_order')
                 ORDER BY machine_id FOR UPDATE
                 """

@@ -9,6 +9,7 @@ Kinds:
   booking_soon     a booked reservation starts within STARTING_SOON_LEAD
   checkin_closing  the check-in window is open, not used yet, and about to close
   cycle_done       a checked-in cycle has finished
+  machine_cancelled a machine outage or maintenance cancelled a booking
   waitlist_offer   a machine opened up for someone on the waitlist (created by waitlist.py)
 
 create_notification() is the shared primitive. Other modules (e.g. waitlist) import it
@@ -41,7 +42,7 @@ CHECKIN_CLOSING_LEAD = timedelta(minutes=3)
 # Don't create events for bookings that are already long past (e.g. on first ever load).
 NOTIFY_LOOKBACK = timedelta(hours=24)
 
-VALID_KINDS = ("booking_soon", "checkin_closing", "cycle_done", "waitlist_offer")
+VALID_KINDS = ("booking_soon", "checkin_closing", "cycle_done", "waitlist_offer", "machine_cancelled")
 
 
 @notifications.after_request
@@ -55,7 +56,7 @@ def identify_resident():
     g.resident_id = require_resident_id()
 
 
-def create_notification(cursor, tenant_id, kind, body, *, booking_id=None):
+def create_notification(cursor, tenant_id, kind, body, *, booking_id=None, offer_id=None, created_at=None):
     """Insert a notification, ignoring a repeat of the same booking event.
 
     Returns True when a new row was created. Call this inside an open transaction;
@@ -67,11 +68,11 @@ def create_notification(cursor, tenant_id, kind, body, *, booking_id=None):
         raise ValueError(f"Unknown notification kind: {kind!r}")
     cursor.execute(
         """
-        INSERT INTO notification (tenant_id, kind, booking_id, body, created_at)
-        VALUES (%s, %s, %s, %s, UTC_TIMESTAMP(6))
+        INSERT INTO notification (tenant_id, kind, booking_id, offer_id, body, created_at)
+        VALUES (%s, %s, %s, %s, %s, COALESCE(%s, UTC_TIMESTAMP(6)))
         ON DUPLICATE KEY UPDATE notification_id = notification_id
         """,
-        (tenant_id, kind, booking_id, body),
+        (tenant_id, kind, booking_id, offer_id, body, created_at),
     )
     return cursor.rowcount == 1
 
@@ -80,9 +81,50 @@ def machine_label(machine_type):
     return machine_type if machine_type in ("washer", "dryer") else "machine"
 
 
+def cancellation_message(machine_type, machine_id, refund, points):
+    amounts = []
+    if refund:
+        amounts.append(f"${refund:.2f}")
+    if points:
+        amounts.append(f"{points:,} {'point' if points == 1 else 'points'}")
+    outcome = " + ".join(amounts) + " refunded" if amounts else "No charge"
+    return f"{machine_label(machine_type).title()} {machine_id} offline · {outcome}"
+
+
+def deliver_cancellations(cursor, tenant_id, lookback):
+    # All new outages carry their own message, even when the resident is away
+    # for days. Only import older-format notices still covered by the old banner.
+    cursor.execute(
+        """
+        SELECT b.booking_id, b.machine_id, m.type, c.notification_body, c.cancelled_at,
+               c.refund_amount, l.points_delta
+        FROM booking b
+        JOIN booking_cancellation c ON c.booking_id = b.booking_id
+        JOIN machine m ON m.machine_id = b.machine_id
+        LEFT JOIN tenant_points_ledger l ON l.booking_id = b.booking_id AND l.event = 'returned'
+        WHERE b.tenant_id = %s AND b.status = 'cancelled' AND c.reason IS NOT NULL
+          AND (c.notification_body IS NOT NULL OR c.cancelled_at > %s)
+          AND NOT EXISTS (
+              SELECT 1 FROM notification n
+              WHERE n.tenant_id = b.tenant_id AND n.kind = 'machine_cancelled' AND n.booking_id = b.booking_id
+          )
+        """,
+        (tenant_id, lookback),
+    )
+    for row in cursor.fetchall():
+        body = row["notification_body"] or cancellation_message(
+            row["type"], row["machine_id"], row["refund_amount"], row["points_delta"],
+        )
+        create_notification(
+            cursor, tenant_id, "machine_cancelled", body,
+            booking_id=row["booking_id"], created_at=row["cancelled_at"],
+        )
+
+
 def due_notifications(cursor, tenant_id, now):
     """Create any booking notifications that have become due for this resident."""
     lookback = now - NOTIFY_LOOKBACK
+    deliver_cancellations(cursor, tenant_id, lookback)
     cursor.execute(
         """
         SELECT b.booking_id, m.type AS machine_type, b.start_at, b.status,
@@ -92,7 +134,7 @@ def due_notifications(cursor, tenant_id, now):
         WHERE b.tenant_id = %s
           AND (
                 (b.status = 'booked' AND b.checked_in_at IS NULL AND b.start_at > %s)
-             OR (b.checked_in_at IS NOT NULL AND b.cycle_ends_at > %s)
+             OR (b.status IN ('booked', 'completed') AND b.checked_in_at IS NOT NULL AND b.cycle_ends_at > %s)
           )
         """,
         (tenant_id, lookback, lookback),
