@@ -24,6 +24,39 @@
   text-decoration: none;
 }
 
+/* Extend the account link over the avatar without moving the sidebar content. */
+.resident-identity .resident-profile {
+  position: relative;
+  margin: -4px -7px;
+  padding: 4px 7px;
+  border-radius: var(--radius-control);
+}
+
+.resident-profile a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-control);
+}
+
+.resident-profile a:focus-visible {
+  outline: none;
+}
+
+.resident-profile a:focus-visible::after {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.resident-identity .resident-profile:is(:has(:focus-visible), :active) {
+  background-color: var(--color-surface-2);
+}
+
+.resident-identity .points-trigger {
+  position: relative;
+  z-index: 1;
+}
+
 .points-trigger,
 .points-dialog button,
 .points-dialog summary {
@@ -43,18 +76,35 @@
   min-height: 28px;
   font-size: 13px;
   line-height: 1.3;
+  border-radius: var(--radius-sm);
+}
+
+.points-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .points-trigger svg {
   flex: none;
 }
 
-.resident-profile a:hover,
-.points-trigger:hover,
+.points-trigger:is(:focus-visible, :active),
 .points-dialog summary:hover,
 .points-error button:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .resident-identity .resident-profile:hover {
+    background-color: var(--color-surface-2);
+  }
+
+  .points-trigger:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 .settings-page > .resident-profile {
@@ -382,8 +432,15 @@ html:has(.points-dialog[open]) {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .resident-identity .resident-profile { transition: background-color var(--duration) var(--ease); }
+  .points-trigger svg:last-child { transition: transform 160ms var(--ease); }
+  .points-trigger:is(:focus-visible, :active) svg:last-child { transform: translateX(2px); }
   .points-fill { animation: points-sweep 700ms var(--ease); }
   .points-dialog summary svg:last-child { transition: transform 160ms var(--ease); }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .points-trigger:hover svg:last-child { transform: translateX(2px); }
 }
 
 @keyframes points-sweep {

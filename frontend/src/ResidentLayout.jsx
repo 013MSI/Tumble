@@ -64,11 +64,13 @@ export function ResidentProfile({ inAccount = false }) {
     <div className="resident-profile">
       <span className="resident-avatar" aria-hidden="true">{initials(user.name)}</span>
       <div>
-        {inAccount ? <strong>{user.name}</strong> : <a href="/settings">{user.name}</a>}
+        {inAccount ? <strong>{user.name}</strong> : (
+          <a href="/settings">{user.name}<span className="visually-hidden">, view account</span></a>
+        )}
         <button type="button" className="points-trigger" ref={triggerRef}
           aria-haspopup="dialog" aria-expanded={open} onClick={showPoints}>
           <ManagerIcon name="gift" size={15} />
-          {balance ?? (error ? 'Points' : '… pts')}
+          <span className="points-label">{balance ?? (error ? 'Points' : '… pts')}</span>
           <span className="visually-hidden">, view Tumble Points</span>
           <ManagerIcon name="chevron-right" size={14} />
         </button>

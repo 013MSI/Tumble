@@ -18,6 +18,59 @@
   border-color: #95bcb8;
 }
 
+/* Keep the filter in place when a shorter result list no longer needs a scrollbar. */
+html:has(.machines-page) {
+  scrollbar-gutter: stable;
+}
+
+.machines-page .machine-filters {
+  --filter-gap: 4px;
+  position: relative;
+  max-width: 100%;
+  gap: var(--filter-gap);
+  padding: var(--filter-gap);
+}
+
+.machine-filter-pill {
+  /* One grid track plus the gap to the next button. */
+  --step: calc((100% + var(--filter-gap)) / var(--options));
+  --left: calc(var(--position) * var(--step));
+  --right: calc((var(--options) - 1 - var(--position)) * var(--step));
+  position: absolute;
+  inset: var(--filter-gap);
+  display: grid;
+  grid-template-columns: repeat(var(--options), minmax(0, 1fr));
+  gap: inherit;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
+  clip-path: inset(0 var(--right) 0 var(--left) round 999px);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.machines-page .machine-filters button[aria-pressed="false"]:is(:focus-visible, :active) {
+  background: var(--color-surface-2);
+  color: var(--color-primary);
+}
+
+.machines-page .machine-filters:has(button[aria-pressed="true"]:active) .machine-filter-pill {
+  background: var(--color-primary-hover);
+}
+
+@media (forced-colors: active) {
+  .machine-filter-pill {
+    display: none;
+  }
+
+  .machines-page .machine-filters button[aria-pressed="true"] {
+    border-color: Highlight;
+    font-weight: 700;
+  }
+}
+
 .machines-heading {
   background: linear-gradient(115deg, var(--color-primary) 42%, #286367 100%);
 }
@@ -140,6 +193,11 @@
 }
 
 @media (hover: hover) {
+  .machines-page .machine-filters button[aria-pressed="false"]:hover {
+    background: var(--color-surface-2);
+    color: var(--color-primary);
+  }
+
   .machines-page .machine-card:has(.machine-book:enabled):hover,
   .book-picker-item:hover {
     border-color: #94bcb9;
@@ -148,6 +206,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .machine-filter-pill {
+    transition: clip-path 220ms var(--ease), background-color 140ms var(--ease);
+  }
+
+  .machines-page .machine-filters button,
   .machines-page .machine-book,
   .booking-continue,
   .payment-submit,
@@ -156,6 +219,7 @@
       color var(--duration) var(--ease), scale 140ms var(--ease);
   }
 
+  .machines-page .machine-filters button:active,
   :is(.machine-book, .booking-continue, .payment-submit, .booking-options button):enabled:active {
     scale: .975;
   }

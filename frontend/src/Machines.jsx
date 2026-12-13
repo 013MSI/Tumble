@@ -14,6 +14,7 @@ const statusLabels = {
   out_of_order: 'Out of order',
 }
 const outOfService = new Set(['maintenance', 'out_of_order'])
+const machineFilters = ['All', 'Washers', 'Dryers']
 
 const reservationTime = buildingFormat({
   month: 'short',
@@ -87,17 +88,21 @@ function Machines({ machinesTitle }) {
 
       <div className="machine-toolbar">
         <div className="machine-filters" role="group" aria-label="Filter machines">
-          {['All', 'Washers', 'Dryers'].map((option) => (
+          {machineFilters.map((option) => (
             <button
               key={option}
               type="button"
-              className={filter === option ? 'selected' : ''}
               aria-pressed={filter === option}
               onClick={() => setFilter(option)}
             >
               {option}
             </button>
           ))}
+          {/* Clip the white labels with the pill so text stays readable throughout the slide. */}
+          <span className="machine-filter-pill" aria-hidden="true"
+            style={{ '--position': machineFilters.indexOf(filter), '--options': machineFilters.length }}>
+            {machineFilters.map(option => <span key={option}>{option}</span>)}
+          </span>
         </div>
         {catalog && !error && (
           <p className="machine-result-count">{visibleMachines.length} {visibleMachines.length === 1 ? 'machine' : 'machines'}</p>
