@@ -14,6 +14,14 @@ const securityCodeLengths = new Map([
   [declinedNumber, 3],
 ])
 
+// Allow incomplete values while typing. A full check runs on blur and on Pay.
+export function invalidCardEdit(field, value) {
+  if (field === 'number') return /[^\d\s-]/.test(value) || value.replace(/\D/g, '').length > 16
+  if (field === 'expiry') return /[^\d\s/]/.test(value) || value.replace(/\D/g, '').length > 4 || /\/.*\//.test(value)
+  if (field === 'cvc') return /\D/.test(value) || value.length > 4
+  return false
+}
+
 export function validateTestCard(card, today = new Date()) {
   const errors = {}
   const number = card.number.replace(/[\s-]/g, '')

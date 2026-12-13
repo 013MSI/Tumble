@@ -1,3 +1,6 @@
+import { rejectCardField } from './cardFeedback'
+import { invalidCardEdit, validateTestCard } from './testCard'
+
 const fields = [
   { key: 'number', label: 'Card number', inputMode: 'numeric', wide: true },
   { key: 'expiry', label: 'Expiration date', inputMode: 'numeric', placeholder: 'MM / YY' },
@@ -5,7 +8,29 @@ const fields = [
   { key: 'name', label: 'Name on card', wide: true },
 ]
 
-function PaymentCard({ card, errors, onChange, onSubmit, disabled }) {
+function PaymentCard({ card, errors, onChange, onError, onSubmit, disabled }) {
+  function checkField(key, input, nextCard) {
+    const error = validateTestCard(nextCard)[key]
+    if (error) {
+      onError(key, error)
+      rejectCardField(input)
+    }
+  }
+
+  function edit(key, input) {
+    // Keep a bad paste visible for correction so Pay can't silently use the old value.
+    const value = input.value
+    onChange(key, value)
+    if (invalidCardEdit(key, value)) checkField(key, input, { ...card, [key]: value })
+  }
+
+  function finishEdit(key, event) {
+    // Don't move the Pay button or points checkbox under the pointer before
+    // the click lands. Pay checks all fields and focuses the first error.
+    if (disabled || errors[key] || event.relatedTarget?.matches('button, a, input[type="checkbox"]')) return
+    checkField(key, event.currentTarget, card)
+  }
+
   return (
     <section className="payment-card-section" aria-labelledby="checkout-card-heading">
       <h2 id="checkout-card-heading">Payment</h2>
@@ -44,7 +69,8 @@ function PaymentCard({ card, errors, onChange, onSubmit, disabled }) {
                   inputMode={inputMode}
                   placeholder={placeholder}
                   value={card[key]}
-                  onChange={(event) => onChange(key, event.target.value)}
+                  onChange={event => edit(key, event.currentTarget)}
+                  onBlur={event => finishEdit(key, event)}
                   disabled={disabled}
                   autoComplete="off"
                   required

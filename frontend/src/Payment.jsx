@@ -10,6 +10,7 @@ import { offerTimeLeft } from './waitlistState'
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { formatDuration } from './bookingPhase'
 import PaymentCard from './PaymentCard'
+import { rejectCardField } from './cardFeedback'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import { prefilledTestCard, validateTestCard } from './testCard'
 import { useUser } from './UserContext'
@@ -166,17 +167,24 @@ function Payment() {
     })
   }
 
+  function showCardError(field, message) {
+    setCardErrors(previous => ({ ...previous, [field]: message }))
+  }
+
   async function pay(event) {
     event.preventDefault()
     if (inFlight.current || !review || rejected || expired || offerEnded || needsReview) return
 
     if (!hasAttempt && !payWithPointsOnly) {
       const errors = validateTestCard(card)
-      const firstError = Object.keys(errors)[0]
+      const invalid = Object.keys(errors)
       setCardErrors(errors)
-      if (firstError) {
-        const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
-        window.requestAnimationFrame(() => field?.focus())
+      if (invalid.length) {
+        const inputs = invalid.map(key => event.currentTarget.elements.namedItem('checkout-card-' + key))
+        window.requestAnimationFrame(() => {
+          inputs[0]?.focus()
+          inputs.forEach(rejectCardField)
+        })
         return
       }
     }
@@ -294,6 +302,7 @@ function Payment() {
           card={card}
           errors={cardErrors}
           onChange={updateCard}
+          onError={showCardError}
           onSubmit={pay}
           disabled={paying || rejected || expired}
         />
@@ -343,7 +352,7 @@ function Payment() {
         >
           {buttonLabel}
         </button>
-        {invalidFields > 0 && (
+        {invalidFields > 0 && !payWithPointsOnly && (
           <p className="payment-notice" role="status">
             Check {invalidFields === 1 ? 'the highlighted card field' : 'the ' + invalidFields + ' highlighted card fields'}.
           </p>

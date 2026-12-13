@@ -103,6 +103,16 @@ Use `docker compose ps` to check service health, `docker compose logs migrate ap
 
 The default web binding is localhost. For a hosted demo, put the web service behind an HTTPS reverse proxy and set `TUMBLE_SECURE_COOKIES=1`. Use private access for a deployment that contains the seeded demo accounts.
 
+### Optional local HTTPS
+
+For manual test-card checkout over HTTPS, place a locally trusted PEM certificate valid for `127.0.0.1` and `localhost` in `.local-https/localhost.crt` and its private key in `.local-https/localhost.key`. Git ignores this directory. Keep the key private. Compose reads these files without installing certificates on the host.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.https.yml up --build --detach --wait
+```
+
+The override enables secure session cookies and redirects the local HTTP address to [https://127.0.0.1:8443](https://127.0.0.1:8443). Start a new cart there because browser session storage is separate for each origin. Continue to use test card details only.
+
 ## Run without Docker
 
 1. **Configure the database connection.** Copy `.env.example` to `.env` in the repo root and fill in the MySQL settings. The backend loads this file automatically.

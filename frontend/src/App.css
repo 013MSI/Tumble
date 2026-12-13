@@ -2093,6 +2093,10 @@ a.machines-nav-item:hover {
   border-color: var(--color-danger);
 }
 
+.payment-card-fields input[aria-invalid="true"]:focus-visible {
+  box-shadow: 0 0 0 3px rgb(162 59 59 / 15%);
+}
+
 @media (max-width: 359px) {
   .payment-card-fields {
     grid-template-columns: minmax(0, 1fr);
