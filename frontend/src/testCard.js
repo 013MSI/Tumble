@@ -6,29 +6,19 @@ export const prefilledTestCard = {
 }
 
 // Public test numbers from https://docs.stripe.com/testing. This checkout uses them locally.
-export const testCards = [
-  { id: 'visa', brand: 'visa', label: 'Visa', number: '4242424242424242', cvcLength: 3 },
-  { id: 'mastercard', brand: 'mastercard', label: 'Mastercard', number: '5555555555554444', cvcLength: 3 },
-  { id: 'amex', brand: 'amex', label: 'Amex', number: '378282246310005', cvcLength: 4 },
-  { id: 'declined', brand: 'visa', label: 'Test decline', number: '4000000000000002', cvcLength: 3 },
-]
-
-// Local HTTP demos use a choice ID only, with no fields for entering card details.
-export function initialTestCard(protocol) {
-  return protocol === 'https:' ? prefilledTestCard : { choice: testCards[0].id }
-}
+const declinedNumber = '4000000000000002'
+const securityCodeLengths = new Map([
+  ['4242424242424242', 3],
+  ['5555555555554444', 3],
+  ['378282246310005', 4],
+  [declinedNumber, 3],
+])
 
 export function validateTestCard(card, today = new Date()) {
-  if ('choice' in card) {
-    if (!testCards.some(option => option.id === card.choice)) return { choice: 'Choose a test card.' }
-    return card.choice === 'declined' ? { choice: 'This test card was declined. Choose another card.' } : {}
-  }
-
   const errors = {}
   const number = card.number.replace(/[\s-]/g, '')
-  const match = testCards.find(option => option.number === number)
-  const cvcLength = match?.cvcLength
-  if (match?.id === 'declined') {
+  const cvcLength = securityCodeLengths.get(number)
+  if (number === declinedNumber) {
     errors.number = 'This test card was declined. Enter a different test card number.'
   } else if (!cvcLength) {
     errors.number = 'Enter a supported test card number.'
