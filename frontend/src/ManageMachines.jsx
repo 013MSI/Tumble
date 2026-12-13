@@ -1,13 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { addMachine, deleteMachine, setBuildingMachineHours, updateMachine } from './api'
 import { closingHours, DEFAULT_CLOSE_HOUR, DEFAULT_OPEN_HOUR, hoursLabel, openingHours } from './bookingTimes'
 import { notifyBookingUpdate } from './bookingUpdates'
 import { money } from './cart'
 import MachineCard from './MachineCard'
+import MachineConfirmation from './MachineConfirmation'
 import MachineIcon from './MachineIcon'
-import { machineName, machineStatuses, offlineStatuses, reservationTime } from './managerData'
+import {
+  machineName, machineSavedMessage, machineStatuses, offlineStatuses, outsideHoursNote, reservationTime,
+} from './managerData'
 import ManagerIcon from './ManagerIcon'
 import ManagerLayout from './ManagerLayout'
+import ManagerModal from './ManagerModal'
 import { useManagerMachines } from './useManagerMachines'
 import { useUser } from './UserContext'
 import { formatCents, splitMachinePrice } from './pricing'
@@ -121,67 +125,6 @@ function InventoryToolbar({ machines, filter, setFilter, view, onViewChange, cou
   )
 }
 
-function Modal({ className, titleId, descriptionId, busy, onClose, children }) {
-  const ref = useRef(null)
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
-
-  return (
-    <dialog className={className} ref={ref} aria-labelledby={titleId} aria-describedby={descriptionId}
-      onCancel={event => {
-        event.preventDefault()
-        event.stopPropagation()
-        if (!busy) onClose()
-      }}>
-      {children}
-    </dialog>
-  )
-}
-
-function Confirmation({ machine, review, busy, onBack, onConfirm }) {
-  const { remove, count, active } = review
-  const action = remove ? 'Remove machine' : count ? 'Cancel and refund' : 'Confirm change'
-  const name = machineName(machine)
-  return (
-    <Modal className="inventory-confirm" titleId="confirm-title" descriptionId="confirm-details"
-      busy={busy} onClose={onBack}>
-      <div className="inventory-confirm-art">
-        <MachineIcon type={machine.type} />
-        <ManagerIcon name={remove ? 'trash' : 'wrench'} size={18} />
-      </div>
-      <h2 id="confirm-title">{remove ? 'Remove ' + name + '?' : 'Take ' + name + ' offline?'}</h2>
-      <div id="confirm-details">
-        {remove ? (
-          <p>This permanently removes {name} from this building. Machines with booking history must stay on file.</p>
-        ) : (
-          <>
-            <p>{count > 0 ? (
-              <>This will cancel <strong>{count} {count === 1 ? 'booking' : 'bookings'}</strong>
-                {active && (count === 1 ? ' (the current cycle)' : ', including the current cycle')}.
-                Residents will get a full refund.</>
-            ) : 'This machine has no active or upcoming bookings.'}</p>
-            <p>Any cart holds will be released. Other machines will stay booked.</p>
-          </>
-        )}
-      </div>
-      <div className="manager-form-actions">
-        <button type="button" className="manager-secondary-button" disabled={busy} onClick={onBack}>Go back</button>
-        <button type="button" className="manager-primary-button" data-remove={remove} disabled={busy} onClick={onConfirm}>
-          {busy ? 'Saving…' : action}
-        </button>
-      </div>
-    </Modal>
-  )
-}
-
-function outsideNote(count) {
-  if (!count) return ''
-  return ` ${count} existing ${count === 1 ? 'booking is' : 'bookings are'} outside the new hours and will still go ahead.`
-}
-
 // Problems the server would also reject, shown before saving.
 function hoursProblem(open, close, cycle) {
   if (close <= open) return 'Closing time must be after opening time.'
@@ -212,15 +155,6 @@ function HoursFields({ idPrefix, open, close, onOpen, onClose, problem, hint }) 
       </p>
     </div>
   )
-}
-
-function savedMessage(machine) {
-  const name = machineName(machine)
-  if (!machine.outage) return name + ' saved.' + outsideNote(machine.bookings_outside_hours)
-  const { cancelled_count: count, refund_total: total, released_holds: holds } = machine.outage
-  const state = machine.status === 'maintenance' ? 'under maintenance' : 'unavailable'
-  const released = holds ? ` ${holds} cart ${holds === 1 ? 'hold' : 'holds'} released.` : ''
-  return `${name} is now ${state}. ${count} ${count === 1 ? 'booking' : 'bookings'} cancelled. ${money.format(total)} refunded.${released}`
 }
 
 function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
@@ -268,7 +202,7 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
         const updated = await updateMachine(machine.machine_id, takingOffline
           ? { ...changes, expected_reservation_count: review.count }
           : changes)
-        onSaved(savedMessage(updated))
+        onSaved(machineSavedMessage(updated))
       } else {
         const added = await addMachine(changes)
         onSaved(machineName(added) + ' added.')
@@ -282,7 +216,7 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
   }
 
   return (
-    <Modal className="inventory-editor" titleId="machine-editor-title" busy={busy} onClose={onClose}>
+    <ManagerModal className="inventory-editor" titleId="machine-editor-title" busy={busy} onClose={onClose}>
       <div className="inventory-heading">
         <div>
           <h2 id="machine-editor-title">{machine ? 'Edit ' + machineName(machine) : 'Add machine'}</h2>
@@ -378,9 +312,9 @@ function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
           )}
         </fieldset>
       </form>
-      {review && <Confirmation machine={machine} review={review} busy={busy}
+      {review && <MachineConfirmation machine={machine} review={review} busy={busy}
         onBack={() => setReview(null)} onConfirm={save} />}
-    </Modal>
+    </ManagerModal>
   )
 }
 
@@ -408,7 +342,7 @@ function BuildingHours({ buildingId, building, machines, onClose, onSaved }) {
       const result = await setBuildingMachineHours(buildingId, openHour, closeHour)
       const count = result.machines_updated
       onSaved(`Booking hours set to ${hoursLabel(result)} for ${count} ${count === 1 ? 'machine' : 'machines'}.`
-        + outsideNote(result.bookings_outside_hours))
+        + outsideHoursNote(result.bookings_outside_hours))
     } catch (err) {
       setError(err.message)
       setBusy(false)
@@ -416,7 +350,7 @@ function BuildingHours({ buildingId, building, machines, onClose, onSaved }) {
   }
 
   return (
-    <Modal className="inventory-editor" titleId="building-hours-title" busy={busy} onClose={onClose}>
+    <ManagerModal className="inventory-editor" titleId="building-hours-title" busy={busy} onClose={onClose}>
       <div className="inventory-heading">
         <div>
           <h2 id="building-hours-title">Booking hours</h2>
@@ -445,7 +379,7 @@ function BuildingHours({ buildingId, building, machines, onClose, onSaved }) {
           </div>
         </fieldset>
       </form>
-    </Modal>
+    </ManagerModal>
   )
 }
 

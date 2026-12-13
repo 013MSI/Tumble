@@ -140,7 +140,7 @@
   background: var(--color-surface-2);
 }
 
-.notif-item[data-kind="machine_cancelled"] a > svg:first-child {
+.notif-item:is([data-kind="machine_cancelled"], [data-kind="problem_report"]) a > svg:first-child {
   color: var(--color-danger);
   background: var(--color-danger-bg);
 }

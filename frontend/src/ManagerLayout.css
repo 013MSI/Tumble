@@ -125,7 +125,7 @@
 
 .manager-topbar {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   align-items: center;
   gap: 16px;
   margin-bottom: 24px;
@@ -135,8 +135,13 @@
   display: none;
 }
 
-.manager-switcher {
+.manager-topbar .notif {
+  grid-row: 1;
   grid-column: -2;
+}
+
+.manager-switcher {
+  grid-column: -3;
   width: clamp(213px, 21vw, 320px);
 }
 
@@ -194,7 +199,7 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
-  grid-column: -2;
+  grid-column: -3;
 }
 
 .manager-topbar .manager-topbar-signout {
@@ -257,20 +262,22 @@
   }
 
   .manager-sidebar .manager-brand,
-  .manager-sidebar nav svg,
   .manager-identity {
     display: none;
   }
 
   .manager-sidebar nav {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 2px;
   }
 
   .manager-sidebar nav a {
+    flex-direction: column;
     justify-content: center;
+    gap: 2px;
+    min-height: 50px;
     padding: 0;
-    font-size: clamp(11px, 3.35vw, 13px);
+    font-size: clamp(10px, 2.9vw, 13px);
   }
 
   .manager-main {
@@ -281,9 +288,10 @@
     scroll-margin-bottom: 95px;
   }
 
-  /* Row 1: logo and Log out. Row 2: title and building. Row 3: page actions. */
+  /* Row 1: logo, bell and Log out. Row 2: title and building. Row 3: page actions. */
   .manager-topbar {
-    grid-template-columns: auto minmax(0, 1fr);
+    position: relative;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 16px 12px;
     margin-bottom: 18px;
   }
@@ -299,9 +307,18 @@
   .manager-topbar .manager-topbar-signout {
     display: inline-flex;
     grid-row: 1;
+    grid-column: 3;
+    min-height: 44px;
+  }
+
+  .manager-topbar .notif {
     grid-column: 2;
     justify-self: end;
-    min-height: 44px;
+  }
+
+  /* Open just below the bell, not below the whole three-row header. */
+  .manager-topbar .notif-panel {
+    top: 54px;
   }
 
   .manager-topbar h1 {
@@ -312,7 +329,7 @@
   .manager-switcher,
   .manager-topbar:has(.manager-actions) .manager-switcher {
     grid-row: 2;
-    grid-column: 2;
+    grid-column: 2 / -1;
     justify-self: end;
     width: min(100%, 248px);
   }

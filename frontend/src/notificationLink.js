@@ -5,7 +5,8 @@ export function newestUnreadId(notifications) {
     item.read_at ? latest : Math.max(latest, item.notification_id), 0)
 }
 
-export function notificationLink({ kind, booking_id, offer_id }) {
+export function notificationLink({ kind, booking_id, offer_id, report_id }) {
+  if (kind === 'problem_report') return '/manager/problems#report-' + report_id
   if (kind === 'waitlist_offer' && offer_id) return '/book#waitlist'
   if (!booking_id) return null
   if (kind === 'booking_soon' || kind === 'checkin_closing') return '/book#booking-' + booking_id

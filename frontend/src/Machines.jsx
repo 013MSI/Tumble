@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
 import MachineCard from './MachineCard'
+import ReportProblemDialog from './ReportProblemDialog'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import laundryRoom from './assets/laundry-room.webp'
 import residentAtWasher from './assets/resident-at-washer.webp'
@@ -46,6 +47,7 @@ function BookingAllowance({ remaining, cart }) {
 
 function Machines({ machinesTitle }) {
   const [filter, setFilter] = useState('All')
+  const [reporting, setReporting] = useState(null)
   const { catalog, error, retry } = useMachineCatalog()
   const cart = useCart()
   const loading = !catalog && !error
@@ -180,10 +182,18 @@ function Machines({ machinesTitle }) {
                   View times <span aria-hidden="true">→</span>
                 </button>
               </div>
+              <button type="button" className="machine-report" aria-haspopup="dialog"
+                aria-describedby={'machine-name-' + machine.machine_id} onClick={() => setReporting(machine)}>
+                Report a problem
+              </button>
             </MachineCard>
           )
         })}
       </section>
+
+      {reporting && (
+        <ReportProblemDialog key={reporting.machine_id} machine={reporting} onClose={() => setReporting(null)} />
+      )}
 
       <ResidentNav active="machines" />
     </main>

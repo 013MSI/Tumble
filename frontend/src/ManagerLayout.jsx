@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
-import { getMe, switchBuilding } from './api'
+import { getManagerNotifications, getMe, markManagerNotificationsRead, switchBuilding } from './api'
 import { notifyBookingUpdate, subscribeToExternalUpdates } from './bookingUpdates'
 import { useManagerBuildings } from './useManagerBuildings'
 import LogoutButton from './LogoutButton'
 import { initials } from './managerData'
 import ManagerIcon from './ManagerIcon'
+import NotificationsBell from './NotificationsBell'
 import { useUser } from './UserContext'
 import './ManagerLayout.css'
 
 const navItems = [
   { section: 'Overview', href: '/manager/overview', icon: 'home' },
   { section: 'Machines', href: '/manager/machines', icon: 'machines' },
+  { section: 'Problems', href: '/manager/problems', icon: 'alert' },
   { section: 'Buildings', href: '/manager/buildings', icon: 'building' },
   { section: 'Reports', href: '/manager/reports', icon: 'reports' },
   { section: 'Account', href: '/manager/settings', icon: 'user' },
@@ -125,6 +127,7 @@ function ManagerLayout({ section, actions, children }) {
           <Brand />
           {/* The sidebar's Log out is hidden once the sidebar becomes a tab bar. */}
           <LogoutButton className="resident-account-link manager-topbar-signout" />
+          <NotificationsBell load={getManagerNotifications} markRead={markManagerNotificationsRead} />
           <h1>{section}</h1>
           {switchable && <BuildingSwitcher key={user.building_id} />}
           {actions && <div className="manager-actions">{actions}</div>}

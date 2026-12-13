@@ -11,7 +11,7 @@ const date = buildingFormat({ month: 'short', day: 'numeric' })
 const time = buildingFormat({ hour: 'numeric', minute: '2-digit' })
 const eventIcons = {
   machine_cancelled: 'wrench', booking_soon: 'calendar', waitlist_offer: 'clock',
-  checkin_closing: 'clock', cycle_done: 'check',
+  checkin_closing: 'clock', cycle_done: 'check', problem_report: 'alert',
 }
 
 function NotificationItem({ item, onFollow }) {
@@ -43,9 +43,10 @@ function NotificationItem({ item, onFollow }) {
   )
 }
 
-export default function NotificationsBell() {
+// Residents by default. `load` and `markRead` must be stable functions, since they restart polling.
+export default function NotificationsBell({ load: getAlerts = getNotifications, markRead = markAllNotificationsRead }) {
   const { user } = useUser()
-  const seenKey = 'tumble-bell:' + user.id
+  const seenKey = 'tumble-bell:' + (user.role === 'manager' ? 'manager:' : '') + user.id
   const [lastSeen] = useState(() => {
     try {
       return Number(window.sessionStorage.getItem(seenKey)) || 0
@@ -71,7 +72,7 @@ export default function NotificationsBell() {
       if (loading) return
       loading = true
       try {
-        const data = await getNotifications()
+        const data = await getAlerts()
         if (!active) return
         const arrival = newestUnreadId(data.notifications)
         if (arrival > latest.current) {
@@ -88,7 +89,7 @@ export default function NotificationsBell() {
         setFailed(false)
         if (open && data.unread_count > 0) {
           try {
-            await markAllNotificationsRead()
+            await markRead()
             if (active) setUnread(0)
           } catch {
             // Leave the badge in place and retry on the next poll.
@@ -106,7 +107,7 @@ export default function NotificationsBell() {
       active = false
       clearInterval(timer)
     }
-  }, [open, seenKey])
+  }, [open, seenKey, getAlerts, markRead])
 
   useEffect(() => {
     if (!open) return
