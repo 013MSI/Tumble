@@ -7,20 +7,22 @@ from flask import Blueprint, request
 if __package__:
     from .auth import current_account
     from .bookings import (
-        BookingError, booking_end_at, booking_error, booking_transaction, database_now,
+        MYSQL_INT_MAX, BookingError, booking_end_at, booking_error, booking_transaction, database_now,
         get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
         settle_bookings, utc_iso, within_machine_hours,
     )
     from .db import get_db
+    from .notifications import notify_building_residents
     from .outages import cancel_machine_bookings
 else:
     from auth import current_account
     from bookings import (
-        BookingError, booking_end_at, booking_error, booking_transaction, database_now,
+        MYSQL_INT_MAX, BookingError, booking_end_at, booking_error, booking_transaction, database_now,
         get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
         settle_bookings, utc_iso, within_machine_hours,
     )
     from db import get_db
+    from notifications import notify_building_residents
     from outages import cancel_machine_bookings
 
 health = Blueprint("health", __name__)
@@ -641,14 +643,37 @@ def schedule_maintenance(machine_id):
 def post_announcement():
     account = require_manager()
     data = json_object("Invalid announcement")
-    message = data.get("message")
-    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 500:
+    building_id = data.get("building_id", account["building_id"])
+    if type(building_id) is not int or not 1 <= building_id <= MYSQL_INT_MAX:
+        raise BookingError("building_id must be a positive MySQL INT", 400)
+    message = data["message"].strip() if isinstance(data.get("message"), str) else ""
+    if not 1 <= len(message) <= 500:
         raise BookingError("Enter a message of 1–500 characters", 400)
     with manager_transaction() as cursor:
-        if not manager_has_building(cursor, account["id"], account["building_id"]):
+        # Hold the active building and assignment stable if another tab switches buildings.
+        cursor.execute(
+            """
+            SELECT m.building_id FROM manager AS m
+            JOIN manager_building AS mb ON mb.manager_id = m.manager_id
+            WHERE m.manager_id = %s AND mb.building_id = %s
+            FOR SHARE
+            """,
+            (account["id"], building_id),
+        )
+        manager = cursor.fetchone()
+        if manager is None:
             raise BookingError("Building access denied", 403)
-        cursor.execute("INSERT INTO announcement (building_id,message,created_at) VALUES (%s,%s,%s)", (account["building_id"],message.strip(),database_now(cursor)))
-    return {"message": message.strip()}, 201
+        if manager["building_id"] != building_id:
+            raise BookingError("The active building changed. Check the building and try again.", 409)
+
+        # announcement.created_at stores whole seconds. Use exactly that time for the bell, too.
+        created_at = database_now(cursor).replace(microsecond=0)
+        cursor.execute(
+            "INSERT INTO announcement (building_id, message, created_at) VALUES (%s, %s, %s)",
+            (building_id, message, created_at),
+        )
+        recipient_count = notify_building_residents(cursor, building_id, message, created_at)
+    return {"message": message, "recipient_count": recipient_count}, 201
 
 
 @buildings.get("/resident/announcements")

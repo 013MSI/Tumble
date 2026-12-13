@@ -153,7 +153,35 @@ def test_upgrade_preserves_notifications_and_read_receipts(upgrade_db):
         """INSERT INTO notification (tenant_id, kind, body, created_at, read_at)
            VALUES (1, 'waitlist_offer', 'Old message', UTC_TIMESTAMP(), UTC_TIMESTAMP())"""
     )
-    assert migrate_database() == ["migrate_cancellation_notices.sql", "migrate_notification_events.sql"]
+    assert migrate_database() == [
+        "migrate_cancellation_notices.sql", "migrate_notification_events.sql", "migrate_building_announcements.sql",
+    ]
     assert migrate_database() == []
     upgrade_db.execute("SELECT body, read_at IS NOT NULL, offer_id FROM notification WHERE tenant_id = 1")
     assert upgrade_db.fetchall() == [("Old message", 1, None)]
+
+
+def test_upgrade_creates_an_announcement_ready_inbox_when_absent(upgrade_db):
+    upgrade_db.execute("DROP TABLE notification")
+    assert migrate_database() == ["migrate_notifications.sql", "migrate_building_announcements.sql"]
+    assert migrate_database() == []
+
+
+def test_upgrade_supports_full_announcements_and_keeps_existing_alerts(upgrade_db):
+    upgrade_db.execute(
+        """ALTER TABLE notification MODIFY COLUMN body VARCHAR(255) NOT NULL,
+           DROP CHECK chk_notification_kind, ADD CONSTRAINT chk_notification_kind CHECK (kind IN
+               ('booking_soon', 'checkin_closing', 'cycle_done', 'waitlist_offer', 'machine_cancelled'))"""
+    )
+    upgrade_db.execute(
+        """INSERT INTO notification (tenant_id, kind, body, created_at, read_at)
+           VALUES (1, 'machine_cancelled', 'Refunded', UTC_TIMESTAMP(), UTC_TIMESTAMP())"""
+    )
+    assert migrate_database() == ["migrate_building_announcements.sql"]
+    assert migrate_database() == []
+    upgrade_db.execute(
+        """INSERT INTO notification (tenant_id, kind, body, created_at)
+           VALUES (1, 'building_announcement', %s, UTC_TIMESTAMP())""", ("a" * 500,),
+    )
+    upgrade_db.execute("SELECT body, read_at IS NULL FROM notification WHERE tenant_id = 1 ORDER BY notification_id")
+    assert upgrade_db.fetchall() == [("Refunded", 0), ("a" * 500, 1)]

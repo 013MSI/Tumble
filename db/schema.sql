@@ -215,7 +215,7 @@ CREATE TABLE notification (
   kind            VARCHAR(24) NOT NULL,
   booking_id      INT NULL,
   offer_id        INT NULL,
-  body            VARCHAR(255) NOT NULL,
+  body            VARCHAR(500) NOT NULL,
   created_at      DATETIME(6) NOT NULL,
   read_at         DATETIME(6) NULL,
 
@@ -224,7 +224,7 @@ CREATE TABLE notification (
   CONSTRAINT fk_notification_booking
     FOREIGN KEY (booking_id) REFERENCES booking(booking_id) ON DELETE CASCADE,
   CONSTRAINT chk_notification_kind
-    CHECK (kind IN ('booking_soon', 'checkin_closing', 'cycle_done', 'waitlist_offer', 'machine_cancelled')),
+    CHECK (kind IN ('booking_soon', 'checkin_closing', 'cycle_done', 'waitlist_offer', 'machine_cancelled', 'building_announcement')),
 
   -- One row per booking event. MySQL treats NULL booking_id values as distinct, so
   -- waitlist_offer notifications (booking_id IS NULL) are never collapsed together.

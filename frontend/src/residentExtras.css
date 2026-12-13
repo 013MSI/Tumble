@@ -96,12 +96,29 @@
   text-decoration: none;
 }
 
-.notif-item a {
+.notif-item a,
+.notif-item .notif-announcement {
   display: flex;
+  gap: 11px;
+}
+
+.notif-item a {
   align-items: center;
   justify-content: space-between;
-  gap: 11px;
   transition: background-color var(--duration) var(--ease);
+}
+
+.notif-announcement > span {
+  min-width: 0;
+  font-weight: 400;
+  white-space: pre-wrap;
+}
+
+.notif-announcement strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .notif-item svg {
@@ -113,7 +130,8 @@
   flex: 1;
 }
 
-.notif-item a > svg:first-child {
+.notif-item a > svg:first-child,
+.notif-item .notif-announcement > svg {
   width: 34px;
   height: 34px;
   padding: 8px;
@@ -142,11 +160,13 @@
   background: var(--color-surface-2);
 }
 
-.notif-item.unread a {
+.notif-item.unread a,
+.notif-item.unread .notif-announcement {
   box-shadow: inset 3px 0 var(--color-primary);
 }
 
-.notif-item.unread:is([data-kind="booking_soon"], [data-kind="waitlist_offer"]) a > svg:first-child {
+.notif-item.unread:is([data-kind="booking_soon"], [data-kind="waitlist_offer"]) a > svg:first-child,
+.notif-item.unread .notif-announcement > svg {
   background: var(--color-surface);
 }
 

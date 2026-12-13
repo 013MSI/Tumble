@@ -198,16 +198,30 @@ def pending_migrations(cursor):
         migrations.append("migrate_scheduled_maintenance.sql")
     if "notification" not in tables:
         migrations.append("migrate_notifications.sql")
+        migrations.append("migrate_building_announcements.sql")
     elif tables["notification"] != "BASE TABLE":
         raise RuntimeError("notification must be a base table.")
     else:
-        # The new offer reference and expanded kind check ship in one atomic ALTER.
         cursor.execute(
             """SELECT 1 FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification' AND COLUMN_NAME = 'offer_id'"""
         )
-        if cursor.fetchone() is None:
+        needs_events = cursor.fetchone() is None
+        if needs_events:
             migrations.append("migrate_notification_events.sql")
+        # The events migration reinstalls the old check even when body is already wide enough.
+        cursor.execute(
+            """SELECT c.CHARACTER_MAXIMUM_LENGTH, k.CHECK_CLAUSE
+            FROM information_schema.COLUMNS c
+            JOIN information_schema.CHECK_CONSTRAINTS k ON k.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA
+            WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'notification' AND c.COLUMN_NAME = 'body'
+              AND k.CONSTRAINT_NAME = 'chk_notification_kind'"""
+        )
+        spec = cursor.fetchone()
+        if spec is None:
+            raise RuntimeError("The notification body and chk_notification_kind must both exist.")
+        if needs_events or spec[0] < 500 or "building_announcement" not in spec[1]:
+            migrations.append("migrate_building_announcements.sql")
     if "waitlist_entry" not in tables:
         migrations.append("migrate_waitlist.sql")
     elif tables["waitlist_entry"] != "BASE TABLE":

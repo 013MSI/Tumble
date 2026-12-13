@@ -1,6 +1,6 @@
 """Resident notifications (issue #65).
 
-Notifications are generated lazily, the same way bookings settle lazily: whenever a
+Booking notifications are generated lazily, the same way bookings settle lazily: whenever a
 resident loads their notifications (the bell), the server looks at their bookings and
 creates any that have just become due. A UNIQUE index on (tenant_id, kind, booking_id)
 keeps each booking event to a single notification, so repeated reads never duplicate.
@@ -11,6 +11,7 @@ Kinds:
   cycle_done       a checked-in cycle has finished
   machine_cancelled a machine outage or maintenance cancelled a booking
   waitlist_offer   a machine opened up for someone on the waitlist (created by waitlist.py)
+  building_announcement  a manager posted a message to the building's current residents
 
 create_notification() is the shared primitive. Other modules (e.g. waitlist) import it
 to record an alert inside their own transaction.
@@ -42,7 +43,9 @@ CHECKIN_CLOSING_LEAD = timedelta(minutes=3)
 # Don't create events for bookings that are already long past (e.g. on first ever load).
 NOTIFY_LOOKBACK = timedelta(hours=24)
 
-VALID_KINDS = ("booking_soon", "checkin_closing", "cycle_done", "waitlist_offer", "machine_cancelled")
+VALID_KINDS = (
+    "booking_soon", "checkin_closing", "cycle_done", "waitlist_offer", "machine_cancelled", "building_announcement",
+)
 
 
 @notifications.after_request
@@ -75,6 +78,18 @@ def create_notification(cursor, tenant_id, kind, body, *, booking_id=None, offer
         (tenant_id, kind, booking_id, offer_id, body, created_at),
     )
     return cursor.rowcount == 1
+
+
+def notify_building_residents(cursor, building_id, message, created_at):
+    """Deliver one bell alert per current resident in the announcement's transaction."""
+    cursor.execute(
+        """
+        INSERT INTO notification (tenant_id, kind, body, created_at)
+        SELECT tenant_id, 'building_announcement', %s, %s FROM tenant WHERE building_id = %s
+        """,
+        (message, created_at, building_id),
+    )
+    return cursor.rowcount
 
 
 def machine_label(machine_type):

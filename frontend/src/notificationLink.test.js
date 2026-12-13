@@ -27,3 +27,10 @@ test('only a current offer links to the waitlist and legacy alerts stay readable
   assert.equal(notificationLink({ kind: 'waitlist_offer', offer_id: null }), null)
   assert.equal(notificationLink({ kind: 'booking_soon' }), null)
 })
+
+test('building announcements ring while unread and stay in the inbox without a link', () => {
+  const announcement = { kind: 'building_announcement', notification_id: 23, read_at: null }
+  assert.equal(notificationLink(announcement), null)
+  assert.equal(newestUnreadId([announcement]), 23)
+  assert.equal(newestUnreadId([{ ...announcement, read_at: '2026-12-12T12:00:00Z' }]), 0)
+})

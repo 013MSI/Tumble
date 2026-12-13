@@ -16,9 +16,11 @@ const eventIcons = {
 
 function NotificationItem({ item, onFollow }) {
   const href = notificationLink(item)
+  const announcement = item.kind === 'building_announcement'
   const created = new Date(item.created_at)
   const message = (
     <span>
+      {announcement && <strong>Building announcement</strong>}
       {item.body}
       <time dateTime={item.created_at}>{date.format(created)} · {time.format(created)}</time>
     </span>
@@ -31,6 +33,11 @@ function NotificationItem({ item, onFollow }) {
           {message}
           <ManagerIcon name="chevron-right" size={16} />
         </a>
+      ) : announcement ? (
+        <span className="notif-announcement">
+          <ManagerIcon name="megaphone" size={18} />
+          {message}
+        </span>
       ) : message}
     </li>
   )
@@ -146,7 +153,7 @@ export default function NotificationsBell() {
         {unread > 0 && <span className="notif-badge" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (
-        <section id="notif-panel" className="notif-panel" aria-labelledby="notif-title">
+        <section id="notif-panel" className="notif-panel" aria-labelledby="notif-title" tabIndex={0}>
           <h2 id="notif-title" className="notif-head">Notifications</h2>
           {failed ? (
             <p className="notif-empty" role="status">Couldn’t load notifications. Retrying soon.</p>
