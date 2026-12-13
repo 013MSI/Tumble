@@ -903,12 +903,37 @@ def resident_cancellation_rows(rows, booking_id):
     return remaining
 
 
+CANCELLATION_SCOPES = ("checkout", "booking")
+
+
+def cancellation_scope(value):
+    """'checkout' cancels every remaining machine; 'booking' just the one selected."""
+    if value is None:
+        return "checkout"
+    if value not in CANCELLATION_SCOPES:
+        raise BookingError("scope must be 'checkout' or 'booking'", 400)
+    return value
+
+
+def scoped_cancellation_rows(rows, booking_id, scope):
+    # A single booking is cancelled on its own terms: its own start time sets
+    # the cutoff and the refund, and the rest of its checkout stays booked.
+    rows = resident_cancellation_rows(rows, booking_id)
+    if scope == "booking":
+        return [row for row in rows if row["booking_id"] == booking_id]
+    # "Cancel all" covers the machines still booked. Machines the resident
+    # already cancelled one at a time keep their own refund and cutoff. When
+    # everything is cancelled, the full list makes a repeated request a no-op.
+    return [row for row in rows if row["status"] != "cancelled"] or rows
+
+
 @resident.get("/bookings/<int:booking_id>/cancellation-quote")
 def quote_resident_cancellation(booking_id):
     tenant_id = require_resident_id()
 
     if not 1 <= booking_id <= MYSQL_INT_MAX:
         raise BookingError("Invalid booking ID", 400)
+    cancel_scope = cancellation_scope(request.args.get("scope"))
 
     with get_db().cursor(dictionary=True) as cursor:
         get_booking_tenant(
@@ -951,7 +976,7 @@ def quote_resident_cancellation(booking_id):
             params,
         )
 
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
 
         if any(row["status"] != "booked" for row in rows):
             raise BookingError(
@@ -997,6 +1022,7 @@ def cancel_resident_booking(booking_id):
         )
 
     data = booking_input()
+    cancel_scope = cancellation_scope(data.get("scope"))
 
     expected_refund = data.get("expected_refund_total")
     expected_ids = data.get("expected_booking_ids")
@@ -1073,7 +1099,7 @@ def cancel_resident_booking(booking_id):
         )
 
         cursor.execute(reservation_query, params)
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
         # Even a $0 quote can go stale if the composition of the checkout changed.
         if expected_ids is not None and set(expected_ids) != {row["booking_id"] for row in rows}:
             raise BookingError(
@@ -1179,8 +1205,13 @@ def cancel_resident_booking(booking_id):
                     (row["booking_id"],),
                 )
 
+        # Report the machines this request covered, now cancelled.
+        covered = {row["booking_id"] for row in rows}
         cursor.execute(reservation_query, params)
-        updated = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        updated = [
+            row for row in resident_cancellation_rows(cursor.fetchall(), booking_id)
+            if row["booking_id"] in covered
+        ]
 
     return {
         "bookings": [history_entry(row) for row in updated]
