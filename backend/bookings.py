@@ -470,20 +470,16 @@ def parse_cart_items(values, *, checkout_snapshot=False):
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_MACHINES:
         raise BookingError(f"Select between 1 and {MAX_MACHINES} machines", 400)
     items = []
-    machine_ids = set()
-    days = set()
+    slots = set()
     for value in values:
         if not isinstance(value, dict):
             raise BookingError("Each cart item must be an object", 400)
         machine_id = parse_machine_id(value.get("machine_id"), "machine_id")
-        if machine_id in machine_ids:
-            raise BookingError("Choose each machine only once per checkout", 400)
-        machine_ids.add(machine_id)
         start_at = parse_start_at(value.get("start_at"))
-        try:
-            days.add(start_at.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date())
-        except OverflowError:
-            raise BookingError("The booking time is outside the supported range", 400) from None
+        # One machine can appear several times, each at its own start time.
+        if (machine_id, start_at) in slots:
+            raise BookingError("Choose each machine time only once per checkout", 400)
+        slots.add((machine_id, start_at))
         item = {"machine_id": machine_id, "start_at": start_at}
         if checkout_snapshot:
             if value.get("machine_type") not in ("washer", "dryer"):
@@ -494,8 +490,6 @@ def parse_cart_items(values, *, checkout_snapshot=False):
                 amount=parse_amount(value.get("amount"), "amount"),
             )
         items.append(item)
-    if len(days) > 1:
-        raise BookingError("Choose machine start times on the same day", 400)
     # New receipts and retries must agree even if the UI has reordered the cart.
     return sorted(items, key=lambda item: (item["start_at"], item["machine_id"]))
 
@@ -538,8 +532,23 @@ def lock_machines(cursor, items):
     return {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in machine_ids}
 
 
+def check_cart_overlap(reservations):
+    # Holds in the same cart don't block each other in machine_slot_taken,
+    # so two times on one machine must be checked against each other here.
+    for index, first in enumerate(reservations):
+        for second in reservations[index + 1:]:
+            if (
+                first["machine_id"] == second["machine_id"]
+                and first["start_at"] < second["end_at"] and second["start_at"] < first["end_at"]
+            ):
+                label = f"{first['machine_type'].title()} {first['machine_id']}"
+                raise BookingError(
+                    f"Your {label} times overlap. Pick another time.", 409, code="slot_unavailable"
+                )
+
+
 def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id):
-    machine_ids = [item["machine_id"] for item in items]
+    machine_ids = list(dict.fromkeys(item["machine_id"] for item in items))
     for machine_id in machine_ids:
         machine = machines[machine_id]
         check_machine_building(tenant, machine)
@@ -572,6 +581,7 @@ def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
             "end_at": end_at,
             "amount": machine["cost"],
         })
+    check_cart_overlap(reservations)
     return reservations
 
 
@@ -635,8 +645,12 @@ def check_cart_snapshot(previous, expected_items):
 def resident_cart(cart_id, machine_id=None):
     tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
     cart_id = parse_uuid(cart_id, "cart_id")
+    start_at = None
     if machine_id is not None:
         parse_machine_id(machine_id, "machine_id")
+        # With several times on one machine, start_at picks the one to release.
+        if "start_at" in request.args:
+            start_at = parse_start_at(request.args["start_at"])
     has_body = request.method == "PUT" or (request.method == "DELETE" and bool(request.get_data()))
     data = booking_input() if has_body else {}
     items = parse_cart_items(data.get("items")) if request.method == "PUT" else []
@@ -659,7 +673,7 @@ def resident_cart(cart_id, machine_id=None):
             replace_holds(cursor, tenant_id, cart_id, reservations, now, deadline)
         else:
             if request.method == "DELETE":
-                remove_holds(cursor, tenant_id, cart_id, machine_id)
+                remove_holds(cursor, tenant_id, cart_id, machine_id, start_at)
             settle_bookings(cursor, now, tenant_id=tenant_id)
         return cart_response(cursor, tenant_id, tenant, cart_id, now)
 

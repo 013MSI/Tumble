@@ -35,10 +35,13 @@ export function bookingStartAt(date, time) {
   return start && isoStamp(start)
 }
 
-// The next three calendar days at the building.
-export function bookingDates(now = new Date()) {
+// Residents can book from tomorrow through this many days ahead.
+export const BOOKING_DAYS = 30
+
+// The calendar days at the building a resident can book, from tomorrow on.
+export function bookingDates(now = new Date(), days = BOOKING_DAYS) {
   const today = buildingDate(now)
-  return [1, 2, 3].map((days) => addDays(today, days))
+  return Array.from({ length: days }, (_, index) => addDays(today, index + 1))
 }
 
 // Every hourly start on these dates. The server skips times outside each machine's hours.

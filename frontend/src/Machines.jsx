@@ -157,10 +157,11 @@ function Machines({ machinesTitle }) {
                   className={canBook ? 'machine-book primary' : 'machine-book disabled'}
                   disabled={!canBook}
                   onClick={() => {
+                    // A machine already in the cart can take more times; at the limit, times can still be viewed.
                     window.location.href = '/book?machine=' + machine.machine_id
                   }}
                 >
-                  {selected ? 'Edit time' : 'View times'} <span aria-hidden="true">→</span>
+                  View times <span aria-hidden="true">→</span>
                 </button>
               </div>
             </MachineCard>

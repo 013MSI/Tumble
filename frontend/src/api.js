@@ -155,8 +155,10 @@ export function updateCart(userId, cartId, items, expiresAt, previous) {
   })
 }
 
-export function removeFromCart(userId, cartId, machineId, previous) {
-  const suffix = machineId == null ? '' : '/' + encodeURIComponent(machineId)
+// `item` is the cart line to release, or null to release the whole cart.
+export function removeFromCart(userId, cartId, item, previous) {
+  const suffix = item == null ? ''
+    : '/' + encodeURIComponent(item.machine_id) + '?start_at=' + encodeURIComponent(item.start_at)
   return request('/api/resident/cart/' + encodeURIComponent(cartId) + suffix, {
     method: 'DELETE',
     headers: { 'X-Checkout-Resident-ID': String(userId) },

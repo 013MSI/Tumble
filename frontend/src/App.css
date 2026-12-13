@@ -1516,6 +1516,230 @@ a.machines-nav-item:hover {
   font-size: 14px;
 }
 
+/* ---- Date strip: one week, plus a calendar for later dates ---- */
+
+.booking-date-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.booking-options.booking-week {
+  flex: 1;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.booking-week button {
+  min-height: 60px;
+  padding: 6px 2px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.booking-week-day {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.booking-week .booking-slot-label {
+  font-size: 11px;
+}
+
+.booking-calendar-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.booking-calendar-button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.booking-calendar {
+  width: min(360px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 20px 48px rgb(0 0 0 / 0.18);
+}
+
+.booking-calendar::backdrop {
+  background: rgb(15 30 32 / 0.35);
+}
+
+.booking-calendar-body {
+  padding: 20px;
+}
+
+.booking-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.booking-calendar-head h2 {
+  font-size: 17px;
+}
+
+.booking-calendar-head button {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.booking-calendar-head button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.booking-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+
+.booking-calendar-grid > span {
+  padding: 4px 0;
+  color: var(--color-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.booking-calendar-grid button {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.booking-calendar-grid button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.booking-calendar-grid button:disabled {
+  color: var(--color-text-2);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.booking-calendar-grid button.selected {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-weight: 600;
+}
+
+/* A dot under dates that already have picked times. */
+.booking-calendar-grid button.has-picks::after {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+  transform: translateX(-50%);
+}
+
+.booking-calendar-note {
+  margin-top: 12px;
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.booking-calendar-close {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Picked times in the summary, each with a remove button. */
+.booking-picks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.booking-picks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.booking-picks strong {
+  display: block;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.booking-picks button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.booking-picks button:hover:not(:disabled) {
+  border-color: var(--color-danger, #b3261e);
+  color: var(--color-danger, #b3261e);
+}
+
+.cart-day-group + .cart-day-group {
+  margin-top: 20px;
+}
+
+@media (max-width: 539px) {
+  /* The week scrolls sideways instead of squeezing seven dates. */
+  .booking-options.booking-week {
+    grid-template-columns: repeat(7, 64px);
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+}
+
 .booking-availability-retry,
 .payment-history-link {
   display: inline-flex;
