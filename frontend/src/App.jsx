@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { getMe, homePathFor } from './api'
 import { UserContext } from './UserContext'
@@ -6,12 +6,21 @@ import Signup from './Signup'
 import Login from './Login'
 import Machines from './Machines'
 import Book from './Book'
+import AssistantWidget from './Assistant'
+import Cart from './Cart.jsx'
+import CartProvider from './CartProvider'
+import PointsProvider from './PointsProvider'
 import Payment from './Payment'
 import History from './History'
 import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
+import ManagerProblems from './ManagerProblems'
 import Reports from './Reports'
+import Overview from './Overview'
+import DevOverview from './DevOverview'
+import DevBuildings from './DevBuildings'
+import DevBuilding from './DevBuilding'
 
 // Pages for people who are not logged in.
 const publicPages = {
@@ -22,17 +31,29 @@ const publicPages = {
 const residentPages = {
   '/machines': Machines,
   '/book': Book,
+  '/cart': Cart,
   '/pay': Payment,
   '/history': History,
   '/settings': Settings,
 }
 
 const managerPages = {
+  '/manager/overview': Overview,
   '/manager/buildings': Buildings,
   '/manager/machines': ManageMachines,
+  '/manager/problems': ManagerProblems,
   '/manager/reports': Reports,
   '/manager/settings': Settings,
 }
+
+// Tumble's own team: revenue and adoption across every building.
+const developerPages = {
+  '/dev': DevOverview,
+  '/dev/buildings': DevBuildings,
+  '/dev/building': DevBuilding,
+}
+
+const pagesByRole = { tenant: residentPages, manager: managerPages, developer: developerPages }
 
 function Redirect({ to }) {
   useEffect(() => {
@@ -46,6 +67,7 @@ function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
   const [path, setPath] = useState(window.location.pathname)
+  const machinesTitle = useRef(null)
 
   useEffect(() => {
     getMe()
@@ -82,13 +104,24 @@ function App() {
   }
 
   // Logged in: each role only sees its own pages.
-  const pages = user.role === 'manager' ? managerPages : residentPages
+  if (user.role === 'tenant' && path === '/rewards') return <Redirect to="/settings#points" />
+  const pages = pagesByRole[user.role] ?? residentPages
   const Page = pages[path]
   if (!Page) return <Redirect to={homePathFor(user)} />
 
   return (
     <UserContext.Provider value={{ user, setUser }}>
-      <Page />
+      {user.role === 'tenant' ? (
+        <CartProvider key={user.id}>
+          <PointsProvider path={path}>
+            <Page machinesTitle={machinesTitle} />
+          </PointsProvider>
+          {/* Book, Cart and Account put the helper beside the title on small screens. */}
+          {(path === '/machines' || path === '/history') && (
+            <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />
+          )}
+        </CartProvider>
+      ) : <Page />}
     </UserContext.Provider>
   )
 }

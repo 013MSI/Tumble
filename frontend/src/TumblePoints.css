@@ -1,0 +1,448 @@
+.resident-profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.resident-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-blue);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.resident-profile a {
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Extend the account link over the avatar without moving the sidebar content. */
+.resident-identity .resident-profile {
+  position: relative;
+  margin: -4px -7px;
+  padding: 4px 7px;
+  border-radius: var(--radius-control);
+}
+
+.resident-profile a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-control);
+}
+
+.resident-profile a:focus-visible {
+  outline: none;
+}
+
+.resident-profile a:focus-visible::after {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.resident-identity .resident-profile:is(:has(:focus-visible), :active) {
+  background-color: var(--color-surface-2);
+}
+
+.resident-identity .points-trigger {
+  position: relative;
+  z-index: 1;
+}
+
+.points-trigger,
+.points-dialog button,
+.points-dialog summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.points-trigger {
+  max-width: 100%;
+  min-height: 28px;
+  font-size: 13px;
+  line-height: 1.3;
+  border-radius: var(--radius-sm);
+}
+
+.points-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.points-trigger svg {
+  flex: none;
+}
+
+.points-trigger:is(:focus-visible, :active),
+.points-dialog summary:hover,
+.points-error button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .resident-identity .resident-profile:hover {
+    background-color: var(--color-surface-2);
+  }
+
+  .points-trigger:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.settings-page > .resident-profile {
+  margin-top: 16px;
+  padding: 12px 16px 8px;
+  gap: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.settings-page > .resident-profile .resident-avatar {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+
+.settings-page > .resident-profile .points-trigger {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+html:has(.points-dialog[open]) {
+  overflow: hidden;
+}
+
+.points-dialog {
+  --points-ink: #163e3e;
+  --points-accent: #0f735f;
+  --points-muted: #526e6b;
+  --points-border: #e7eeeb;
+  --points-gutter: 16px;
+  --points-mint: #f4fbf9;
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 400px;
+  max-height: 85dvh;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 50px;
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 16px 46px -5px #1238362e, 0 1px 4px #142d2c0a;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.points-dialog::backdrop {
+  background: rgba(25, 59, 60, .3);
+}
+
+.points-content {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.points-header,
+.points-header h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.points-header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  justify-content: space-between;
+  background: var(--points-mint);
+  padding: 0 var(--points-gutter);
+}
+
+.points-header h2 {
+  color: var(--points-ink);
+  font: 600 14px/20px var(--font-heading);
+  letter-spacing: -.026em;
+}
+
+.points-header h2 svg {
+  color: var(--points-accent);
+}
+
+.points-dialog .points-close {
+  margin-right: -12px;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  border: 8px solid transparent;
+  border-radius: 50%;
+  background-clip: padding-box;
+  color: var(--points-muted);
+}
+
+.points-close:hover {
+  background-color: #87baba28;
+}
+
+.points-close:focus-visible {
+  outline-offset: -6px;
+  outline-color: var(--points-accent);
+}
+
+.points-balance {
+  padding: 0 var(--points-gutter) 12px;
+  text-align: center;
+  background: linear-gradient(var(--points-mint), #ddf3ee);
+  color: var(--points-ink);
+}
+
+.points-dial {
+  position: relative;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  /* Allow extra room only for very long balances at the minimum font size. */
+  width: max(88px, 8px * var(--digits));
+  aspect-ratio: 1;
+}
+
+.points-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.points-value {
+  display: grid;
+  justify-items: center;
+  color: var(--points-muted);
+  font-size: 11.5px;
+  line-height: 15px;
+}
+
+.points-value strong {
+  /* Fit longer balances and their thousands separators inside the ring. */
+  font-size: clamp(11px, 108px / var(--digits), 22px);
+  line-height: 1.15;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  letter-spacing: -.035em;
+  color: var(--points-ink);
+}
+
+.points-worth {
+  margin-top: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -.015em;
+  line-height: 18px;
+}
+
+.points-worth strong {
+  color: var(--points-accent);
+}
+
+.points-target {
+  font-size: 12px;
+  line-height: 16px;
+  margin-top: 1px;
+  color: var(--points-muted);
+}
+
+.points-error,
+.points-loading {
+  padding: 14px var(--points-gutter);
+  color: var(--color-text-2);
+}
+
+.points-error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.points-error button {
+  min-height: 44px;
+}
+
+.points-dialog details {
+  margin-inline: var(--points-gutter);
+}
+
+.points-dialog details + details {
+  border-top: 1px solid var(--points-border);
+}
+
+.points-dialog summary {
+  min-height: 44px;
+  font-weight: 500;
+  letter-spacing: -.015em;
+  gap: 10px;
+  color: var(--color-text);
+  list-style: none;
+}
+
+.points-dialog summary::-webkit-details-marker {
+  display: none;
+}
+
+.points-dialog summary svg:first-child {
+  color: #37625e;
+}
+
+.points-dialog summary svg:last-child {
+  margin-left: auto;
+  color: var(--points-muted);
+}
+
+.points-dialog details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.points-dialog details p {
+  color: var(--points-muted);
+  padding-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.54;
+}
+
+.points-guide strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.points-activity ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 9px;
+}
+
+.points-activity time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #61736f;
+  font-size: 11.5px;
+  line-height: 17px;
+  margin-bottom: 3px;
+}
+
+.points-activity time::after {
+  content: '';
+  background: var(--points-border);
+  height: 1px;
+  flex: 1;
+}
+
+.points-activity a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  margin-inline: -7px;
+  min-height: 44px;
+  border-radius: 9px;
+  color: #314946;
+  font-size: 12.5px;
+  line-height: 17px;
+  letter-spacing: -.012em;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.points-activity a:is(:hover, :focus-visible) {
+  background: #f4f9f8;
+}
+
+.points-activity a > svg:first-child {
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  margin-right: 3px;
+  border-radius: 50%;
+  color: #157059;
+  background: #e6f6ee;
+  stroke-width: 2.3;
+}
+
+.points-activity a > svg:last-child {
+  color: #859893;
+}
+
+.points-activity strong {
+  color: var(--points-accent);
+  font-weight: 600;
+}
+
+.points-activity [data-event="redeemed"] strong {
+  color: var(--color-text);
+}
+
+.points-activity [data-event="redeemed"] svg:first-child {
+  color: var(--color-warning);
+  background: #fcf1d9;
+}
+
+.points-activity [data-event="returned"] svg:first-child {
+  color: var(--color-primary);
+  background: #def0f2;
+}
+
+@media (min-width: 900px) {
+  .points-dialog {
+    inset: auto auto 74px calc(var(--resident-sidebar) + 12px);
+    margin: 0;
+    width: 264px;
+    max-height: calc(100dvh - 90px);
+    border-radius: 16px;
+  }
+
+  .points-dialog::backdrop {
+    background: rgba(25, 59, 60, .1);
+  }
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  .points-dialog .points-close { height: 40px; }
+  .points-dialog summary { min-height: 38px; }
+  .points-activity a { min-height: 34px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .resident-identity .resident-profile { transition: background-color var(--duration) var(--ease); }
+  .points-trigger svg:last-child { transition: transform 160ms var(--ease); }
+  .points-trigger:is(:focus-visible, :active) svg:last-child { transform: translateX(2px); }
+  .points-fill { animation: points-sweep 700ms var(--ease); }
+  .points-dialog summary svg:last-child { transition: transform 160ms var(--ease); }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .points-trigger:hover svg:last-child { transform: translateX(2px); }
+}
+
+@keyframes points-sweep {
+  from { stroke-dashoffset: 100; }
+}

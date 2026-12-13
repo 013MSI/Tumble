@@ -1,0 +1,289 @@
+/* Resident surfaces use the same teal, soap blue and sage as the machine artwork. */
+.resident-header .cart-link,
+.machines-page .machine-card,
+.book-picker-item,
+.booking-summary,
+.cart-page .payment-summary,
+.book-page .booking-capacity,
+.current-booking-card {
+  box-shadow: 0 2px 4px rgba(25, 59, 60, .035), 0 6px 18px rgba(25, 59, 60, .025);
+}
+
+.resident-header .cart-link:has(.cart-clock:not([data-expired])) {
+  background: var(--color-surface-2);
+  border-color: #c4deda;
+}
+
+.resident-header .cart-link:hover {
+  border-color: #95bcb8;
+}
+
+/* Keep the filter in place when a shorter result list no longer needs a scrollbar. */
+html:has(.machines-page) {
+  scrollbar-gutter: stable;
+}
+
+.machines-page .machine-filters {
+  --filter-gap: 4px;
+  position: relative;
+  max-width: 100%;
+  gap: var(--filter-gap);
+  padding: var(--filter-gap);
+}
+
+.machine-filter-pill {
+  /* One grid track plus the gap to the next button. */
+  --step: calc((100% + var(--filter-gap)) / var(--options));
+  --left: calc(var(--position) * var(--step));
+  --right: calc((var(--options) - 1 - var(--position)) * var(--step));
+  position: absolute;
+  inset: var(--filter-gap);
+  display: grid;
+  grid-template-columns: repeat(var(--options), minmax(0, 1fr));
+  gap: inherit;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
+  clip-path: inset(0 var(--right) 0 var(--left) round 999px);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.machines-page .machine-filters button[aria-pressed="false"]:is(:focus-visible, :active) {
+  background: var(--color-surface-2);
+  color: var(--color-primary);
+}
+
+.machines-page .machine-filters:has(button[aria-pressed="true"]:active) .machine-filter-pill {
+  background: var(--color-primary-hover);
+}
+
+@media (forced-colors: active) {
+  .machine-filter-pill {
+    display: none;
+  }
+
+  .machines-page .machine-filters button[aria-pressed="true"] {
+    border-color: Highlight;
+    font-weight: 700;
+  }
+}
+
+.machines-heading {
+  background: linear-gradient(115deg, var(--color-primary) 42%, #286367 100%);
+}
+
+.machines-heading-art {
+  position: relative;
+}
+
+.laundry-suds {
+  position: absolute;
+  width: 26%;
+  left: -31%;
+  bottom: 11%;
+  color: #c8e9e7;
+  pointer-events: none;
+}
+
+@media (min-width: 486px) and (max-width: 1240px) {
+  .laundry-suds {
+    width: 18%;
+    left: -24%;
+    bottom: 6%;
+  }
+}
+
+.machines-page .machine-card,
+.book-picker-item {
+  transition: box-shadow 180ms var(--ease), border-color 180ms var(--ease);
+}
+
+.machines-page .machine-card:focus-within,
+.book-picker-item:focus-visible {
+  border-color: #8bb3af;
+}
+
+.machines-page .machine-card.in-cart {
+  border-color: #85b6ae;
+}
+
+.machine-in-cart {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-success);
+}
+
+.machine-in-cart::before {
+  content: '';
+  width: 9px;
+  height: 5px;
+  margin-top: -3px;
+  border-left: 2px solid;
+  border-bottom: 2px solid;
+  transform: rotate(-45deg);
+}
+
+.machines-page .machine-status[data-status="maintenance"] {
+  color: var(--color-warning);
+  background: #fcf1d9;
+}
+
+.book-page .booking-summary .machine-icon {
+  width: 56px;
+  height: 56px;
+}
+
+.book-page .booking-capacity:has(.booking-picks) {
+  border-color: #bddbd5;
+  background: var(--color-surface-2);
+}
+
+.booking-capacity:has(.booking-picks) .booking-summary-note {
+  border-color: #c8deda;
+  color: #4e6867;
+}
+
+@media (max-width: 899px) {
+  .book-page .booking-capacity {
+    padding: 16px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+  }
+}
+
+.cart-page .resident-heading .signup-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+}
+
+.laundry-basket {
+  grid-row: 1 / 3;
+  width: 88px;
+  color: var(--color-primary);
+}
+
+.cart-page .resident-heading .signup-intro > :is(p, div) {
+  grid-column: 2;
+}
+
+@media (max-width: 600px) {
+  .cart-page .resident-heading .signup-intro {
+    column-gap: 10px;
+  }
+
+  .laundry-basket {
+    grid-row: 1;
+    width: 54px;
+  }
+
+  .cart-page .resident-heading .signup-intro > :is(p, div) {
+    grid-column: 1 / -1;
+    margin-top: 10px;
+  }
+}
+
+@media (hover: hover) {
+  .machines-page .machine-filters button[aria-pressed="false"]:hover {
+    background: var(--color-surface-2);
+    color: var(--color-primary);
+  }
+
+  .machines-page .machine-card:has(.machine-book:enabled):hover,
+  .book-picker-item:hover {
+    border-color: #94bcb9;
+    box-shadow: 0 5px 18px rgba(25, 59, 60, .09);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .machine-filter-pill {
+    transition: clip-path 220ms var(--ease), background-color 140ms var(--ease);
+  }
+
+  .machines-page .machine-filters button,
+  .machines-page .machine-book,
+  .booking-continue,
+  .payment-submit,
+  .booking-options button {
+    transition: background-color var(--duration) var(--ease), border-color var(--duration) var(--ease),
+      color var(--duration) var(--ease), scale 140ms var(--ease);
+  }
+
+  .machines-page .machine-filters button:active,
+  :is(.machine-book, .booking-continue, .payment-submit, .booking-options button):enabled:active {
+    scale: .975;
+  }
+
+  .machines-nav-item svg {
+    transition: transform 170ms var(--ease);
+  }
+
+  a.machines-nav-item:hover svg {
+    transform: translateX(2px);
+  }
+
+  .washer-drum,
+  .dryer-heat,
+  .basket-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  :is(.machines-page .machine-card:has(.machine-book:enabled), .book-picker-item):is(:hover, :focus-within) .washer-drum,
+  .cart-flight .washer-drum {
+    animation: drum-turn 660ms var(--ease);
+  }
+
+  :is(.machines-page .machine-card:has(.machine-book:enabled), .book-picker-item):is(:hover, :focus-within) .dryer-heat,
+  .cart-flight .dryer-heat {
+    animation: warm-air 560ms ease-in-out;
+  }
+
+  .folded-laundry {
+    animation: basket-settle 460ms var(--ease);
+  }
+
+  .basket-spark {
+    animation: basket-glint 500ms 170ms var(--ease) backwards;
+  }
+
+  .points-dialog[open] {
+    animation: points-arrive 190ms var(--ease);
+  }
+}
+
+@keyframes drum-turn {
+  0% { transform: rotate(-20deg); }
+  80% { transform: rotate(372deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes warm-air {
+  35% { transform: translateY(-2px) scaleY(1.13); }
+  70% { transform: translateY(1px); }
+}
+
+@keyframes basket-settle {
+  0% { transform: translateY(-10px); }
+  56% { transform: translateY(3px); }
+  80% { transform: translateY(-1.5px); }
+}
+
+@keyframes basket-glint {
+  from { transform: scale(.1) rotate(-35deg); opacity: 0; }
+  70% { transform: scale(1.16); }
+}
+
+@keyframes points-arrive {
+  from { opacity: 0; transform: translateY(12px); }
+}

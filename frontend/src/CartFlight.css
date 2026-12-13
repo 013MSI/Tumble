@@ -1,0 +1,78 @@
+.booking-continue[data-added]:disabled {
+  background: var(--color-success);
+  border-color: var(--color-success);
+  opacity: 1;
+}
+
+.cart-flight-scene {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cart-flight-dock:not([hidden]) {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top));
+  right: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
+}
+
+.cart-flight,
+.cart-bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+}
+
+.cart-flight .machine-icon {
+  display: block;
+  width: 60px;
+  height: 60px;
+  padding: 3px;
+  border: 2px solid var(--color-surface);
+  border-radius: 18px;
+  box-shadow: 0 8px 18px rgba(25, 59, 60, .22);
+}
+
+.cart-flight strong {
+  position: absolute;
+  right: -9px;
+  top: -6px;
+  padding: 2px 7px;
+  border-radius: 16px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 14px;
+}
+
+.cart-bubble {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #78b7b8;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 26%, white 12%, #ddf9facc 24%, #aadadddb);
+}
+
+.cart-bubble:nth-of-type(2) {
+  width: 17px;
+  height: 17px;
+  margin-left: -12px;
+}
+
+.cart-bubble:nth-of-type(3) {
+  width: 9px;
+  height: 9px;
+  margin-left: 6px;
+}

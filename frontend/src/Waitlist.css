@@ -1,0 +1,98 @@
+.booking-waitlist {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+  scroll-margin-block: 24px;
+  border-radius: var(--radius-card);
+  font-size: 14px;
+}
+
+.booking-waitlist h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.booking-date .booking-waitlist {
+  margin-top: 12px;
+}
+
+.waitlist-row,
+.waitlist-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.waitlist-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.waitlist-highlight {
+  border-color: transparent;
+  background: var(--color-surface-2);
+}
+
+.waitlist-copy strong {
+  font-family: var(--font-heading);
+  font-size: 15px;
+}
+
+.waitlist-copy p {
+  margin-top: 2px;
+  color: var(--color-text-2);
+}
+
+.waitlist-highlight p {
+  color: var(--color-primary);
+}
+
+.waitlist-copy .waitlist-open {
+  color: var(--color-success);
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.waitlist-copy [role="timer"] {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.waitlist-row .create-button {
+  padding-inline: 16px;
+  font-size: 14px;
+}
+
+.waitlist-link {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.waitlist-link:disabled,
+.waitlist-actions a[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+@media (max-width: 540px) {
+  .waitlist-highlight > .create-button,
+  .waitlist-highlight .waitlist-actions {
+    width: 100%;
+  }
+
+  .waitlist-actions .create-button {
+    flex: 1;
+  }
+}

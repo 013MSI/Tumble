@@ -1,8 +1,11 @@
 
 import { useRef, useState } from 'react'
-import { logout } from './api'
+import { logout, removeFromCart } from './api'
+import { cartStorageKey, readCheckout, saveCheckout } from './checkoutSession'
+import { useUser } from './UserContext'
 
 function LogoutButton({ className = '' }) {
+  const { user } = useUser()
   const dialogRef = useRef(null)
   const [loggingOut, setLoggingOut] = useState(false)
   const [error, setError] = useState('')
@@ -12,6 +15,15 @@ function LogoutButton({ className = '' }) {
     setError('')
 
     try {
+      if (user?.role === 'tenant') {
+        const key = cartStorageKey(user.id)
+        const cart = readCheckout(key)
+        if (cart?.cart_id) {
+          // A failed release must not keep the resident signed in. Holds also expire on the server.
+          await removeFromCart(user.id, cart.cart_id).catch(() => {})
+          saveCheckout(key, null)
+        }
+      }
       await logout()
       window.location.assign('/login')
     } catch (err) {

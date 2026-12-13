@@ -9,7 +9,6 @@ export const PHASE_LABELS = {
   check_in_open: 'Check-in open',
   in_progress: 'In progress',
   completed: 'Completed',
-  forfeited: 'Forfeited',
 }
 
 // nowMs must be on the server's clock: Date.now() + (server_time - Date.now() when it was fetched).
@@ -28,6 +27,19 @@ export function getPhase(booking, nowMs) {
   if (nowMs > closesAt || nowMs >= Date.parse(booking.end_at)) return { phase: 'forfeited' }
   if (nowMs >= opensAt) return { phase: 'check_in_open', closesInMs: closesAt - nowMs }
   return { phase: 'upcoming', opensInMs: opensAt - nowMs }
+}
+
+// The server allows cancelling until the start time, whenever check-in opens.
+export function canCancelBooking(booking, nowMs) {
+  return booking.status === 'booked' && !booking.checked_in_at && nowMs < Date.parse(booking.start_at)
+}
+
+// Use the same server-adjusted clock as check-in so a missed booking drops
+// off the Book tab even before the next response confirms the forfeit.
+export function currentBookingCards(bookings, nowMs) {
+  return bookings
+    .map(booking => ({ booking, state: getPhase(booking, nowMs) }))
+    .filter(({ state }) => state.phase !== 'forfeited')
 }
 
 // 2112000 -> "35:12", 3725000 -> "1:02:05". Rounds up so the display never shows 0:00 before the end.

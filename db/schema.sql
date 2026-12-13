@@ -8,7 +8,9 @@ USE tumble;
 CREATE TABLE building (
   building_id   INT AUTO_INCREMENT PRIMARY KEY,
   name          VARCHAR(100) NOT NULL,
-  address       VARCHAR(255) NOT NULL
+  address       VARCHAR(255) NOT NULL,
+  -- When the account was created (UTC). NULL for rows from before this was tracked.
+  created_at    DATETIME NULL DEFAULT (UTC_TIMESTAMP())
 );
 
 CREATE TABLE tenant (
@@ -17,7 +19,8 @@ CREATE TABLE tenant (
   name              VARCHAR(100) NOT NULL,
   email             VARCHAR(255) NOT NULL,
   password_hash     VARCHAR(255) NOT NULL,
-  booking_capacity  INT NOT NULL DEFAULT 2,
+  booking_capacity  INT NOT NULL DEFAULT 5,
+  created_at        DATETIME NULL DEFAULT (UTC_TIMESTAMP()),
   CONSTRAINT uk_tenant_email UNIQUE (email),
   CONSTRAINT fk_tenant_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE,
@@ -30,10 +33,21 @@ CREATE TABLE manager (
   name              VARCHAR(100) NOT NULL,
   email             VARCHAR(255) NOT NULL,
   password_hash     VARCHAR(255) NOT NULL,
+  created_at        DATETIME NULL DEFAULT (UTC_TIMESTAMP()),
   CONSTRAINT uk_manager_email UNIQUE (email),
   CONSTRAINT fk_manager_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE
 );
+-- The people who run Tumble itself. Created with backend/create_developer.py; there is no sign-up.
+CREATE TABLE developer (
+  developer_id      INT AUTO_INCREMENT PRIMARY KEY,
+  name              VARCHAR(100) NOT NULL,
+  email             VARCHAR(255) NOT NULL,
+  password_hash     VARCHAR(255) NOT NULL,
+  created_at        DATETIME NOT NULL DEFAULT (UTC_TIMESTAMP()),
+  CONSTRAINT uk_developer_email UNIQUE (email)
+);
+
 CREATE TABLE manager_building (
   manager_id INT NOT NULL,
   building_id INT NOT NULL,
@@ -50,13 +64,53 @@ CREATE TABLE machine (
   cost          DECIMAL(6,2) NOT NULL,
   duration_min  INT NOT NULL,
   status        VARCHAR(16) NOT NULL DEFAULT 'available',
+  -- Booking hours in the building's local time. A cycle starts at or after
+  -- open_hour and finishes by close_hour.
+  open_hour     TINYINT NOT NULL DEFAULT 7,
+  close_hour    TINYINT NOT NULL DEFAULT 22,
   CONSTRAINT fk_machine_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE,
   CONSTRAINT chk_machine_cost CHECK (cost >= 0),
   CONSTRAINT chk_machine_duration CHECK (duration_min > 0),
   CONSTRAINT chk_machine_type CHECK (type IN ('washer', 'dryer')),
   -- Set by the manager. "In use" is worked out from bookings, not stored.
-  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order'))
+  CONSTRAINT chk_machine_status CHECK (status IN ('available', 'maintenance', 'out_of_order')),
+  CONSTRAINT chk_machine_hours CHECK (open_hour >= 0 AND open_hour < close_hour AND close_hour <= 24)
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_window (
+  window_id INT AUTO_INCREMENT PRIMARY KEY,
+  machine_id INT NOT NULL,
+  start_at DATETIME NOT NULL,
+  end_at DATETIME NOT NULL,
+  FOREIGN KEY (machine_id) REFERENCES machine(machine_id) ON DELETE CASCADE,
+  CHECK (end_at > start_at),
+  INDEX (machine_id, start_at, end_at)
+);
+CREATE TABLE IF NOT EXISTS announcement (
+  announcement_id INT AUTO_INCREMENT PRIMARY KEY,
+  building_id INT NOT NULL,
+  message VARCHAR(500) NOT NULL,
+  created_at DATETIME NOT NULL,
+  FOREIGN KEY (building_id) REFERENCES building(building_id) ON DELETE CASCADE
+);
+
+-- Temporary cart reservations only block their machines until they expire.
+CREATE TABLE booking_hold (
+  tenant_id  INT NOT NULL,
+  cart_id    CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  machine_id INT NOT NULL,
+  start_at   DATETIME NOT NULL,
+  end_at     DATETIME NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (tenant_id, cart_id, machine_id, start_at),
+  CONSTRAINT fk_hold_tenant FOREIGN KEY (tenant_id)
+    REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_hold_machine FOREIGN KEY (machine_id)
+    REFERENCES machine(machine_id) ON DELETE CASCADE,
+  CONSTRAINT chk_hold_interval CHECK (end_at > start_at),
+  INDEX idx_hold_tenant_expiry (tenant_id, expires_at),
+  INDEX idx_hold_machine_start (machine_id, start_at, end_at, expires_at)
 );
 
 -- Store the reserved interval so changing a machine's duration preserves existing bookings.
@@ -80,7 +134,7 @@ CREATE TABLE booking (
       (checked_in_at IS NULL AND cycle_ends_at IS NULL)
       OR (checked_in_at IS NOT NULL AND cycle_ends_at IS NOT NULL AND cycle_ends_at > checked_in_at)
   ),
-  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id),
+  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id, start_at),
   INDEX idx_booking_machine_start (machine_id, start_at),
   INDEX idx_booking_tenant_status (tenant_id, status)
 );
@@ -93,6 +147,7 @@ CREATE TABLE payment (
   booking_id      INT NOT NULL,
   amount          DECIMAL(6,2) NOT NULL,
   dev_revenue     DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  points_redeemed INT NOT NULL DEFAULT 0,
   payment_status  VARCHAR(16) NOT NULL DEFAULT 'pending',
   paid_at         DATETIME NULL,
   CONSTRAINT uk_payment_booking UNIQUE (booking_id),
@@ -100,25 +155,175 @@ CREATE TABLE payment (
     REFERENCES booking(booking_id) ON DELETE CASCADE,
   CONSTRAINT chk_payment_amount CHECK (amount >= 0),
   CONSTRAINT chk_payment_dev_revenue CHECK (dev_revenue >= 0 AND dev_revenue <= amount),
-  CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded'))
+  CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded')),
+  CONSTRAINT chk_payment_points_redeemed CHECK (
+    points_redeemed >= 0 AND points_redeemed <= amount * 100
+  )
 );
 
 -- Track booking cancellations and simulated refunds.
 CREATE TABLE booking_cancellation (
   booking_id INT PRIMARY KEY,
   cancelled_at DATETIME NOT NULL,
+  reason VARCHAR(16) NULL,
   refund_percent TINYINT UNSIGNED NOT NULL,
   refund_amount DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  notification_body VARCHAR(255) NULL,
 
   CONSTRAINT fk_cancellation_booking
     FOREIGN KEY (booking_id)
     REFERENCES booking(booking_id) ON DELETE CASCADE,
+
+  CONSTRAINT chk_cancellation_reason
+    CHECK (reason IS NULL OR reason IN ('maintenance', 'out_of_order')),
 
   CONSTRAINT chk_cancellation_percent
     CHECK (refund_percent IN (0, 50, 100)),
 
   CONSTRAINT chk_cancellation_amount
     CHECK (refund_amount >= 0)
+);
+
+-- Signed, append-only point transactions. Earn/spend/restore are unique per booking.
+CREATE TABLE tenant_points_ledger (
+  entry_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id INT NOT NULL,
+  booking_id INT NOT NULL,
+  event VARCHAR(16) NOT NULL,
+  points_delta INT NOT NULL,
+  created_at DATETIME NOT NULL,
+  CONSTRAINT fk_points_tenant FOREIGN KEY (tenant_id)
+    REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_points_booking FOREIGN KEY (booking_id)
+    REFERENCES booking(booking_id) ON DELETE CASCADE,
+  CONSTRAINT uk_points_booking_event UNIQUE (booking_id, event),
+  INDEX idx_points_tenant_activity (tenant_id, created_at),
+  CONSTRAINT chk_points_event CHECK (event IN ('earned', 'redeemed', 'returned')),
+  CONSTRAINT chk_points_direction CHECK (
+    (event IN ('earned', 'returned') AND points_delta > 0)
+    OR (event = 'redeemed' AND points_delta < 0)
+  )
+);
+
+-- Resident notifications (issue #65).
+-- Each booking event (including a machine cancellation) fires once per booking,
+-- enforced by the UNIQUE index below. waitlist_offer rows have a NULL booking_id, so the
+-- index lets each offer be its own notification.
+CREATE TABLE notification (
+  notification_id INT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id       INT NOT NULL,
+  kind            VARCHAR(24) NOT NULL,
+  booking_id      INT NULL,
+  offer_id        INT NULL,
+  body            VARCHAR(500) NOT NULL,
+  created_at      DATETIME(6) NOT NULL,
+  read_at         DATETIME(6) NULL,
+
+  CONSTRAINT fk_notification_tenant
+    FOREIGN KEY (tenant_id) REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_notification_booking
+    FOREIGN KEY (booking_id) REFERENCES booking(booking_id) ON DELETE CASCADE,
+  CONSTRAINT chk_notification_kind
+    CHECK (kind IN ('booking_soon', 'checkin_closing', 'cycle_done', 'waitlist_offer', 'machine_cancelled', 'building_announcement')),
+
+  -- One row per booking event. MySQL treats NULL booking_id values as distinct, so
+  -- waitlist_offer notifications (booking_id IS NULL) are never collapsed together.
+  CONSTRAINT uk_notification_event UNIQUE (tenant_id, kind, booking_id),
+  INDEX idx_notification_tenant_unread (tenant_id, read_at)
+);
+
+-- FIFO lines for each machine and building-local day. Older type-only entries have no target.
+CREATE TABLE waitlist_entry (
+  waitlist_id        INT AUTO_INCREMENT PRIMARY KEY,
+  machine_id         INT NULL,
+  requested_date     DATE NULL,
+  tenant_id          INT NOT NULL,
+  building_id        INT NOT NULL,
+  machine_type       VARCHAR(16) NOT NULL,
+  status             VARCHAR(16) NOT NULL DEFAULT 'waiting',
+  joined_at          DATETIME(6) NOT NULL,
+
+  offered_machine_id INT NULL,
+  offered_start_at   DATETIME NULL,
+  offered_end_at     DATETIME NULL,
+  offer_expires_at   DATETIME(6) NULL,
+
+  CONSTRAINT fk_waitlist_tenant
+    FOREIGN KEY (tenant_id) REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_waitlist_building
+    FOREIGN KEY (building_id) REFERENCES building(building_id) ON DELETE CASCADE,
+  CONSTRAINT fk_waitlist_machine
+    FOREIGN KEY (offered_machine_id) REFERENCES machine(machine_id) ON DELETE SET NULL,
+
+  CONSTRAINT chk_waitlist_type
+    CHECK (machine_type IN ('washer', 'dryer')),
+  CONSTRAINT chk_waitlist_status
+    CHECK (status IN ('waiting', 'offered', 'claimed', 'left', 'expired')),
+  -- An offered row must carry a full, valid offer; any other status carries none.
+  -- offered_machine_id is intentionally left out of this CHECK: MySQL (error 3823)
+  -- forbids a column used in a foreign key with ON DELETE SET NULL from also
+  -- appearing in a CHECK. The app always sets/clears it with the other offer fields.
+  CONSTRAINT chk_waitlist_offer CHECK (
+    (status = 'offered'
+      AND offered_start_at IS NOT NULL
+      AND offered_end_at IS NOT NULL AND offer_expires_at IS NOT NULL
+      AND offered_end_at > offered_start_at)
+    OR
+    (status <> 'offered'
+      AND offered_start_at IS NULL
+      AND offered_end_at IS NULL AND offer_expires_at IS NULL)
+  ),
+
+  CONSTRAINT fk_waitlist_target FOREIGN KEY (machine_id) REFERENCES machine(machine_id) ON DELETE CASCADE,
+  INDEX idx_waitlist_day (machine_id, requested_date, status, joined_at, waitlist_id),
+  INDEX idx_waitlist_resident (tenant_id, status),
+  INDEX idx_waitlist_line (building_id, machine_type, status, joined_at)
+);
+
+-- Offer history survives expiry. Its one-item, nonrenewable cart uses booking_hold,
+-- so ordinary availability and every checkout already respect the reservation.
+CREATE TABLE waitlist_offer (
+  offer_id INT AUTO_INCREMENT PRIMARY KEY,
+  waitlist_id INT NOT NULL,
+  tenant_id INT NOT NULL,
+  cart_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  start_at DATETIME NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active',
+  CONSTRAINT fk_offer_entry FOREIGN KEY (waitlist_id) REFERENCES waitlist_entry(waitlist_id) ON DELETE CASCADE,
+  CONSTRAINT chk_offer_state CHECK (status IN ('active', 'skipped', 'expired', 'claimed', 'released')),
+  UNIQUE KEY uk_offer_time (waitlist_id, start_at),
+  INDEX idx_offer_active (status, expires_at)
+);
+
+-- Residents report a broken machine, and each of the building's managers gets a bell alert.
+CREATE TABLE problem_report (
+  report_id    INT AUTO_INCREMENT PRIMARY KEY,
+  machine_id   INT NOT NULL,
+  tenant_id    INT NOT NULL,
+  category     VARCHAR(24) NOT NULL,
+  description  VARCHAR(500) NOT NULL DEFAULT '',
+  created_at   DATETIME(6) NOT NULL,
+  resolved_at  DATETIME(6) NULL,
+
+  CONSTRAINT fk_report_machine
+    FOREIGN KEY (machine_id) REFERENCES machine(machine_id) ON DELETE CASCADE,
+  CONSTRAINT fk_report_tenant
+    FOREIGN KEY (tenant_id) REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT chk_report_category
+    CHECK (category IN ('wont_start', 'stopped', 'leaking', 'poor_results', 'noise_smell', 'broken_part', 'other')),
+  INDEX idx_report_machine_open (machine_id, resolved_at)
+);
+
+CREATE TABLE manager_notification (
+  manager_id  INT NOT NULL,
+  report_id   INT NOT NULL,
+  read_at     DATETIME(6) NULL,
+  PRIMARY KEY (manager_id, report_id),
+  CONSTRAINT fk_manager_notification_manager
+    FOREIGN KEY (manager_id) REFERENCES manager(manager_id) ON DELETE CASCADE,
+  CONSTRAINT fk_manager_notification_report
+    FOREIGN KEY (report_id) REFERENCES problem_report(report_id) ON DELETE CASCADE
 );
 
 -- Sample data for a fresh database.
@@ -149,17 +354,17 @@ INSERT INTO manager (manager_id, building_id, name, email, password_hash) VALUES
 INSERT INTO manager_building (manager_id, building_id)
 SELECT manager_id, building_id FROM manager;
 
-INSERT INTO tenant (tenant_id, building_id, name, email, password_hash, booking_capacity) VALUES
-  (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash, 2),
-  (2,  1, 'Aisha Khan',     'aisha@tumble.test',  @demo_hash, 3),
-  (3,  1, 'Marcus Johnson', 'marcus@tumble.test', @demo_hash, 2),
-  (4,  1, 'Elena Petrova',  'elena@tumble.test',  @demo_hash, 2),
-  (5,  1, 'David Kim',      'david@tumble.test',  @demo_hash, 1),
-  (6,  2, 'Nina Patel',     'nina@tumble.test',   @demo_hash, 2),
-  (7,  2, 'Omar Haddad',    'omar@tumble.test',   @demo_hash, 2),
-  (8,  2, 'Chloe Martin',   'chloe@tumble.test',  @demo_hash, 3),
-  (9,  3, 'Sofia Reyes',    'sofia@tumble.test',  @demo_hash, 2),
-  (10, 3, 'Kwame Mensah',   'kwame@tumble.test',  @demo_hash, 2);
+INSERT INTO tenant (tenant_id, building_id, name, email, password_hash) VALUES
+  (1,  1, 'James Chen',     'james@tumble.test',  @demo_hash),
+  (2,  1, 'Aisha Khan',     'aisha@tumble.test',  @demo_hash),
+  (3,  1, 'Marcus Johnson', 'marcus@tumble.test', @demo_hash),
+  (4,  1, 'Elena Petrova',  'elena@tumble.test',  @demo_hash),
+  (5,  1, 'David Kim',      'david@tumble.test',  @demo_hash),
+  (6,  2, 'Nina Patel',     'nina@tumble.test',   @demo_hash),
+  (7,  2, 'Omar Haddad',    'omar@tumble.test',   @demo_hash),
+  (8,  2, 'Chloe Martin',   'chloe@tumble.test',  @demo_hash),
+  (9,  3, 'Sofia Reyes',    'sofia@tumble.test',  @demo_hash),
+  (10, 3, 'Kwame Mensah',   'kwame@tumble.test',  @demo_hash);
 
 INSERT INTO machine (machine_id, building_id, type, cost, duration_min, status) VALUES
   (1,  1, 'washer', 2.50, 35, 'available'),
@@ -289,17 +494,21 @@ COMMIT;
 -- SELECT * FROM machine WHERE building_id = ? AND status = 'available';
 -- (A machine is "in use" while a booked reservation covers the current time.)
 --
--- Does a requested slot overlap an existing booking? Zero means no conflict.
--- SELECT COUNT(*) FROM booking
---  WHERE machine_id = ? AND status = 'booked'
---    AND start_at < ? /* requested end */
---    AND end_at > ? /* requested start */;
+-- Does a requested slot overlap a booking or an unexpired hold?
+-- SELECT 1 FROM booking
+--  WHERE machine_id = ? AND status = 'booked' AND start_at < ? AND end_at > ?
+-- UNION ALL
+-- SELECT 1 FROM booking_hold
+--  WHERE machine_id = ? AND expires_at > UTC_TIMESTAMP(6) AND start_at < ? AND end_at > ?
+-- LIMIT 1;
 --
 -- Has the tenant hit their booking capacity?
--- SELECT t.booking_capacity, COUNT(b.booking_id) AS active
---   FROM tenant t LEFT JOIN booking b
---     ON b.tenant_id = t.tenant_id AND b.status = 'booked' AND b.end_at > CURRENT_TIMESTAMP
---  WHERE t.tenant_id = ? GROUP BY t.tenant_id, t.booking_capacity;
+-- SELECT t.booking_capacity,
+--        (SELECT COUNT(*) FROM booking WHERE tenant_id = t.tenant_id
+--          AND status = 'booked' AND end_at > UTC_TIMESTAMP(6))
+--      + (SELECT COUNT(*) FROM booking_hold WHERE tenant_id = t.tenant_id
+--          AND expires_at > UTC_TIMESTAMP(6)) AS active
+-- FROM tenant t WHERE t.tenant_id = ?;
 --
 -- Revenue report per machine for a building:
 -- SELECT m.machine_id, m.type, COUNT(p.payment_id) AS paid_cycles,

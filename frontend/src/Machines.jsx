@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
-import { getMachineCatalog } from './api'
-import { bookingStarts } from './bookingTimes'
-import { subscribeToBookingUpdates } from './bookingUpdates'
+import { useState } from 'react'
+import { useCart } from './cart'
+import { useMachineCatalog } from './useMachineCatalog'
+import MachineCard from './MachineCard'
+import ReportProblemDialog from './ReportProblemDialog'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import laundryRoom from './assets/laundry-room.webp'
 import residentAtWasher from './assets/resident-at-washer.webp'
+import { buildingFormat } from './buildingTime'
 
 const statusLabels = {
   available: 'Ready',
@@ -13,71 +15,43 @@ const statusLabels = {
   out_of_order: 'Out of order',
 }
 const outOfService = new Set(['maintenance', 'out_of_order'])
+const machineFilters = ['All', 'Washers', 'Dryers']
 
-const reservationTime = new Intl.DateTimeFormat('en-US', {
+const reservationTime = buildingFormat({
   month: 'short',
   day: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
 })
 
-function MachineIcon({ type }) {
+function BookingAllowance({ remaining, cart }) {
+  if (cart.error) {
+    return <p className="machines-limit" role="alert"><a href="/cart">Refresh your cart to book</a></p>
+  }
+  if (cart.pending || cart.expired) {
+    return (
+      <p className="machines-limit" role="status">
+        {cart.pending ? <a href="/cart">Review your payment</a> : <>Hold expired. <a href="/cart">Review cart</a></>}
+      </p>
+    )
+  }
+  if (remaining === undefined) return null
+  if (remaining === null) return <p role="status">No booking limit in demo mode</p>
+  if (remaining > 0) return <p role="status">{remaining} {remaining === 1 ? 'booking' : 'bookings'} left</p>
   return (
-    <svg className="machine-icon" data-type={type} viewBox="0 0 48 48" aria-hidden="true"
-      fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="10" y="5" width="28" height="37" rx="3.5" />
-      <path d="M10 15h28M15 10h6" />
-      <circle cx="32" cy="10" r="1" fill="currentColor" />
-      {type === 'washer' ? (
-        <>
-          <circle cx="24" cy="27.5" r="8.5" />
-          <path d="M16 28q4-4 8 0t8 0" />
-        </>
-      ) : (
-        <>
-          <rect x="15" y="19" width="18" height="17" rx="4" />
-          <path d="M21 31c-3-3 3-4 0-7m6 7c-3-3 3-4 0-7" />
-        </>
-      )}
-    </svg>
+    <p className="machines-limit" role="status">You’ve reached your booking limit.{' '}
+      {cart.items.length ? <a href="/cart">View cart</a> : <a href="/history">View booking history</a>}
+    </p>
   )
 }
 
-function Machines() {
+function Machines({ machinesTitle }) {
   const [filter, setFilter] = useState('All')
-  const [requestVersion, setRequestVersion] = useState(0)
-  const [catalog, setCatalog] = useState(null)
-  const [error, setError] = useState(null)
+  const [reporting, setReporting] = useState(null)
+  const { catalog, error, retry } = useMachineCatalog()
+  const cart = useCart()
   const loading = !catalog && !error
   const remainingCapacity = catalog?.remaining_capacity
-
-  useEffect(() => {
-    let mounted = true
-    let requestId = 0
-
-    async function refresh() {
-      const id = ++requestId
-      try {
-        const next = await getMachineCatalog(bookingStarts())
-        if (mounted && id === requestId) {
-          setCatalog(next)
-          setError(null)
-        }
-      } catch (failure) {
-        if (mounted && id === requestId) {
-          if (failure.status === 401) setCatalog(null)
-          setError(failure)
-        }
-      }
-    }
-
-    void refresh()
-    const unsubscribe = subscribeToBookingUpdates(refresh)
-    return () => {
-      mounted = false
-      unsubscribe()
-    }
-  }, [requestVersion])
 
   const visibleMachines = (catalog?.machines ?? []).filter(
     (machine) =>
@@ -93,33 +67,44 @@ function Machines() {
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
-          <h1>Laundry machines</h1>
-          {remainingCapacity === null && <p role="status">No booking limit in demo mode</p>}
-          {remainingCapacity > 0 && (
-            <p role="status">{remainingCapacity} {remainingCapacity === 1 ? 'booking' : 'bookings'} left</p>
-          )}
-          {remainingCapacity === 0 && (
-            <p className="machines-limit" role="status">You’ve reached your booking limit. <a href="/history">View booking history</a></p>
-          )}
+          <h1 ref={machinesTitle} aria-label="Laundry machines">
+            <span><span className="hop-letter">L</span>aun<span className="hop-letter">d</span>ry</span>{' '}
+            <span><span className="hop-letter">m</span>achine<span className="hop-letter hop-letter-final">s</span></span>
+          </h1>
+          <BookingAllowance remaining={remainingCapacity} cart={cart} />
+          {cart.notice && <p role="status">{cart.notice} <a href="/cart">Review cart</a></p>}
         </div>
         <div className="machines-heading-art" aria-hidden="true">
           <img src={laundryRoom} alt="" width="640" height="481" />
+          <svg className="laundry-suds" viewBox="0 0 72 74" fill="none">
+            <g stroke="currentColor" strokeWidth="1.5">
+              <circle cx="39" cy="40" r="16" fill="currentColor" fillOpacity=".1" />
+              <circle cx="15" cy="62" r="7" />
+              <circle cx="63" cy="14" r="5" />
+              <path d="M30 36q2-5 7-6" strokeLinecap="round" strokeWidth="3" />
+            </g>
+            <path d="M14 10q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Z" fill="currentColor" />
+          </svg>
         </div>
       </section>
 
       <div className="machine-toolbar">
         <div className="machine-filters" role="group" aria-label="Filter machines">
-          {['All', 'Washers', 'Dryers'].map((option) => (
+          {machineFilters.map((option) => (
             <button
               key={option}
               type="button"
-              className={filter === option ? 'selected' : ''}
               aria-pressed={filter === option}
               onClick={() => setFilter(option)}
             >
               {option}
             </button>
           ))}
+          {/* Clip the white labels with the pill so text stays readable throughout the slide. */}
+          <span className="machine-filter-pill" aria-hidden="true"
+            style={{ '--position': machineFilters.indexOf(filter), '--options': machineFilters.length }}>
+            {machineFilters.map(option => <span key={option}>{option}</span>)}
+          </span>
         </div>
         {catalog && !error && (
           <p className="machine-result-count">{visibleMachines.length} {visibleMachines.length === 1 ? 'machine' : 'machines'}</p>
@@ -133,7 +118,7 @@ function Machines() {
             <p role="alert">
               {catalog ? 'These times may be out of date. Refresh to book.' : 'We couldn’t load this building’s machines.'}
             </p>
-            <button type="button" onClick={() => setRequestVersion((version) => version + 1)}>
+            <button type="button" onClick={retry}>
               {catalog ? 'Refresh times' : 'Try again'}
             </button>
           </div>
@@ -148,29 +133,13 @@ function Machines() {
 
         {visibleMachines.map((machine) => {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
-          const hasCapacity = remainingCapacity === null || remainingCapacity > 0
-          const canBook = !error && slotsVerified && machine.open_slot_count > 0 &&
-            hasCapacity && !outOfService.has(machine.status)
+          const selected = cart.items.some((item) => item.machine_id === machine.machine_id)
+          // Keep the calendar accessible for a fully booked day or a later date.
+          const canView = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
+            !outOfService.has(machine.status) && (selected || slotsVerified)
           return (
-            <article className="machine-card" key={machine.machine_id} aria-labelledby={'machine-name-' + machine.machine_id}>
-              <div className="machine-card-top">
-                <MachineIcon type={machine.type} />
-                <div className="machine-identity">
-                  <h2 id={'machine-name-' + machine.machine_id}>
-                    {machine.type === 'washer' ? 'Washer' : 'Dryer'} {machine.machine_id}
-                  </h2>
-                  <p>Building {machine.building_id}</p>
-                </div>
-                <span className="machine-status" data-status={machine.status}>
-                  {statusLabels[machine.status]}
-                </span>
-              </div>
-
-              <dl className="machine-specs">
-                <div><dt>Price per cycle</dt><dd>{'$' + Number(machine.cost).toFixed(2)}</dd></div>
-                <div><dt>Cycle length</dt><dd>{machine.duration_min} <span>min</span></dd></div>
-              </dl>
-
+            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}
+              className={selected ? 'in-cart' : ''}>
               {machine.active_booking_until && (
                 <p className="machine-details">
                   Booked until{' '}
@@ -191,30 +160,40 @@ function Machines() {
                 <p className="machine-details">{machine.reservation_count} bookings</p>
               )}
 
+              {selected && <p className="machine-in-cart">In cart</p>}
               <div className="machine-card-bottom">
                 {slotsVerified && (
                   <p className="machine-openings">
                     {machine.open_slot_count === 0
-                      ? 'No open slots'
+                      ? 'No slots in the next 3 days'
                       : machine.open_slot_count + (machine.open_slot_count === 1 ? ' open slot' : ' open slots')}
                   </p>
                 )}
                 <button
                   type="button"
                   aria-describedby={'machine-name-' + machine.machine_id}
-                  className={canBook ? 'machine-book primary' : 'machine-book disabled'}
-                  disabled={!canBook}
+                  className={canView ? 'machine-book primary' : 'machine-book disabled'}
+                  disabled={!canView}
                   onClick={() => {
+                    // A machine already in the cart can take more times; at the limit, times can still be viewed.
                     window.location.href = '/book?machine=' + machine.machine_id
                   }}
                 >
                   View times <span aria-hidden="true">→</span>
                 </button>
               </div>
-            </article>
+              <button type="button" className="machine-report" aria-haspopup="dialog"
+                aria-describedby={'machine-name-' + machine.machine_id} onClick={() => setReporting(machine)}>
+                Report a problem
+              </button>
+            </MachineCard>
           )
         })}
       </section>
+
+      {reporting && (
+        <ReportProblemDialog key={reporting.machine_id} machine={reporting} onClose={() => setReporting(null)} />
+      )}
 
       <ResidentNav active="machines" />
     </main>

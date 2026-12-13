@@ -12,7 +12,10 @@ else:
 
 auth = Blueprint("auth", __name__, url_prefix="/api/auth")
 
+# Residents and managers. Developers (people who run Tumble) have no building and use
+# current_developer() instead, so a developer session never passes current_account().
 ROLES = ("tenant", "manager")
+DEVELOPER = "developer"
 MIN_PASSWORD_LENGTH = 8
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -23,6 +26,13 @@ ACCOUNT_COLUMNS = (
     "'{role}' AS role, a.{id_col} AS id, a.name, a.email, a.building_id,"
     " b.name AS building_name, a.password_hash"
     " FROM {table} a JOIN building b ON b.building_id = a.building_id"
+)
+
+
+# Same columns as ACCOUNT_COLUMNS so the login query can UNION them.
+DEVELOPER_SELECT = (
+    "SELECT 'developer' AS role, a.developer_id AS id, a.name, a.email,"
+    " NULL AS building_id, NULL AS building_name, a.password_hash FROM developer a"
 )
 
 
@@ -55,11 +65,12 @@ def _valid_email(data):
 
 
 def _email_taken(cursor, email):
-    # Emails are unique per table in the schema; checking both tables here keeps
+    # Emails are unique per table in the schema; checking every table here keeps
     # them unique across account types, so login can find the account by email alone.
     cursor.execute(
-        "SELECT 1 FROM tenant WHERE email = %s UNION SELECT 1 FROM manager WHERE email = %s",
-        (email, email),
+        "SELECT 1 FROM tenant WHERE email = %s UNION SELECT 1 FROM manager WHERE email = %s"
+        " UNION SELECT 1 FROM developer WHERE email = %s",
+        (email, email, email),
     )
     return cursor.fetchone() is not None
 
@@ -81,6 +92,21 @@ def current_account():
             _account_select(role) + f" WHERE a.{ACCOUNT_TABLES[role][1]} = %s",
             (identity.get("id"),),
         )
+        account = cursor.fetchone()
+
+    if account is None:
+        session.clear()
+    return account
+
+
+def current_developer():
+    """Load the logged-in developer (including password_hash), or None."""
+    identity = session.get("user")
+    if not isinstance(identity, dict) or identity.get("role") != DEVELOPER:
+        return None
+
+    with get_db().cursor(dictionary=True) as cursor:
+        cursor.execute(DEVELOPER_SELECT + " WHERE a.developer_id = %s", (identity.get("id"),))
         account = cursor.fetchone()
 
     if account is None:
@@ -198,8 +224,10 @@ def login():
         cursor.execute(
             _account_select("tenant") + " WHERE a.email = %s"
             " UNION ALL "
-            + _account_select("manager") + " WHERE a.email = %s",
-            (email, email),
+            + _account_select("manager") + " WHERE a.email = %s"
+            " UNION ALL "
+            + DEVELOPER_SELECT + " WHERE a.email = %s",
+            (email, email, email),
         )
         account = cursor.fetchone()
 
@@ -218,7 +246,7 @@ def logout():
 
 @auth.get("/me")
 def me():
-    account = current_account()
+    account = current_account() or current_developer()
     if account is None:
         return {"error": "not logged in"}, 401
 

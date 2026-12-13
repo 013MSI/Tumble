@@ -1,7 +1,7 @@
 // Run with: node --test frontend/src/bookingPhase.test.js   (no extra dependencies)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatDuration, getPhase } from './bookingPhase.js'
+import { canCancelBooking, currentBookingCards, formatDuration, getPhase } from './bookingPhase.js'
 
 const MIN = 60 * 1000
 const start = Date.parse('2026-12-07T19:00:00Z')
@@ -33,9 +33,35 @@ test('check-in is open from the start time until 5 minutes after it', () => {
   assert.equal(last.closesInMs, 0)
 })
 
+test('a booking can be cancelled until it starts, even if check-in opens earlier', () => {
+  const early = booking({ check_in_opens_at: '2026-12-07T18:50:00Z' })
+  assert.equal(getPhase(early, start - MIN).phase, 'check_in_open')
+  assert.equal(canCancelBooking(early, start - MIN), true)
+  assert.equal(canCancelBooking(early, start - 1), true)
+  assert.equal(canCancelBooking(early, start), false)
+  assert.equal(canCancelBooking(booking({ checked_in_at: '2026-12-07T18:55:00Z' }), start - MIN), false)
+  assert.equal(canCancelBooking(booking({ status: 'completed' }), start - MIN), false)
+})
+
 test('without a check-in the booking is forfeited once the window closes', () => {
   assert.equal(getPhase(booking(), start + 5 * MIN + 1).phase, 'forfeited')
   assert.equal(getPhase(booking({ status: 'forfeited' }), start - 60 * MIN).phase, 'forfeited')
+})
+
+test('Current bookings hides only forfeits, preserving other bookings on the same machine', () => {
+  const missed = booking({ machine_id: 1, status: 'forfeited' })
+  const next = booking({ machine_id: 1 })
+  const running = booking({ checked_in_at: '2026-12-07T18:50:00Z', cycle_ends_at: next.start_at })
+  const completed = booking({ status: 'completed' })
+  const cards = currentBookingCards([missed, next, running, completed], start - MIN)
+  assert.deepEqual(cards.map(card => card.booking), [next, running, completed])
+  assert.deepEqual(currentBookingCards([missed], start - MIN), [])
+})
+
+test('the last card disappears as soon as its check-in window passes, before the next poll', () => {
+  const rows = [booking()]
+  assert.equal(currentBookingCards(rows, start + 5 * MIN)[0].state.phase, 'check_in_open')
+  assert.deepEqual(currentBookingCards(rows, start + 5 * MIN + 1), [])
 })
 
 test('a short reservation can expire before the five-minute window', () => {

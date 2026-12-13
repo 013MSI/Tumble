@@ -39,7 +39,7 @@
 }
 
 .current-bookings-retry {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--color-danger);
   border-radius: var(--radius-control);
@@ -56,8 +56,14 @@
   background: var(--color-surface);
 }
 
+.current-booking-card:target {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+}
+
 .current-booking-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -86,6 +92,42 @@
   font-size: 13px;
 }
 
+.current-bookings-notice {
+  margin-bottom: 12px;
+}
+
+.current-booking-upcoming {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px -10px -8px 0;
+}
+
+.current-booking-upcoming .current-booking-note {
+  margin-top: 0;
+}
+
+.current-booking-cancel {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-danger);
+  font: 600 13px var(--font-body);
+  cursor: pointer;
+}
+
+.current-booking-action .current-booking-cancel {
+  align-self: flex-end;
+  margin: 0 -10px -8px 0;
+}
+
+.current-booking-cancel:hover {
+  background: var(--color-danger-bg);
+}
+
 .current-booking-action {
   display: flex;
   flex-direction: column;
@@ -102,6 +144,11 @@
 
 .current-booking-action .create-button {
   width: 100%;
+}
+
+.current-booking-action .current-bookings-message {
+  width: 100%;
+  margin: 4px 0 0;
 }
 
 /* The status badge: grey by default, colored by phase */
@@ -138,14 +185,10 @@
   color: var(--color-success);
 }
 
-.current-booking-status.forfeited {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-}
-
 /* Countdown */
 .current-booking-timer {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -175,7 +218,7 @@
   /* On the booking screen the page is a two-column grid; this section spans both columns. */
   .book-page > .current-bookings {
     grid-column: 1 / -1;
-    margin-top: 8px;
+    margin-top: 24px;
   }
 
   .current-bookings-list {

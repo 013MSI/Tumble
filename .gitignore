@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.local-https/
 
 # Python
 __pycache__/
