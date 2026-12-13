@@ -1,3 +1,5 @@
+import { testCards } from './testCard'
+
 const fields = [
   { key: 'number', label: 'Card number', inputMode: 'numeric', wide: true },
   { key: 'expiry', label: 'Expiration date', inputMode: 'numeric', placeholder: 'MM / YY' },
@@ -5,7 +7,47 @@ const fields = [
   { key: 'name', label: 'Name on card', wide: true },
 ]
 
+function TestCardPicker({ choice, error, onChange, onSubmit, disabled }) {
+  return (
+    <form id="checkout-card-form" onSubmit={onSubmit}>
+      <fieldset className="test-card-picker" disabled={disabled} aria-describedby={error ? 'test-card-error' : undefined}>
+        <legend className="visually-hidden">Choose a test card</legend>
+        {testCards.map(({ id, brand, label, number }) => (
+          <label key={id}>
+            <img src={'/payment-brands/' + brand + '.svg'} alt="" width="36" height="24" />
+            <span>{label}</span>
+            <span className="test-card-digits">
+              <span aria-hidden="true">•••• </span>
+              <span className="visually-hidden">ending in </span>
+              {number.slice(-4)}
+            </span>
+            <input
+              type="radio"
+              name="test-method"
+              value={id}
+              checked={choice === id}
+              onChange={() => onChange('choice', id)}
+            />
+          </label>
+        ))}
+      </fieldset>
+      {error && <p className="field-error" id="test-card-error" role="alert">{error}</p>}
+    </form>
+  )
+}
+
 function PaymentCard({ card, errors, onChange, onSubmit, disabled }) {
+  if ('choice' in card) {
+    return (
+      <section className="payment-card-section" aria-labelledby="checkout-card-heading">
+        <h2 id="checkout-card-heading">Payment</h2>
+        <p className="payment-card-note">Choose a test card. Payments are simulated.</p>
+        <TestCardPicker choice={card.choice} error={errors.choice} onChange={onChange}
+          onSubmit={onSubmit} disabled={disabled} />
+      </section>
+    )
+  }
+
   return (
     <section className="payment-card-section" aria-labelledby="checkout-card-heading">
       <h2 id="checkout-card-heading">Payment</h2>

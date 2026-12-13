@@ -4,8 +4,6 @@ import LogoutButton from './LogoutButton'
 import ManagerLayout from './ManagerLayout'
 import { initials } from './managerData'
 import { ResidentHeader, ResidentHeading, ResidentNav, ResidentProfile } from './ResidentLayout'
-import SavedCards from './SavedCards'
-import { useSavedCards } from './useSavedCards'
 import { useUser } from './UserContext'
 import './ManagerPlaces.css'
 
@@ -144,7 +142,6 @@ function AccountForm({ section = 'resident' }) {
 
 function Settings() {
   const { user } = useUser()
-  const saved = useSavedCards(user.role === 'tenant')
 
   if (user.role === 'manager') {
     return (
@@ -171,7 +168,6 @@ function Settings() {
       <ResidentHeading><h1>Account</h1></ResidentHeading>
       <ResidentProfile inAccount />
 
-      <SavedCards saved={saved} />
       <AccountForm />
       <ResidentNav active="account" />
     </main>

@@ -247,10 +247,6 @@ def pending_migrations(cursor):
         migrations.append('migrate_tumble_points_ledger.sql')
     elif tables['tenant_points_ledger'] != 'BASE TABLE':
         raise RuntimeError('tenant_points_ledger must be a base table.')
-    if "saved_card" not in tables:
-        migrations.append("migrate_saved_cards.sql")
-    elif tables["saved_card"] != "BASE TABLE":
-        raise RuntimeError("saved_card must be a base table.")
     if developer_dashboard_upgrade_needed(cursor, tables):
         migrations.append("migrate_developer_dashboard.sql")
     # Runs last: it needs booking_hold and the checkout index from the migrations above.

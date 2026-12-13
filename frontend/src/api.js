@@ -92,35 +92,6 @@ export async function getMachines(buildingId) {
   return machines
 }
 
-// Bind saved-card requests to the resident who opened this page in case the
-// session changes in another tab. Only simulated card labels are persisted.
-export async function getSavedCards({ residentId }) {
-  const data = await request('/api/resident/cards', {
-    headers: { 'X-Resident-ID': String(residentId) },
-    fallbackError: 'Could not load saved cards.',
-  })
-  return data.cards
-}
-
-export async function saveCard(residentId, cardId, { brand, last_four, nickname }) {
-  const path = cardId ? '/api/resident/cards/' + cardId : '/api/resident/cards'
-  const data = await request(path, {
-    method: cardId ? 'PUT' : 'POST',
-    headers: { 'X-Resident-ID': String(residentId) },
-    body: { brand, last_four, nickname },
-    fallbackError: 'Could not save this card.',
-  })
-  return data.card
-}
-
-export function removeCard(residentId, cardId) {
-  return request('/api/resident/cards/' + cardId, {
-    method: 'DELETE',
-    headers: { 'X-Resident-ID': String(residentId) },
-    fallbackError: 'Could not remove this card.',
-  })
-}
-
 export async function submitCheckout(details, residentId) {
   const receipt = await request('/api/checkout', {
     method: 'POST',

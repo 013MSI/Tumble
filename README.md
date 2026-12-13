@@ -95,9 +95,7 @@ The resident bell links each cancellation to **History**, which keeps the reason
    docker compose up --build --detach --wait
    ```
 
-4. Open [Tumble](http://localhost:8080). For a fresh database, sign in as `james@tumble.test` or `manager1@tumble.test` with the demo password `password123`.
-
-Payments are simulated. Residents can add, edit and remove cards in **Account → Saved cards** or during checkout. Tumble saves only the brand, four test digits and an optional nickname. Visa ending in `0002` simulates a decline. Without a saved card, HTTP checkout uses a one-time demo card. HTTPS checkout also supports entering test card details manually.
+4. Open [Tumble](http://localhost:8080). For a fresh database, sign in as `james@tumble.test` or `manager1@tumble.test` with the demo password `password123`. Payments are simulated. On HTTP, choose a test card or select **Test decline** to try a failed payment. On HTTPS, enter test card details manually.
 
 Compose starts MySQL, runs the database upgrades, and serves the built frontend with Flask behind the same `/api` URL. For an existing database, run from the same Compose project so it uses the existing `tumble_db_data` volume. The upgrade also cancels and refunds eligible bookings on machines already offline. Running it again won't duplicate refunds.
 
