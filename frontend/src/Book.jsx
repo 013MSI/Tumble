@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getSlotAvailability } from './api'
+import { CartIcon } from './CartFlight'
+import ManagerIcon from './ManagerIcon'
 import { bookingDates, bookingStartAt, hoursLabel, machineStarts } from './bookingTimes'
 import { buildingFormat, dateLabelInstant } from './buildingTime'
 import { cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, overlapsCart, useCart } from './cart'
@@ -210,8 +212,10 @@ function ChooseTime({ machine, remaining, retry }) {
   const dayStarts = starts.filter((start) => localDate(start) === day)
   const noOpenTimes = ready && !dayStarts.some(openAt)
   // At the limit, times can still be picked to look at; only adding is blocked.
-  const chosen = picked.filter(openAt).sort()
+  // Keep the selected times in place as their new holds appear in the cart.
+  const chosen = saving ? picked : picked.filter(openAt).sort()
   const canAdd = chosen.length > 0 && !blocked
+  const addedToCart = saving && cart.arriving
   // Two picked times on one machine can't overlap (a dryer handoff can start mid-hour).
   const clashes = (start) => chosen.some((other) => other !== start &&
     Date.parse(other) < endOf(start).getTime() && Date.parse(start) < endOf(other).getTime())
@@ -232,8 +236,10 @@ function ChooseTime({ machine, remaining, retry }) {
     setError('')
   }
 
-  async function add() {
+  async function add(event) {
     if (!canAdd || saving) return
+    const button = event.currentTarget
+    setPicked(chosen)
     setSaving(true)
     setError('')
     const added = chosen.map((start) => ({
@@ -245,7 +251,8 @@ function ChooseTime({ machine, remaining, retry }) {
     }))
     try {
       await cart.replace([...others, ...added])
-      window.location.assign('/cart')
+      if (existing) window.location.assign('/cart')
+      else cart.openAfterAdd(button, added)
     } catch (failure) {
       setError(failure.message)
       setSaving(false)
@@ -364,8 +371,10 @@ function ChooseTime({ machine, remaining, retry }) {
           </p>
         </section>
         {error && <p className="payment-notice" role="alert">{error}</p>}
-        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}>
-          {saving ? 'Saving…' : full ? 'Booking limit reached' : action}
+        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}
+          data-added={addedToCart || undefined}>
+          {addedToCart ? <ManagerIcon name="check" /> : !existing && !full && <CartIcon />}
+          {addedToCart ? 'Added to cart' : saving ? 'Saving…' : full ? 'Booking limit reached' : action}
         </button>
         <a className="cart-browse" href={items.length ? '/cart' : '/machines'}>
           {items.length ? 'View cart' : 'Back to machines'}

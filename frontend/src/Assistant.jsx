@@ -25,7 +25,7 @@ function Proposal({ proposal, onConfirm, busy }) {
         {problem && <small>{problem}</small>}
       </div>
       <button type="button" className="assistant-confirm" disabled={Boolean(problem) || busy}
-        onClick={() => onConfirm(proposal)}
+        onClick={event => onConfirm(proposal, event.currentTarget)}
         aria-label={`Confirm ${machineLabel(proposal)}, ${day}, ${time}`}>
         Confirm
       </button>
@@ -141,14 +141,16 @@ export default function AssistantWidget({ introTitle }) {
     }
   }
 
-  async function confirm(proposal) {
+  async function confirm(proposal, button) {
     setConfirming(true)
     setError('')
     try {
       // Holding it in the cart re-checks the time; payment happens in checkout.
-      await cart.replace([...cart.items, proposalItem(proposal)])
+      const added = proposalItem(proposal)
+      await cart.replace([...cart.items, added])
       saveConversation(window.sessionStorage, storageKey, { open: false, messages, previousIntent })
-      window.location.assign('/cart')
+      setOpen(false)
+      cart.openAfterAdd(button, [added])
     } catch (failure) {
       setError(failure.message + ' Ask again for other times.')
       setConfirming(false)

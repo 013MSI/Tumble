@@ -1,4 +1,5 @@
 import LogoutButton from './LogoutButton'
+import { CartIcon } from './CartFlight'
 import NotificationsBell from './NotificationsBell'
 import ManagerIcon from './ManagerIcon'
 import { useCart } from './cart'
@@ -7,7 +8,7 @@ import { useWallet } from './PointsContext'
 import { useUser } from './UserContext'
 
 export function ResidentHeader() {
-  const { items, countdown, expired, pending } = useCart()
+  const { items, countdown, expired, pending, cartLink } = useCart()
   return (
     <header className="signup-header resident-header">
       <div className="brand">
@@ -15,13 +16,8 @@ export function ResidentHeader() {
         Tumble
       </div>
       <div className="resident-actions">
-        <a className="cart-link" href="/cart">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M2 3h3l2.5 12h11L21 6H6" />
-            <circle cx="9" cy="19.5" r="1.3" />
-            <circle cx="18" cy="19.5" r="1.3" />
-          </svg>
+        <a className="cart-link" href="/cart" ref={cartLink}>
+          <CartIcon />
           <span>Cart ({items.length})</span>
           {items.length > 0 && !pending && (
             <span className="cart-clock" role="timer" data-expired={expired || undefined}

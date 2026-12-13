@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCart, removeFromCart, updateCart } from './api'
 import { CartContext, cartCountdown, cartTotal, reconcileHolds, sameSlot } from './cart'
 import CartExpiredDialog from './CartExpiredDialog'
+import CartFlight from './CartFlight'
 import { showExpiredNotice } from './cartExpiry'
 import { cartCheckoutKey, cartStorageKey, readCheckout, saveCheckout } from './checkoutSession'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
@@ -27,6 +28,8 @@ function CartProvider({ children }) {
   const revision = useRef(0)
   const [now, setNow] = useState(Date.now)
   const [version, setVersion] = useState(0)
+  const [flight, setFlight] = useState(null)
+  const cartLink = useRef(null)
 
   const store = useCallback((next, message = '') => {
     revision.current += 1
@@ -137,6 +140,18 @@ function CartProvider({ children }) {
     }
   }
 
+  // Only successful additions use this transition. Editing, renewing a hold
+  // and restoring a saved cart should never look like an extra reservation.
+  function openAfterAdd(button, additions) {
+    const from = button.getBoundingClientRect()
+    if (!from.width || document.hidden || !button.animate ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      window.location.assign('/cart')
+      return
+    }
+    setFlight({ from, type: additions[0].machine_type, count: additions.length })
+  }
+
   function paid(cartId) {
     if (cartId === id) store(empty)
   }
@@ -152,10 +167,12 @@ function CartProvider({ children }) {
   return (
     <CartContext.Provider value={{
       id, items, countdown, expired, pending, error, notice, loading, refresh, replace, remove, paid,
+      cartLink, openAfterAdd, arriving: Boolean(flight),
       total: cartTotal(items), remaining: cart.remaining_capacity,
       paymentUrl: '/pay?cart=' + id,
     }}>
       {children}
+      {flight && <CartFlight flight={flight} cartLink={cartLink} total={items.length} />}
       {expiredNotice && (
         // The holds already lapsed on the server, so clearing is local only.
         <CartExpiredDialog items={items}
