@@ -52,6 +52,7 @@ Tumble allows:
 - Set machine prices
 - Set cycle durations
 - Monitor machine status
+- Select a building in **Overview** and use **Announce** to send up to 500 characters to its current residents
 - View laundry usage
 - View revenue and payment reports
 
@@ -74,7 +75,14 @@ Developers log in on the normal login page and land on `/dev`. Buildings and acc
 
 When a manager marks a machine **Maintenance** or **Unavailable**, Tumble cancels all upcoming bookings and unfinished cycles on that machine, including checked-in cycles. Residents get a full simulated refund of the original charge. Other machines in the same checkout keep their reservations. Unpaid holds on the affected machine are released immediately.
 
-Residents see a notice in **Book → Current bookings** for 24 hours. **History** keeps the cancellation reason and refund. Restoring a machine opens it for new bookings without reinstating cancelled ones.
+The resident bell links each cancellation to **History**, which keeps the reason, simulated cash refund and any points returned. Restoring a machine opens it for new bookings without reinstating cancelled ones.
+
+### Resident notifications, waitlists and rewards
+
+- The bell checks for updates every 20 seconds while a resident page is open. It shows building announcements, upcoming bookings within 30 minutes, check-in reminders during the final three minutes, finished cycles, machine cancellations and live waitlist offers. Opening it marks messages read.
+- In **Book**, choose a machine and date. **Join waitlist** appears only when reservations fill all of that machine’s regular start times that day. Temporary holds and maintenance alone do not qualify. Existing lines and offers appear under Current bookings. Residents with older building-wide entries can leave them and select a specific machine and date.
+- A cancellation gives the first eligible resident an exclusive hold for up to ten minutes, ending no later than the start time. Opening the offer takes the resident through checkout, with points available and their normal cart preserved. Skipping or timing out passes that time to the next person and keeps the resident eligible for different openings that day.
+- **Tumble Points** appear under the resident’s name in the desktop sidebar or at the top of Account on phones and tablets. Select the balance to see its dollar value, progress and recent activity. Completed bookings earn ten points per dollar, rounded down per machine. Checkouts that use points do not earn more points. Each point is worth one cent at checkout.
 
 
 ## Run the demo with Docker
@@ -94,6 +102,16 @@ Compose starts MySQL, runs the database upgrades, and serves the built frontend 
 Use `docker compose ps` to check service health, `docker compose logs migrate api web` to troubleshoot startup, and `docker compose down` to stop the stack and keep the database volume.
 
 The default web binding is localhost. For a hosted demo, put the web service behind an HTTPS reverse proxy and set `TUMBLE_SECURE_COOKIES=1`. Use private access for a deployment that contains the seeded demo accounts.
+
+### Optional local HTTPS
+
+For manual test-card checkout over HTTPS, place a locally trusted PEM certificate valid for `127.0.0.1` and `localhost` in `.local-https/localhost.crt` and its private key in `.local-https/localhost.key`. Git ignores this directory. Keep the key private. Compose reads these files without installing certificates on the host.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.https.yml up --build --detach --wait
+```
+
+The override enables secure session cookies and redirects the local HTTP address to [https://127.0.0.1:8443](https://127.0.0.1:8443). Start a new cart there because browser session storage is separate for each origin. Continue to use test card details only.
 
 ## Run without Docker
 

@@ -2,7 +2,7 @@
 // Self-contained so it doesn't touch api.js. Same request conventions: same-origin
 // in dev via the Vite proxy, cookies included, JSON in and out.
 
-const API_URL = import.meta.env.VITE_API_URL || ''
+const API_URL = import.meta.env?.VITE_API_URL || ''
 
 async function request(path, { method = 'GET', body } = {}) {
   let response
@@ -38,15 +38,16 @@ export function markNotificationRead(id) {
 }
 
 // Waitlist
-export function getWaitlist() {
-  return request('/api/resident/waitlist')
+export function getWaitlist(machineId, date) {
+  const query = machineId ? '?' + new URLSearchParams({ machine_id: machineId, date }) : ''
+  return request('/api/resident/waitlist' + query)
 }
-export function joinWaitlist(machineType) {
-  return request('/api/resident/waitlist', { method: 'POST', body: { machine_type: machineType } })
+export function joinWaitlist(machineId, date) {
+  return request('/api/resident/waitlist', { method: 'POST', body: { machine_id: machineId, date } })
 }
 export function leaveWaitlist(id) {
   return request(`/api/resident/waitlist/${id}/leave`, { method: 'POST' })
 }
-export function claimWaitlistOffer(id) {
-  return request(`/api/resident/waitlist/${id}/claim`, { method: 'POST' })
+export function skipWaitlistOffer(id, offerId) {
+  return request(`/api/resident/waitlist/${id}/skip`, { method: 'POST', body: { offer_id: offerId } })
 }

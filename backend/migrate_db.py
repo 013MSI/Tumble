@@ -1,6 +1,7 @@
 """Apply pending Tumble migrations to an initialized MySQL schema."""
 
 import sys
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from dotenv import load_dotenv
 from mysql.connector import Error as MySQLError
 
 from .db import connect_db
+from .bookings import database_now
+from .notifications import deliver_cancellations
 from .outages import cancel_machine_bookings
 
 
@@ -165,6 +168,14 @@ def pending_migrations(cursor):
         migrations.append("migrate_booking_cancellation.sql")
     elif tables["booking_cancellation"] != "BASE TABLE":
         raise RuntimeError("booking_cancellation must be a base table.")
+    else:
+        cursor.execute(
+            """SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking_cancellation'
+              AND COLUMN_NAME = 'notification_body'"""
+        )
+        if cursor.fetchone() is None:
+            migrations.append("migrate_cancellation_notices.sql")
     cursor.execute(
         """
         SELECT 1 FROM information_schema.COLUMNS
@@ -187,12 +198,44 @@ def pending_migrations(cursor):
         migrations.append("migrate_scheduled_maintenance.sql")
     if "notification" not in tables:
         migrations.append("migrate_notifications.sql")
+        migrations.append("migrate_building_announcements.sql")
     elif tables["notification"] != "BASE TABLE":
         raise RuntimeError("notification must be a base table.")
+    else:
+        cursor.execute(
+            """SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification' AND COLUMN_NAME = 'offer_id'"""
+        )
+        needs_events = cursor.fetchone() is None
+        if needs_events:
+            migrations.append("migrate_notification_events.sql")
+        # The events migration reinstalls the old check even when body is already wide enough.
+        cursor.execute(
+            """SELECT c.CHARACTER_MAXIMUM_LENGTH, k.CHECK_CLAUSE
+            FROM information_schema.COLUMNS c
+            JOIN information_schema.CHECK_CONSTRAINTS k ON k.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA
+            WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'notification' AND c.COLUMN_NAME = 'body'
+              AND k.CONSTRAINT_NAME = 'chk_notification_kind'"""
+        )
+        spec = cursor.fetchone()
+        if spec is None:
+            raise RuntimeError("The notification body and chk_notification_kind must both exist.")
+        if needs_events or spec[0] < 500 or "building_announcement" not in spec[1]:
+            migrations.append("migrate_building_announcements.sql")
     if "waitlist_entry" not in tables:
         migrations.append("migrate_waitlist.sql")
     elif tables["waitlist_entry"] != "BASE TABLE":
         raise RuntimeError("waitlist_entry must be a base table.")
+    cursor.execute(
+        """SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'waitlist_entry' AND COLUMN_NAME = 'requested_date'"""
+    )
+    if cursor.fetchone() is None:
+        migrations.append("migrate_waitlist_days.sql")
+    if "waitlist_offer" not in tables:
+        migrations.append("migrate_waitlist_offers.sql")
+    elif tables["waitlist_offer"] != "BASE TABLE":
+        raise RuntimeError("waitlist_offer must be a base table.")
     cursor.execute(
         """SELECT 1 FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment'
@@ -234,9 +277,20 @@ def migrate_database():
         # schema was upgraded on a previous attempt that stopped before refunds.
         connection.start_transaction(isolation_level="READ COMMITTED")
         with connection.cursor(dictionary=True) as cursor:
+            # Allow an extra day for older banners crossing the 24-hour cutoff
+            # during deployment. Copy only the recorded event, never pay it again.
+            cutoff = database_now(cursor) - timedelta(days=2)
+            cursor.execute(
+                """SELECT DISTINCT b.tenant_id FROM booking_cancellation c
+                   JOIN booking b USING (booking_id)
+                   WHERE c.notification_body IS NULL AND c.reason IS NOT NULL
+                     AND c.cancelled_at > %s ORDER BY b.tenant_id""", (cutoff,),
+            )
+            for resident in cursor.fetchall():
+                deliver_cancellations(cursor, resident["tenant_id"], cutoff)
             cursor.execute(
                 """
-                SELECT machine_id, status FROM machine
+                SELECT machine_id, type, status FROM machine
                 WHERE status IN ('maintenance', 'out_of_order')
                 ORDER BY machine_id FOR UPDATE
                 """

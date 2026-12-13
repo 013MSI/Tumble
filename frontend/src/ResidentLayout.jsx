@@ -1,12 +1,16 @@
 import LogoutButton from './LogoutButton'
+import AssistantWidget from './Assistant'
+import { CartIcon } from './CartFlight'
 import NotificationsBell from './NotificationsBell'
 import ManagerIcon from './ManagerIcon'
 import { useCart } from './cart'
 import { initials } from './managerData'
+import { useWallet } from './PointsContext'
 import { useUser } from './UserContext'
+import './ResidentLayout.css'
 
 export function ResidentHeader() {
-  const { items, countdown, expired, pending } = useCart()
+  const { items, countdown, expired, pending, cartLink } = useCart()
   return (
     <header className="signup-header resident-header">
       <div className="brand">
@@ -14,13 +18,8 @@ export function ResidentHeader() {
         Tumble
       </div>
       <div className="resident-actions">
-        <a className="cart-link" href="/cart">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M2 3h3l2.5 12h11L21 6H6" />
-            <circle cx="9" cy="19.5" r="1.3" />
-            <circle cx="18" cy="19.5" r="1.3" />
-          </svg>
+        <a className="cart-link" href="/cart" ref={cartLink}>
+          <CartIcon />
           <span>Cart ({items.length})</span>
           {items.length > 0 && !pending && (
             <span className="cart-clock" role="timer" data-expired={expired || undefined}
@@ -36,12 +35,49 @@ export function ResidentHeader() {
   )
 }
 
+export function ResidentHeading({ children }) {
+  return (
+    <div className="resident-heading">
+      <section className="signup-intro">{children}</section>
+      <AssistantWidget />
+    </div>
+  )
+}
+
 const navItems = [
   { key: 'machines', label: 'Machines', href: '/machines', icon: 'machines' },
   { key: 'book', label: 'Book', href: '/book', icon: 'calendar' },
   { key: 'history', label: 'History', href: '/history', icon: 'history' },
   { key: 'account', label: 'Account', href: '/settings', icon: 'user' },
 ]
+
+// The sidebar and the narrow Account layout share one points button.
+export function ResidentProfile({ inAccount = false }) {
+  const { user } = useUser()
+  const { wallet, error, desktop, open, showPoints, triggerRef } = useWallet()
+  const showInAccount = !desktop
+  if (inAccount !== showInAccount) return null
+
+  const balance = wallet ? wallet.balance.toLocaleString() + (wallet.balance === 1 ? ' pt' : ' pts') : null
+
+  return (
+    <div className="resident-profile">
+      <span className="resident-avatar" aria-hidden="true">{initials(user.name)}</span>
+      <div>
+        {inAccount ? <strong>{user.name}</strong> : (
+          <a href="/settings">{user.name}<span className="visually-hidden">, view account</span></a>
+        )}
+        <button type="button" className="points-trigger" ref={triggerRef}
+          aria-haspopup="dialog" aria-expanded={open} onClick={showPoints}>
+          <ManagerIcon name="gift" size={15} />
+          <span className="points-label">{balance ?? (error ? 'Points' : '… pts')}</span>
+          <span className="visually-hidden">, view Tumble Points</span>
+          <ManagerIcon name="chevron-right" size={14} />
+        </button>
+      </div>
+    </div>
+  )
+}
 
 // Resident navigation: a bottom tab bar on phones and tablets, a sidebar on
 // desktop like the manager pages. `active` is the key of the current page.
@@ -71,8 +107,7 @@ export function ResidentNav({ active, hrefs = {} }) {
       })}
       {user && (
         <div className="resident-identity">
-          <span aria-hidden="true">{initials(user.name)}</span>
-          <a href="/settings">{user.name}</a>
+          <ResidentProfile />
           <LogoutButton className="resident-account-link" />
         </div>
       )}

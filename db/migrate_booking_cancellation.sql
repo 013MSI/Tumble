@@ -4,6 +4,7 @@ CREATE TABLE booking_cancellation (
   cancelled_at DATETIME NOT NULL,
   refund_percent TINYINT UNSIGNED NOT NULL,
   refund_amount DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  notification_body VARCHAR(255) NULL,
 
   CONSTRAINT fk_cancellation_booking
     FOREIGN KEY (booking_id)

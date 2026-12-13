@@ -1,6 +1,3 @@
-import { getAnnouncements } from './api'
-import { useLiveData } from './useLiveData'
-import { useUser } from './UserContext'
 import { useState } from 'react'
 import { useCart } from './cart'
 import { useMachineCatalog } from './useMachineCatalog'
@@ -17,6 +14,7 @@ const statusLabels = {
   out_of_order: 'Out of order',
 }
 const outOfService = new Set(['maintenance', 'out_of_order'])
+const machineFilters = ['All', 'Washers', 'Dryers']
 
 const reservationTime = buildingFormat({
   month: 'short',
@@ -47,8 +45,6 @@ function BookingAllowance({ remaining, cart }) {
 }
 
 function Machines({ machinesTitle }) {
-  const { user } = useUser()
-  const { data: notices } = useLiveData(getAnnouncements, user?.building_id)
   const [filter, setFilter] = useState('All')
   const { catalog, error, retry } = useMachineCatalog()
   const cart = useCart()
@@ -66,7 +62,6 @@ function Machines({ machinesTitle }) {
   return (
     <main className="signup-page machines-page">
       <ResidentHeader />
-      {notices?.announcements.map(item => <p key={item.announcement_id} role="status" className="inventory-notice" style={{padding: 12, background: "#fff3cd", color: "#332700"}}>{item.message}</p>)}
 
       <section className="machines-heading">
         <div className="machines-heading-copy">
@@ -79,22 +74,35 @@ function Machines({ machinesTitle }) {
         </div>
         <div className="machines-heading-art" aria-hidden="true">
           <img src={laundryRoom} alt="" width="640" height="481" />
+          <svg className="laundry-suds" viewBox="0 0 72 74" fill="none">
+            <g stroke="currentColor" strokeWidth="1.5">
+              <circle cx="39" cy="40" r="16" fill="currentColor" fillOpacity=".1" />
+              <circle cx="15" cy="62" r="7" />
+              <circle cx="63" cy="14" r="5" />
+              <path d="M30 36q2-5 7-6" strokeLinecap="round" strokeWidth="3" />
+            </g>
+            <path d="M14 10q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Z" fill="currentColor" />
+          </svg>
         </div>
       </section>
 
       <div className="machine-toolbar">
         <div className="machine-filters" role="group" aria-label="Filter machines">
-          {['All', 'Washers', 'Dryers'].map((option) => (
+          {machineFilters.map((option) => (
             <button
               key={option}
               type="button"
-              className={filter === option ? 'selected' : ''}
               aria-pressed={filter === option}
               onClick={() => setFilter(option)}
             >
               {option}
             </button>
           ))}
+          {/* Clip the white labels with the pill so text stays readable throughout the slide. */}
+          <span className="machine-filter-pill" aria-hidden="true"
+            style={{ '--position': machineFilters.indexOf(filter), '--options': machineFilters.length }}>
+            {machineFilters.map(option => <span key={option}>{option}</span>)}
+          </span>
         </div>
         {catalog && !error && (
           <p className="machine-result-count">{visibleMachines.length} {visibleMachines.length === 1 ? 'machine' : 'machines'}</p>
@@ -124,11 +132,12 @@ function Machines({ machinesTitle }) {
         {visibleMachines.map((machine) => {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
           const selected = cart.items.some((item) => item.machine_id === machine.machine_id)
-          // Times stay viewable at the booking limit; the Book page blocks adding.
-          const canBook = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
-            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0))
+          // Keep the calendar accessible for a fully booked day or a later date.
+          const canView = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
+            !outOfService.has(machine.status) && (selected || slotsVerified)
           return (
-            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
+            <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}
+              className={selected ? 'in-cart' : ''}>
               {machine.active_booking_until && (
                 <p className="machine-details">
                   Booked until{' '}
@@ -149,19 +158,20 @@ function Machines({ machinesTitle }) {
                 <p className="machine-details">{machine.reservation_count} bookings</p>
               )}
 
+              {selected && <p className="machine-in-cart">In cart</p>}
               <div className="machine-card-bottom">
                 {slotsVerified && (
                   <p className="machine-openings">
                     {machine.open_slot_count === 0
-                      ? 'No open slots'
+                      ? 'No slots in the next 3 days'
                       : machine.open_slot_count + (machine.open_slot_count === 1 ? ' open slot' : ' open slots')}
                   </p>
                 )}
                 <button
                   type="button"
                   aria-describedby={'machine-name-' + machine.machine_id}
-                  className={canBook ? 'machine-book primary' : 'machine-book disabled'}
-                  disabled={!canBook}
+                  className={canView ? 'machine-book primary' : 'machine-book disabled'}
+                  disabled={!canView}
                   onClick={() => {
                     // A machine already in the cart can take more times; at the limit, times can still be viewed.
                     window.location.href = '/book?machine=' + machine.machine_id

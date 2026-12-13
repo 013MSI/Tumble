@@ -1,29 +1,103 @@
 import { useEffect, useRef, useState } from 'react'
+import { buildingFormat } from './buildingTime'
+import ManagerIcon from './ManagerIcon'
+import { newestUnreadId, notificationLink } from './notificationLink'
+import { useUser } from './UserContext'
 import { getNotifications, markAllNotificationsRead } from './residentExtras'
 import './residentExtras.css'
 
-// Bell in the resident header (#65). Polls for notifications, shows an unread badge,
-// and opens a dropdown of recent alerts. Opening it marks everything read.
 const POLL_MS = 20000
+const date = buildingFormat({ month: 'short', day: 'numeric' })
+const time = buildingFormat({ hour: 'numeric', minute: '2-digit' })
+const eventIcons = {
+  machine_cancelled: 'wrench', booking_soon: 'calendar', waitlist_offer: 'clock',
+  checkin_closing: 'clock', cycle_done: 'check',
+}
 
-const notifyTime = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+function NotificationItem({ item, onFollow }) {
+  const href = notificationLink(item)
+  const announcement = item.kind === 'building_announcement'
+  const created = new Date(item.created_at)
+  const message = (
+    <span>
+      {announcement && <strong>Building announcement</strong>}
+      {item.body}
+      <time dateTime={item.created_at}>{date.format(created)} · {time.format(created)}</time>
+    </span>
+  )
+  return (
+    <li className={item.read_at ? 'notif-item' : 'notif-item unread'} data-kind={item.kind}>
+      {href ? (
+        <a href={href} onClick={onFollow}>
+          <ManagerIcon name={eventIcons[item.kind]} size={18} />
+          {message}
+          <ManagerIcon name="chevron-right" size={16} />
+        </a>
+      ) : announcement ? (
+        <span className="notif-announcement">
+          <ManagerIcon name="megaphone" size={18} />
+          {message}
+        </span>
+      ) : message}
+    </li>
+  )
+}
 
 export default function NotificationsBell() {
-  const [items, setItems] = useState([])
+  const { user } = useUser()
+  const seenKey = 'tumble-bell:' + user.id
+  const [lastSeen] = useState(() => {
+    try {
+      return Number(window.sessionStorage.getItem(seenKey)) || 0
+    } catch {
+      return 0
+    }
+  })
+  const latest = useRef(lastSeen)
+  const [ring, setRing] = useState(0)
+  const [items, setItems] = useState(null)
   const [unread, setUnread] = useState(0)
   const [open, setOpen] = useState(false)
+  const [failed, setFailed] = useState(false)
   const ref = useRef(null)
+  const button = useRef(null)
 
+  // Refresh when opened so a cancelled booking or expired offer disappears
+  // before the next scheduled poll. Ignore responses from a previous opening.
   useEffect(() => {
     let active = true
+    let loading = false
     async function load() {
+      if (loading) return
+      loading = true
       try {
         const data = await getNotifications()
         if (!active) return
+        const arrival = newestUnreadId(data.notifications)
+        if (arrival > latest.current) {
+          latest.current = arrival
+          try {
+            window.sessionStorage.setItem(seenKey, String(arrival))
+          } catch {
+            // Still skip repeat polls on this page when storage is disabled.
+          }
+          if (!open && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setRing(arrival)
+        }
         setItems(data.notifications)
         setUnread(data.unread_count)
+        setFailed(false)
+        if (open && data.unread_count > 0) {
+          try {
+            await markAllNotificationsRead()
+            if (active) setUnread(0)
+          } catch {
+            // Leave the badge in place and retry on the next poll.
+          }
+        }
       } catch {
-        // Ignore transient load errors; the next poll retries.
+        if (active) setFailed(true)
+      } finally {
+        loading = false
       }
     }
     void load()
@@ -32,42 +106,46 @@ export default function NotificationsBell() {
       active = false
       clearInterval(timer)
     }
-  }, [])
+  }, [open, seenKey])
 
-  // Close the dropdown when clicking elsewhere.
   useEffect(() => {
-    if (!open) return undefined
-    function onPointerDown(event) {
-      if (ref.current && !ref.current.contains(event.target)) setOpen(false)
+    if (!open) return
+    function closeOutside(event) {
+      if (!ref.current?.contains(event.target)) setOpen(false)
     }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
-  }, [open])
-
-  async function toggle() {
-    const next = !open
-    setOpen(next)
-    if (next && unread > 0) {
-      try {
-        await markAllNotificationsRead()
-        setUnread(0)
-        setItems((current) => current.map((item) => ({ ...item, read_at: item.read_at || 'now' })))
-      } catch {
-        // Leave them unread; opening again retries.
+    function escape(event) {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        button.current?.focus()
       }
     }
-  }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
 
   return (
     <div className="notif" ref={ref}>
       <button
         type="button"
+        ref={button}
         className="notif-bell"
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}
-        onClick={toggle}
+        aria-controls={open ? 'notif-panel' : undefined}
+        onClick={() => {
+          setRing(0)
+          setOpen(!open)
+        }}
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        <svg key={ring} className={ring ? 'bell-arrival' : undefined}
+          onAnimationEnd={ring ? () => setRing(0) : undefined}
+          width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
           <path d="M13.73 21a2 2 0 0 1-3.46 0" />
@@ -75,21 +153,20 @@ export default function NotificationsBell() {
         {unread > 0 && <span className="notif-badge" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (
-        <div className="notif-panel" role="menu">
-          <div className="notif-head">Notifications</div>
-          {items.length === 0 ? (
-            <p className="notif-empty">You’re all caught up.</p>
+        <section id="notif-panel" className="notif-panel" aria-labelledby="notif-title" tabIndex={0}>
+          <h2 id="notif-title" className="notif-head">Notifications</h2>
+          {failed ? (
+            <p className="notif-empty" role="status">Couldn’t load notifications. Retrying soon.</p>
+          ) : !items?.length ? (
+            <p className="notif-empty" role="status">{items ? 'You’re all caught up.' : 'Loading notifications…'}</p>
           ) : (
             <ul className="notif-list">
               {items.map((item) => (
-                <li key={item.notification_id} className={item.read_at ? 'notif-item' : 'notif-item unread'}>
-                  <span>{item.body}</span>
-                  <time>{new Date(item.created_at).toLocaleString('en-US', notifyTime)}</time>
-                </li>
+                <NotificationItem key={item.notification_id} item={item} onFollow={() => setOpen(false)} />
               ))}
             </ul>
           )}
-        </div>
+        </section>
       )}
     </div>
   )

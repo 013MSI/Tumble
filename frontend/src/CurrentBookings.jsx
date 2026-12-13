@@ -1,31 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkInBooking, getCurrentBookings } from './api'
-import { PHASE_LABELS, formatDuration, getPhase } from './bookingPhase'
+import { PHASE_LABELS, currentBookingCards, formatDuration, getPhase } from './bookingPhase'
 import { subscribeToBookingUpdates } from './bookingUpdates'
 import { BUILDING_TIME_ZONE } from './buildingTime'
-import { machineLabel, money } from './cart'
+import { machineLabel } from './cart'
 import './CurrentBookings.css'
 
 const dateFormat = { weekday: 'short', month: 'short', day: 'numeric', timeZone: BUILDING_TIME_ZONE }
 const timeFormat = { hour: 'numeric', minute: '2-digit', timeZone: BUILDING_TIME_ZONE }
-
-function OutageNotice({ booking }) {
-  const date = new Date(booking.start_at).toLocaleString('en-US', { ...dateFormat, ...timeFormat })
-  const reason = booking.reason === 'maintenance' ? 'Machine under maintenance' : 'Machine unavailable'
-  return (
-    <div className="current-outage">
-      <div>
-        <strong>{machineLabel(booking)} booking cancelled</strong>
-        <p>{date} · {reason}.{' '}
-          {Number(booking.refund_amount) > 0
-            ? `We refunded the full ${money.format(booking.refund_amount)}.`
-            : 'You weren’t charged.'}
-        </p>
-      </div>
-      <a href={'/history?booking=' + booking.booking_id}>View history</a>
-    </div>
-  )
-}
 
 function CheckInButton({ bookingId, machineName, onCheckIn }) {
   const [busy, setBusy] = useState(false)
@@ -79,7 +61,6 @@ function CurrentBookings() {
         const serverNow = Date.now() + offsetMs
         setData({
           bookings: result.bookings,
-          cancellations: result.outage_cancellations ?? [],
           offsetMs,
           loadedPhases: Object.fromEntries(
             result.bookings.map((booking) => [booking.booking_id, getPhase(booking, serverNow).phase])
@@ -97,6 +78,15 @@ function CurrentBookings() {
     // Also reload when another tab or page books or cancels, and every few seconds (see bookingUpdates.js).
     return subscribeToBookingUpdates(load)
   }, [load])
+
+  // The booking card can arrive after the browser has followed a bell link.
+  const loaded = Boolean(data)
+  useEffect(() => {
+    if (!loaded || !/^#booking-[1-9]\d*$/.test(window.location.hash)) return
+    const card = document.getElementById(window.location.hash.slice(1))
+    card?.focus({ preventScroll: true })
+    card?.scrollIntoView({ block: 'center' })
+  }, [loaded])
 
   // Tick once a second so countdowns move and windows open and close without a refresh.
   useEffect(() => {
@@ -148,15 +138,11 @@ function CurrentBookings() {
     )
   }
 
-  const serverNow = now + data.offsetMs
+  const cards = currentBookingCards(data.bookings, now + data.offsetMs)
 
   return (
     <section className="current-bookings" aria-labelledby="current-bookings-title">
       <h2 id="current-bookings-title">Current bookings</h2>
-
-      <div role="status">
-        {data.cancellations.map(booking => <OutageNotice key={booking.booking_id} booking={booking} />)}
-      </div>
 
       {loadError && (
         <p className="current-bookings-message" role="alert">
@@ -164,18 +150,18 @@ function CurrentBookings() {
         </p>
       )}
 
-      {data.bookings.length === 0 ? (
+      {cards.length === 0 ? (
         <p className="current-bookings-empty">You have no upcoming bookings.</p>
       ) : (
         <div className="current-bookings-list">
-          {data.bookings.map((booking) => {
-            const state = getPhase(booking, serverNow)
+          {cards.map(({ booking, state }) => {
             const start = new Date(booking.start_at)
             const opensAt = new Date(booking.check_in_opens_at)
-            const machineName = `${booking.machine_type === 'dryer' ? 'Dryer' : 'Washer'} ${booking.machine_id}`
+            const machineName = machineLabel(booking)
 
             return (
-              <article className="current-booking-card" key={booking.booking_id}>
+              <article className="current-booking-card" key={booking.booking_id}
+                id={'booking-' + booking.booking_id} tabIndex={-1}>
                 <div className="current-booking-heading">
                   <h3>{machineName}</h3>
                   <span className={`current-booking-status ${state.phase}`}>
@@ -229,12 +215,6 @@ function CurrentBookings() {
                     <span>Cycle</span>
                     <strong>Completed</strong>
                   </div>
-                )}
-
-                {state.phase === 'forfeited' && (
-                  <p className="current-booking-note">
-                    The check-in window closed, so this booking was forfeited.
-                  </p>
                 )}
               </article>
             )

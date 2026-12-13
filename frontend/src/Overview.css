@@ -1,3 +1,93 @@
+.announce-button {
+  color: var(--color-primary);
+  gap: 9px;
+  padding-inline: 16px;
+}
+
+.announcement-dialog > header {
+  margin-bottom: 2px;
+}
+
+.announcement-dialog .property-form > p strong {
+  color: var(--color-text);
+}
+
+.announcement-field {
+  display: grid;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.announcement-field:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
+}
+
+.announcement-field textarea {
+  width: 100%;
+  min-height: 116px;
+  max-height: 40dvh;
+  padding: 12px 14px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  font: inherit;
+  color: inherit;
+}
+
+.announcement-field span {
+  padding: 6px 14px 10px;
+  color: var(--mgr-muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+.announcement-field textarea[aria-invalid="true"] + span {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.announcement-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 16px;
+  border-radius: var(--radius-control);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .announcement-field textarea {
+    font-size: 16px;
+  }
+
+  .announcement-dialog[open] {
+    width: 100%;
+    max-height: calc(100dvh - 12px);
+    margin: auto auto 0;
+    padding: 20px 20px max(20px, env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0;
+  }
+
+  .announcement-dialog .manager-form-actions {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .announcement-dialog .manager-form-actions button {
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+
+  .announcement-dialog .manager-primary-button {
+    flex: 1;
+  }
+}
+
 .room-banner {
   position: relative;
   display: flex;

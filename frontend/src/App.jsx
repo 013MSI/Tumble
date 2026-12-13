@@ -9,6 +9,7 @@ import Book from './Book'
 import AssistantWidget from './Assistant'
 import Cart from './Cart.jsx'
 import CartProvider from './CartProvider'
+import PointsProvider from './PointsProvider'
 import Payment from './Payment'
 import History from './History'
 import Settings from './Settings'
@@ -101,6 +102,7 @@ function App() {
   }
 
   // Logged in: each role only sees its own pages.
+  if (user.role === 'tenant' && path === '/rewards') return <Redirect to="/settings#points" />
   const pages = pagesByRole[user.role] ?? residentPages
   const Page = pages[path]
   if (!Page) return <Redirect to={homePathFor(user)} />
@@ -109,9 +111,13 @@ function App() {
     <UserContext.Provider value={{ user, setUser }}>
       {user.role === 'tenant' ? (
         <CartProvider key={user.id}>
-          <Page machinesTitle={machinesTitle} />
-          {/* The booking helper floats on resident pages, but not during payment. */}
-          {path !== '/pay' && <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />}
+          <PointsProvider path={path}>
+            <Page machinesTitle={machinesTitle} />
+          </PointsProvider>
+          {/* Book, Cart and Account put the helper beside the title on small screens. */}
+          {(path === '/machines' || path === '/history') && (
+            <AssistantWidget introTitle={path === '/machines' ? machinesTitle : null} />
+          )}
         </CartProvider>
       ) : <Page />}
     </UserContext.Provider>

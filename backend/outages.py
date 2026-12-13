@@ -4,8 +4,10 @@ from decimal import Decimal
 
 if __package__:
     from .bookings import BookingError, database_now, machine_out_of_service, settle_bookings
+    from .notifications import cancellation_message
 else:
     from bookings import BookingError, database_now, machine_out_of_service, settle_bookings
+    from notifications import cancellation_message
 
 
 def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, window=None):
@@ -46,12 +48,23 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, win
 
     # Keep the original payment amount, paid_at and check-in timestamps for history.
     if rows:
+        # The machine is already locked. Inserting into notification here would
+        # lock the tenant via its FK, reversing the check-in lock order. Record
+        # the message with its refund and let the resident's bell deliver it.
+        cancellations = []
+        for row in rows:
+            paid = row["payment_status"] == "paid"
+            message = cancellation_message(
+                machine["type"], machine_id, row["refund"], row["points_redeemed"] if paid else 0, reason,
+            )
+            cancellations.append((row["booking_id"], now, reason, 100 if paid else 0, row["refund"], message))
         cursor.executemany(
             """
-            INSERT INTO booking_cancellation (booking_id, cancelled_at, reason, refund_percent, refund_amount)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO booking_cancellation
+                (booking_id, cancelled_at, reason, refund_percent, refund_amount, notification_body)
+            VALUES (%s, %s, %s, %s, %s, %s)
             """,
-            [(row["booking_id"], now, reason, 100 if row["payment_status"] == "paid" else 0, row["refund"]) for row in rows],
+            cancellations,
         )
         # An outage cancels the cycle, so restore every redeemed point.
         # The booked-status filter makes this idempotent on retries.
@@ -86,8 +99,14 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, win
             "DELETE FROM booking_hold WHERE machine_id = %s AND expires_at > %s AND start_at < %s AND end_at > %s",
             (machine_id, now, window[1], window[0]),
         )
+    released_holds = cursor.rowcount
+    if __package__:
+        from .waitlist import release_machine_offers
+    else:
+        from waitlist import release_machine_offers
+    release_machine_offers(cursor, machine_id, window)
     return {
         "cancelled_count": len(rows),
         "refund_total": format(sum((row["refund"] for row in rows), Decimal("0.00")), ".2f"),
-        "released_holds": cursor.rowcount,
+        "released_holds": released_holds,
     }

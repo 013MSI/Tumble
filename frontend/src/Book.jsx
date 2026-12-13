@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getSlotAvailability } from './api'
+import { CartIcon } from './CartFlight'
+import ManagerIcon from './ManagerIcon'
 import { bookingDates, bookingStartAt, hoursLabel, machineStarts } from './bookingTimes'
 import { buildingFormat, dateLabelInstant } from './buildingTime'
 import { cartLimit, cycleTime, dryerStarts, localDate, machineLabel, money, overlapsCart, useCart } from './cart'
 import { checkoutStorageKey, readCheckout } from './checkoutSession'
-import { ResidentHeader, ResidentNav } from './ResidentLayout'
+import { ResidentHeader, ResidentHeading, ResidentNav } from './ResidentLayout'
 import CurrentBookings from './CurrentBookings'
 import Waitlist from './Waitlist'
 import MachineIcon from './MachineIcon'
@@ -19,15 +21,15 @@ function MachinePicker({ catalog, missing }) {
   const cart = useCart()
   const remaining = catalog?.remaining_capacity
   const full = remaining === 0 || cart.items.length >= cartLimit
-  const machines = (catalog?.machines ?? []).filter((machine) =>
-    canChooseMachine(machine) && machine.open_slot_count > 0
-  )
+  // Even machines with no openings in the catalog's three-day window have
+  // a calendar where residents can join a day's waitlist or book a later date.
+  const machines = (catalog?.machines ?? []).filter(canChooseMachine)
   return (
     <>
-      <section className="signup-intro">
+      <ResidentHeading>
         <h1>Book a machine</h1>
         {remaining != null && <p>{remaining} {remaining === 1 ? 'booking' : 'bookings'} left</p>}
-      </section>
+      </ResidentHeading>
       <CurrentBookings />
       <Waitlist />
       {missing && <p className="book-picker-notice" role="alert">This machine is unavailable.</p>}
@@ -50,6 +52,7 @@ function MachinePicker({ catalog, missing }) {
             <div className="book-picker-list">
               {group.map((item) => (
                 <a href={'/book?machine=' + item.machine_id} className="book-picker-item" key={item.machine_id}>
+                  <MachineIcon type={item.type} />
                   <span className="book-picker-name">{machineLabel(item)}</span>
                   <span className="book-picker-meta">{money.format(item.cost)} · {item.duration_min} min</span>
                   <span className="book-picker-arrow" aria-hidden="true">→</span>
@@ -60,7 +63,7 @@ function MachinePicker({ catalog, missing }) {
         )
       })}
       {!cart.items.length && !machines.length && (
-        <p className="book-picker-empty">No machines have open booking times. <a href="/machines">See all machines</a></p>
+        <p className="book-picker-empty">No machines are available. <a href="/machines">See all machines</a></p>
       )}
     </>
   )
@@ -208,9 +211,12 @@ function ChooseTime({ machine, remaining, retry }) {
   const inCart = (start) => overlapsCart(items, machineId, start, endOf(start).getTime(), existing)
   const openAt = (start) => known.get(start) === true && !inCart(start)
   const dayStarts = starts.filter((start) => localDate(start) === day)
+  const noOpenTimes = ready && !dayStarts.some(openAt)
   // At the limit, times can still be picked to look at; only adding is blocked.
-  const chosen = picked.filter(openAt).sort()
+  // Keep the selected times in place as their new holds appear in the cart.
+  const chosen = saving ? picked : picked.filter(openAt).sort()
   const canAdd = chosen.length > 0 && !blocked
+  const addedToCart = saving && cart.arriving
   // Two picked times on one machine can't overlap (a dryer handoff can start mid-hour).
   const clashes = (start) => chosen.some((other) => other !== start &&
     Date.parse(other) < endOf(start).getTime() && Date.parse(start) < endOf(other).getTime())
@@ -231,8 +237,10 @@ function ChooseTime({ machine, remaining, retry }) {
     setError('')
   }
 
-  async function add() {
+  async function add(event) {
     if (!canAdd || saving) return
+    const button = event.currentTarget
+    setPicked(chosen)
     setSaving(true)
     setError('')
     const added = chosen.map((start) => ({
@@ -244,7 +252,8 @@ function ChooseTime({ machine, remaining, retry }) {
     }))
     try {
       await cart.replace([...others, ...added])
-      window.location.assign('/cart')
+      if (existing) window.location.assign('/cart')
+      else cart.openAfterAdd(button, added)
     } catch (failure) {
       setError(failure.message)
       setSaving(false)
@@ -257,15 +266,15 @@ function ChooseTime({ machine, remaining, retry }) {
   else if (cart.expired && !existing) notice = 'Your hold expired. Review your cart to hold the times again.'
   else if (current?.error) notice = current.error
   else if (!ready) notice = 'Checking start times…'
-  else if (!dayStarts.some(openAt)) notice = 'No open times on this date.'
+  else if (noOpenTimes) notice = 'No open times on this date.'
   else if (picked.length && !chosen.length) notice = 'That time is unavailable. Choose another time.'
   else if (!existing && room > 1) notice = `Pick up to ${room} times, on any days.`
 
   return (
     <>
-      <section className="signup-intro">
+      <ResidentHeading>
         <h1>{existing ? 'Edit your time' : 'Choose times'}</h1>
-      </section>
+      </ResidentHeading>
       <section className="booking-summary">
         <MachineIcon type={machine.type} />
         <div>
@@ -284,7 +293,7 @@ function ChooseTime({ machine, remaining, retry }) {
               const instant = dateLabelInstant(date)
               return (
                 <button key={date} className={date === day ? 'selected' : ''}
-                  disabled={saving || soldOut} aria-pressed={date === day}
+                  disabled={saving} aria-pressed={date === day}
                   aria-label={pickLabel.format(instant) + (count ? `, ${count} picked` : '') + (soldOut ? ', sold out' : '')}
                   onClick={() => chooseDay(date)}>
                   <span className="booking-week-day">{weekdayLabel.format(instant)}</span>
@@ -304,6 +313,7 @@ function ChooseTime({ machine, remaining, retry }) {
           <CalendarDialog dates={dates} day={day} marked={pickedOn}
             onPick={chooseDay} onClose={() => setCalendarOpen(false)} />
         )}
+        {noOpenTimes && <Waitlist key={day} machineId={machineId} date={day} />}
       </section>
       <section className="booking-times">
         <h2>Start time · {pickLabel.format(dateLabelInstant(day))}</h2>
@@ -362,8 +372,10 @@ function ChooseTime({ machine, remaining, retry }) {
           </p>
         </section>
         {error && <p className="payment-notice" role="alert">{error}</p>}
-        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}>
-          {saving ? 'Saving…' : full ? 'Booking limit reached' : action}
+        <button className="booking-continue" disabled={!canAdd || saving} onClick={add}
+          data-added={addedToCart || undefined}>
+          {addedToCart ? <ManagerIcon name="check" /> : !existing && !full && <CartIcon />}
+          {addedToCart ? 'Added to cart' : saving ? 'Saving…' : full ? 'Booking limit reached' : action}
         </button>
         <a className="cart-browse" href={items.length ? '/cart' : '/machines'}>
           {items.length ? 'View cart' : 'Back to machines'}

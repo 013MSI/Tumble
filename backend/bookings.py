@@ -56,6 +56,9 @@ def booking_error(error):
 @checkout.errorhandler(MySQLError)
 @bookings.errorhandler(MySQLError)
 def booking_database_error(error):
+    if error.errno in (1205, 1213):  # Lock wait timeout or deadlock. The transaction was rolled back.
+        return {"error": "The booking changed during your request. Refresh and try again.",
+                "code": "booking_conflict"}, 409
     current_app.logger.error("Booking database operation failed", exc_info=error)
     return {"error": "Booking database operation failed"}, 500
 
@@ -337,12 +340,14 @@ def remaining_capacity(cursor, tenant_id, capacity, now, *, exclude_cart=None):
         """
         SELECT
             (SELECT COUNT(*) FROM booking
-             WHERE tenant_id = %s AND status = 'booked' AND end_at > %s)
+             WHERE tenant_id = %s AND status = 'booked' AND end_at > %s
+               AND (checked_in_at IS NOT NULL OR start_at >= %s)
+               AND (cycle_ends_at IS NULL OR cycle_ends_at > %s))
           + (SELECT COUNT(*) FROM booking_hold
              WHERE tenant_id = %s AND expires_at > %s AND (%s IS NULL OR cart_id <> %s))
           AS active_bookings
         """,
-        (tenant_id, now, tenant_id, now, exclude_cart, exclude_cart),
+        (tenant_id, now, now - CHECK_IN_WINDOW, now, tenant_id, now, exclude_cart, exclude_cart),
     )
     return max(0, min(capacity, MAX_MACHINES) - cursor.fetchone()["active_bookings"])
 
@@ -378,6 +383,46 @@ def check_machine_slot(cursor, machine_id, start_at, end_at, now):
         raise BookingError("Machine is already booked during this time", 409)
 
 
+def update_lines(cursor, machines, *, competing=False):
+    # Call while holding the same machine locks used by checkout. This also
+    # gives the next waiter priority if the previous offer has just expired.
+    if __package__:
+        from .waitlist import advance_machine
+    else:
+        from waitlist import advance_machine
+    for machine_id, machine in machines.items():
+        advance_machine(cursor, machine_id, machine, database_now(cursor), competing=competing)
+
+
+def hand_off_expired_offers(tenant_id, items):
+    # A subsequent competing checkout can fail. Commit a due handoff separately
+    # so that rollback cannot undo the next resident's hold and notification.
+    ids = sorted({item["machine_id"] for item in items})
+    if not ids:
+        return
+    placeholders = ", ".join(["%s"] * len(ids))
+    with booking_transaction() as cursor:
+        cursor.execute(
+            f"""SELECT DISTINCT e.machine_id FROM waitlist_entry e
+                JOIN tenant t ON t.building_id = e.building_id AND t.tenant_id = %s
+                JOIN waitlist_offer o USING (waitlist_id)
+                WHERE e.machine_id IN ({placeholders}) AND o.status = 'active'
+                  AND o.expires_at <= UTC_TIMESTAMP(6)""",
+            (tenant_id, *ids),
+        )
+        expired = cursor.fetchall()
+        if expired:
+            update_lines(cursor, lock_machines(cursor, expired))
+
+
+def cart_offer(cursor, tenant_id, cart_id):
+    cursor.execute(
+        "SELECT * FROM waitlist_offer WHERE tenant_id = %s AND cart_id = %s",
+        (tenant_id, cart_id),
+    )
+    return cursor.fetchone()
+
+
 def reservation_intervals(machine_ids, machines, start_at):
     for machine_id in machine_ids:
         end_at = booking_end_at(start_at, machines[machine_id])
@@ -392,6 +437,7 @@ def create_booking():
     start_at = parse_start_at(data.get("start_at"))
     tenant_id = g.booking_tenant_id
 
+    hand_off_expired_offers(tenant_id, [{"machine_id": machine_id}])
     with booking_transaction() as cursor:
         # Every booking write takes the tenant lock before the machine lock.
         tenant = get_booking_tenant(cursor, tenant_id, lock=True)
@@ -405,6 +451,7 @@ def create_booking():
         end_at = booking_end_at(start_at, machine)
         check_machine_hours(machine, machine_id, start_at, end_at)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=[machine_id])
+        update_lines(cursor, {machine_id: machine}, competing=True)
         check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, 1)
         check_machine_slot(cursor, machine_id, start_at, end_at, now)
 
@@ -697,10 +744,14 @@ def resident_cart(cart_id, machine_id=None):
     data = booking_input() if has_body else {}
     items = parse_cart_items(data.get("items")) if request.method == "PUT" else []
 
+    if items:
+        hand_off_expired_offers(tenant_id, items)
     with booking_transaction() as cursor:
         tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
         now = database_now(cursor)
         if request.method in ("PUT", "DELETE"):
+            if cart_offer(cursor, tenant_id, cart_id):
+                raise BookingError("Use the waitlist to manage this offer.", 409, code="offer_cart")
             previous = read_holds(cursor, tenant_id, cart_id, now)
             machines = lock_machines(cursor, previous + items)
             # While waiting for the machines, a hold can expire or a manager
@@ -711,6 +762,7 @@ def resident_cart(cart_id, machine_id=None):
                 deadline = cart_deadline(previous, data.get("expires_at"), now)
             check_cart_snapshot(previous, data.get("expected_items"))
         if request.method == "PUT":
+            update_lines(cursor, machines, competing=True)
             reservations = validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
             replace_holds(cursor, tenant_id, cart_id, reservations, now, deadline)
         else:
@@ -757,6 +809,8 @@ def create_checkout():
     if type(requested_points) is not int or not 0 <= requested_points <= 1_000_000:
         raise BookingError("points_to_redeem must be a nonnegative integer", 400)
 
+    if not cart_id:
+        hand_off_expired_offers(tenant_id, items)
     with booking_transaction() as cursor:
         # Retry before looking for holds: a successful payment already consumed them.
         tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
@@ -765,7 +819,12 @@ def create_checkout():
             return replay_checkout(checkout_id, existing, items, expected_total, requested_points), 200
 
         machines = lock_machines(cursor, items)
+        offer = cart_offer(cursor, tenant_id, cart_id) if cart_id else None
+        if not cart_id:
+            update_lines(cursor, machines, competing=True)
         now = database_now(cursor)
+        if offer and (offer["status"] != "active" or offer["expires_at"] <= now or offer["start_at"] <= now):
+            raise BookingError("This waitlist offer has ended.", 409, code="offer_expired")
         if cart_id:
             holds = read_holds(cursor, tenant_id, cart_id, now)
             if not holds:
@@ -807,7 +866,15 @@ def create_checkout():
             record_paid_booking(cursor, tenant_id, checkout_id, reservation, now, redemption)
             for reservation, redemption in zip(reservations, distribution)
         ]
-        if cart_id:
+        if offer:
+            if __package__:
+                from .waitlist import finish_offer
+            else:
+                from waitlist import finish_offer
+            if offer["expires_at"] <= database_now(cursor):
+                raise BookingError("This waitlist offer has ended.", 409, code="offer_expired")
+            finish_offer(cursor, offer, "claimed")
+        elif cart_id:
             remove_holds(cursor, tenant_id, cart_id)
     return checkout_receipt(checkout_id, paid), 201
 
@@ -828,7 +895,7 @@ def cancel_booking(booking_id):
         if reservation is None:
             raise BookingError("Booking not found", 404)
 
-        get_booking_machine(cursor, reservation["machine_id"], lock=True)
+        machine = get_booking_machine(cursor, reservation["machine_id"], lock=True)
         cursor.execute(
             """
             SELECT booking_id, machine_id, start_at, end_at, status FROM booking
@@ -856,6 +923,7 @@ def cancel_booking(booking_id):
 
         cursor.execute("UPDATE booking SET status = 'cancelled' WHERE booking_id = %s", (booking_id,))
         booking["status"] = "cancelled"
+        update_lines(cursor, {reservation["machine_id"]: machine})
 
     return booking_response(booking)
 
@@ -1188,10 +1256,7 @@ def cancel_resident_booking(booking_id):
             params,
         )
 
-        for reservation in cursor.fetchall():
-            get_booking_machine(
-                cursor, reservation["machine_id"], lock=True
-            )
+        machines = lock_machines(cursor, cursor.fetchall())
 
         reservation_query = (
             BOOKING_HISTORY_QUERY
@@ -1324,6 +1389,7 @@ def cancel_resident_booking(booking_id):
                 )
 
         # Report the machines this request covered, now cancelled.
+        update_lines(cursor, machines)
         covered = {row["booking_id"] for row in rows}
         cursor.execute(reservation_query, params)
         updated = [

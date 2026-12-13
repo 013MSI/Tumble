@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { getManagerReport } from './api'
+import AnnouncementDialog from './AnnouncementDialog'
 import roomArt from './assets/manager-room.png'
 import { money } from './cart'
 import DailyShareChart from './DailyShareChart'
@@ -143,9 +144,18 @@ function InUse({ machines }) {
 }
 
 export default function Overview() {
+  const { user } = useUser()
+  const announcement = useRef(null)
   const { machines, error, refresh } = useManagerMachines()
   return (
-    <ManagerLayout section="Overview">
+    <ManagerLayout section="Overview" actions={
+      <button type="button" className="manager-secondary-button announce-button" aria-haspopup="dialog"
+        onClick={() => announcement.current.open()}>
+        <ManagerIcon name="megaphone" size={19} /> Announce
+      </button>
+    }>
+      <AnnouncementDialog key={user.building_id} ref={announcement}
+        buildingId={user.building_id} building={user.building_name} />
       {error && <LoadError error={error} refresh={refresh} />}
       {machines && <RoomBanner machines={machines} />}
       <div className="overview-grid">

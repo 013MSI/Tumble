@@ -1,161 +1,167 @@
-import { useEffect, useState } from 'react'
-import { claimWaitlistOffer, getWaitlist, joinWaitlist, leaveWaitlist } from './residentExtras'
-import { notifyBookingUpdate } from './bookingUpdates'
-import './residentExtras.css'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getWaitlist, joinWaitlist, leaveWaitlist, skipWaitlistOffer } from './residentExtras'
+import { subscribeToBookingUpdates } from './bookingUpdates'
+import { formatDuration } from './bookingPhase'
+import { buildingFormat, dateLabelInstant } from './buildingTime'
+import { cycleTime, machineLabel, money } from './cart'
+import { offerTimeLeft, waitingStatus, waitlistView } from './waitlistState'
+import ManagerIcon from './ManagerIcon'
+import './Waitlist.css'
 
-// Resident waitlist panel (#64). Join a washer/dryer line when machines are full; when a
-// cancellation frees a slot, the front of the line is offered it with a 10-minute countdown.
-const POLL_MS = 10000
-const TYPES = [['washer', 'Washers'], ['dryer', 'Dryers']]
+const dayLabel = buildingFormat({ weekday: 'long', month: 'short', day: 'numeric' })
 
-function countdown(ms) {
-  const seconds = Math.max(0, Math.ceil(ms / 1000))
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-export default function Waitlist() {
-  const [entries, setEntries] = useState([])
-  const [busy, setBusy] = useState('')
-  const [error, setError] = useState('')
-  const [now, setNow] = useState(() => Date.now())
-
-  function applyWaitlist(data) {
-    setEntries(data.entries)
-    setError('')
-  }
-
-  function waitlistError(failure) {
-    setError(failure.message || 'Could not load the waitlist.')
-  }
-
-  // Used after the resident acts, so the panel shows the result before the buttons re-enable.
-  async function load() {
-    try {
-      applyWaitlist(await getWaitlist())
-    } catch (failure) {
-      waitlistError(failure)
-    }
-  }
+function WaitlistEntry({ entry, data, busy, run }) {
+  const { waitlist_id: id, offer } = entry
+  const [now, setNow] = useState(Date.now)
+  const remaining = offer && offerTimeLeft(offer, data.server_time, data.receivedAt, Math.max(now, data.receivedAt))
+  const live = remaining > 0 && Boolean(offer.offer_id)
 
   useEffect(() => {
-    let active = true
-    async function refresh() {
-      try {
-        const data = await getWaitlist()
-        if (active) applyWaitlist(data)
-      } catch (failure) {
-        if (active) waitlistError(failure)
-      }
-    }
-    void refresh()
-    const timer = setInterval(refresh, POLL_MS)
-    return () => {
-      active = false
-      clearInterval(timer)
-    }
-  }, [])
-
-  // Tick every second so the claim countdown moves without a refresh.
-  useEffect(() => {
+    if (!live) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [live])
 
-  const byType = Object.fromEntries(entries.map((entry) => [entry.machine_type, entry]))
+  // Older queues were building-wide and have no machine number or date.
+  const name = entry.machine_id ? machineLabel(entry) : entry.machine_type === 'dryer' ? 'Dryers' : 'Washers'
+  const label = entry.date ? name + ' · ' + dayLabel.format(dateLabelInstant(entry.date)) : name
 
-  async function run(label, action) {
-    setBusy(label)
-    setError('')
+  return (
+    <div className={live ? 'waitlist-row waitlist-highlight' : 'waitlist-row'}>
+      <div className="waitlist-copy">
+        {live && <p className="waitlist-open">A spot opened up!</p>}
+        <strong>{label}</strong>
+        {live ? (
+          <p>
+            {cycleTime.formatRange(new Date(offer.start_at), new Date(offer.end_at))} · {money.format(offer.amount)}
+            {' · '}<span role="timer">{formatDuration(remaining)} left</span>
+          </p>
+        ) : (
+          <p role="status">{waitingStatus(entry)}</p>
+        )}
+      </div>
+      <div className="waitlist-actions">
+        {live ? (
+          <>
+            <button type="button" className="waitlist-link" disabled={busy}
+              aria-label={'Skip this time and stay on the waitlist for ' + label}
+              onClick={() => run(() => skipWaitlistOffer(id, offer.offer_id))}>
+              Skip
+            </button>
+            <a className="create-button" aria-disabled={busy}
+              href={busy ? undefined : '/pay?offer=' + encodeURIComponent(offer.offer_id)}>
+              Review &amp; pay
+            </a>
+          </>
+        ) : (
+          <button type="button" className="waitlist-link" disabled={busy}
+            aria-label={'Leave waitlist for ' + label} onClick={() => run(() => leaveWaitlist(id))}>
+            Leave
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// The picker shows active entries. Inside the calendar, scope both the
+// invitation and the resident's existing position to the selected day.
+export default function Waitlist({ machineId, date }) {
+  const [data, setData] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [linked, setLinked] = useState(() => !machineId && window.location.hash === '#waitlist')
+  const section = useRef(null)
+  const latest = useRef(0)
+
+  const load = useCallback(() => {
+    const request = ++latest.current
+    return getWaitlist(machineId, date).then((result) => {
+      if (request !== latest.current) return
+      setData({ ...result, receivedAt: Date.now() })
+      setLoadError('')
+    }).catch((failure) => {
+      if (request !== latest.current) return
+      if (failure.status === 401 || failure.status === 403) setData(null)
+      setLoadError(failure.message || 'Could not load the waitlist.')
+    })
+  }, [machineId, date])
+
+  useEffect(() => {
+    void load()
+    return subscribeToBookingUpdates(load)
+  }, [load])
+
+  // The bell may link here before the picker or the entries finish loading.
+  useEffect(() => {
+    if (machineId) return
+    const changed = () => setLinked(window.location.hash === '#waitlist')
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  }, [machineId])
+
+  const loaded = Boolean(data || loadError)
+  useEffect(() => {
+    if (linked && loaded) {
+      section.current?.focus({ preventScroll: true })
+      section.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [linked, loaded])
+
+  async function run(action) {
+    setBusy(true)
+    setActionError('')
     try {
       await action()
-      await load()
     } catch (failure) {
-      setError(failure.message || 'Something went wrong.')
+      setActionError(failure.message || 'Could not update the waitlist.')
     } finally {
-      setBusy('')
+      await load()
+      setBusy(false)
     }
   }
 
-  async function claim(id) {
-    setBusy(`claim-${id}`)
-    setError('')
-    try {
-      await claimWaitlistOffer(id)
-      notifyBookingUpdate() // refresh Current bookings so the new reservation shows up
-      await load()
-    } catch (failure) {
-      setError(failure.message || 'Could not claim the slot.')
-      await load()
-    } finally {
-      setBusy('')
-    }
+  const { entries, canJoin } = waitlistView(data, machineId, date)
+  const error = actionError || loadError
+  if (!loaded) return null
+  if (!entries.length && !canJoin && !error) {
+    return linked ? (
+      <p id="waitlist" ref={section} className="booking-slot-status" role="status" tabIndex={-1}>
+        You have no active waitlist entries.
+      </p>
+    ) : null
   }
 
   return (
-    <section className="waitlist" aria-labelledby="waitlist-title">
-      <h2 id="waitlist-title">Waitlist</h2>
-      <p className="waitlist-intro">
-        Join a line when every machine is booked. If someone cancels, the next person in line gets
-        10 minutes to claim the freed slot.
-      </p>
-      {error && <p className="waitlist-error" role="alert">{error}</p>}
-      <div className="waitlist-lines">
-        {TYPES.map(([type, label]) => {
-          const entry = byType[type]
-          const offer = entry?.offer
-          const joinKey = `join-${type}`
-          return (
-            <div className="waitlist-line" key={type}>
-              <div className="waitlist-line-head">
-                <strong>{label}</strong>
-                {!entry && (
-                  <button
-                    type="button"
-                    className="waitlist-join"
-                    disabled={busy === joinKey}
-                    onClick={() => run(joinKey, () => joinWaitlist(type))}
-                  >
-                    {busy === joinKey ? 'Joining…' : 'Join waitlist'}
-                  </button>
-                )}
-              </div>
-
-              {entry && !offer && (
-                <div className="waitlist-status">
-                  <span>
-                    In line · {entry.position === 0 ? 'you’re next' : `${entry.position} ahead of you`}
-                  </span>
-                  <button
-                    type="button"
-                    className="waitlist-leave"
-                    disabled={busy === `leave-${entry.waitlist_id}`}
-                    onClick={() => run(`leave-${entry.waitlist_id}`, () => leaveWaitlist(entry.waitlist_id))}
-                  >
-                    Leave
-                  </button>
-                </div>
-              )}
-
-              {entry && offer && (
-                <div className="waitlist-offer" role="status">
-                  <span>
-                    A machine opened up! Claim within{' '}
-                    <strong>{countdown(Date.parse(offer.expires_at) - now)}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="waitlist-claim"
-                    disabled={busy === `claim-${entry.waitlist_id}`}
-                    onClick={() => claim(entry.waitlist_id)}
-                  >
-                    {busy === `claim-${entry.waitlist_id}` ? 'Claiming…' : 'Claim slot'}
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+    <section className="booking-waitlist" aria-label="Waitlist"
+      id={machineId ? undefined : 'waitlist'} tabIndex={-1} ref={section}>
+      {!machineId && entries.length > 0 && <h2>Waitlist</h2>}
+      {error && (
+        <div className="current-bookings-message" role="alert">
+          {error}
+          <button type="button" className="waitlist-link" onClick={() => {
+            setActionError('')
+            void load()
+          }}>{actionError ? 'Dismiss' : 'Retry'}</button>
+        </div>
+      )}
+      {canJoin && !loadError && (
+        <div className="waitlist-row waitlist-highlight">
+          <div className="waitlist-copy">
+            <strong>Fully booked for {dayLabel.format(dateLabelInstant(date))}</strong>
+            <p>Get notified if a time opens up.</p>
+          </div>
+          <button type="button" className="create-button" disabled={busy}
+            onClick={() => run(() => joinWaitlist(machineId, date))}>
+            <ManagerIcon name="clock" size={17} />
+            {busy ? 'Joining…' : 'Join waitlist'}
+          </button>
+        </div>
+      )}
+      {entries.map((entry) => (
+        <WaitlistEntry key={entry.waitlist_id} entry={entry} data={data} busy={busy} run={run} />
+      ))}
     </section>
   )
 }

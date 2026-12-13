@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { byDay, cartDate, cartLimit, cycleTime, editUrl, machineLabel, money, slotKey, useCart } from './cart'
-import { ResidentHeader, ResidentNav } from './ResidentLayout'
+import { ResidentHeader, ResidentHeading, ResidentNav } from './ResidentLayout'
 import MachineIcon from './MachineIcon'
+import LaundryBasket from './LaundryBasket'
 
 // The same machine can be listed more than once, so buttons name the time too.
 function lineLabel(item) {
@@ -31,7 +32,8 @@ function Cart() {
   return (
     <main className="signup-page payment-page cart-page">
       <ResidentHeader />
-      <section className="signup-intro">
+      <ResidentHeading>
+        <LaundryBasket />
         <h1>Your cart</h1>
         {cart.notice && <p className="manager-form-message" role="status">{cart.notice}</p>}
         {cart.error && (
@@ -47,7 +49,7 @@ function Cart() {
                 : 'Pay before the timer runs out to keep these times.'}
           </p>
         )}
-      </section>
+      </ResidentHeading>
 
       {!items.length && !cart.loading && !cart.error && (
         <section className="book-picker-empty">
