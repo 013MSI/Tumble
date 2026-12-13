@@ -10,7 +10,7 @@ export function ResidentHeader() {
   return (
     <header className="signup-header resident-header">
       <div className="brand">
-        <img src="/favicon.svg" width="34" height="34" alt="" />
+        <img src="/tumble-logo.png" width="34" height="34" alt="" />
         Tumble
       </div>
       <div className="resident-actions">
@@ -23,7 +23,8 @@ export function ResidentHeader() {
           </svg>
           <span>Cart ({items.length})</span>
           {items.length > 0 && !pending && (
-            <span className="cart-clock" role="timer" aria-label="Time left to pay">
+            <span className="cart-clock" role="timer" data-expired={expired || undefined}
+              aria-label={expired ? 'Cart hold expired' : 'Time left to pay'}>
               {expired ? 'Expired' : countdown}
             </span>
           )}

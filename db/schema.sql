@@ -72,7 +72,7 @@ CREATE TABLE booking_hold (
   start_at   DATETIME NOT NULL,
   end_at     DATETIME NOT NULL,
   expires_at DATETIME(6) NOT NULL,
-  PRIMARY KEY (tenant_id, cart_id, machine_id),
+  PRIMARY KEY (tenant_id, cart_id, machine_id, start_at),
   CONSTRAINT fk_hold_tenant FOREIGN KEY (tenant_id)
     REFERENCES tenant(tenant_id) ON DELETE CASCADE,
   CONSTRAINT fk_hold_machine FOREIGN KEY (machine_id)
@@ -103,7 +103,7 @@ CREATE TABLE booking (
       (checked_in_at IS NULL AND cycle_ends_at IS NULL)
       OR (checked_in_at IS NOT NULL AND cycle_ends_at IS NOT NULL AND cycle_ends_at > checked_in_at)
   ),
-  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id),
+  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id, start_at),
   INDEX idx_booking_machine_start (machine_id, start_at),
   INDEX idx_booking_tenant_status (tenant_id, status)
 );
@@ -116,6 +116,7 @@ CREATE TABLE payment (
   booking_id      INT NOT NULL,
   amount          DECIMAL(6,2) NOT NULL,
   dev_revenue     DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  points_redeemed INT NOT NULL DEFAULT 0,
   payment_status  VARCHAR(16) NOT NULL DEFAULT 'pending',
   paid_at         DATETIME NULL,
   CONSTRAINT uk_payment_booking UNIQUE (booking_id),
@@ -123,7 +124,10 @@ CREATE TABLE payment (
     REFERENCES booking(booking_id) ON DELETE CASCADE,
   CONSTRAINT chk_payment_amount CHECK (amount >= 0),
   CONSTRAINT chk_payment_dev_revenue CHECK (dev_revenue >= 0 AND dev_revenue <= amount),
-  CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded'))
+  CONSTRAINT chk_payment_status CHECK (payment_status IN ('pending', 'paid', 'refunded')),
+  CONSTRAINT chk_payment_points_redeemed CHECK (
+    points_redeemed >= 0 AND points_redeemed <= amount * 100
+  )
 );
 
 -- Track booking cancellations and simulated refunds.
@@ -146,6 +150,27 @@ CREATE TABLE booking_cancellation (
 
   CONSTRAINT chk_cancellation_amount
     CHECK (refund_amount >= 0)
+);
+
+-- Signed, append-only point transactions. Earn/spend/restore are unique per booking.
+CREATE TABLE tenant_points_ledger (
+  entry_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id INT NOT NULL,
+  booking_id INT NOT NULL,
+  event VARCHAR(16) NOT NULL,
+  points_delta INT NOT NULL,
+  created_at DATETIME NOT NULL,
+  CONSTRAINT fk_points_tenant FOREIGN KEY (tenant_id)
+    REFERENCES tenant(tenant_id) ON DELETE CASCADE,
+  CONSTRAINT fk_points_booking FOREIGN KEY (booking_id)
+    REFERENCES booking(booking_id) ON DELETE CASCADE,
+  CONSTRAINT uk_points_booking_event UNIQUE (booking_id, event),
+  INDEX idx_points_tenant_activity (tenant_id, created_at),
+  CONSTRAINT chk_points_event CHECK (event IN ('earned', 'redeemed', 'returned')),
+  CONSTRAINT chk_points_direction CHECK (
+    (event IN ('earned', 'returned') AND points_delta > 0)
+    OR (event = 'redeemed' AND points_delta < 0)
+  )
 );
 
 -- Resident notifications (issue #65).

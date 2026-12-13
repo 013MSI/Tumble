@@ -1,7 +1,12 @@
 import { useState } from 'react'
-import { cartDate, cartLimit, cycleTime, machineLabel, money, useCart } from './cart'
+import { byDay, cartDate, cartLimit, cycleTime, editUrl, machineLabel, money, slotKey, useCart } from './cart'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
 import MachineIcon from './MachineIcon'
+
+// The same machine can be listed more than once, so buttons name the time too.
+function lineLabel(item) {
+  return machineLabel(item) + ' at ' + cycleTime.format(new Date(item.start_at))
+}
 
 function Cart() {
   const cart = useCart()
@@ -54,28 +59,32 @@ function Cart() {
       {items.length > 0 && (
         <>
           <section className="payment-summary" aria-label="Cart items">
-            <h2 className="cart-day">{cartDate.format(new Date(items[0].start_at))}</h2>
-            {items.map((item) => (
-              <article className="cart-item" key={item.machine_id}>
-                <MachineIcon type={item.machine_type} />
-                <div className="cart-item-details">
-                  <h3>{machineLabel(item)}</h3>
-                  <span>{cycleTime.formatRange(new Date(item.start_at), new Date(item.end_at))}</span>
-                </div>
-                <strong>{money.format(item.amount)}</strong>
-                {!pending && (
-                  <div className="cart-item-actions">
-                    <button disabled={blocked} aria-label={'Edit ' + machineLabel(item)}
-                      onClick={() => window.location.assign('/book?machine=' + item.machine_id)}>
-                      Edit
-                    </button>
-                    <button disabled={blocked} aria-label={'Remove ' + machineLabel(item)}
-                      onClick={() => change(() => cart.remove(item.machine_id))}>
-                      Remove
-                    </button>
-                  </div>
-                )}
-              </article>
+            {byDay(items).map(([date, lines]) => (
+              <div className="cart-day-group" key={date}>
+                <h2 className="cart-day">{cartDate.format(new Date(lines[0].start_at))}</h2>
+                {lines.map((item) => (
+                  <article className="cart-item" key={slotKey(item)}>
+                    <MachineIcon type={item.machine_type} />
+                    <div className="cart-item-details">
+                      <h3>{machineLabel(item)}</h3>
+                      <span>{cycleTime.formatRange(new Date(item.start_at), new Date(item.end_at))}</span>
+                    </div>
+                    <strong>{money.format(item.amount)}</strong>
+                    {!pending && (
+                      <div className="cart-item-actions">
+                        <button disabled={blocked} aria-label={'Edit ' + lineLabel(item)}
+                          onClick={() => window.location.assign(editUrl(item))}>
+                          Edit
+                        </button>
+                        <button disabled={blocked} aria-label={'Remove ' + lineLabel(item)}
+                          onClick={() => change(() => cart.remove(item))}>
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
             ))}
           </section>
           <div className="checkout-aside">

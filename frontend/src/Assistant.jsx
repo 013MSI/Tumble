@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { askAssistant } from './api'
 import {
   assistantCartId, assistantExamples, confirmProblem, loadConversation, proposalItem, proposalTimes,
   saveConversation,
 } from './assistantChat'
 import AssistantMascot from './AssistantMascot'
+import { startWasherIntro, washerIntroReason } from './washerIntro'
 import { machineLabel, money, useCart } from './cart'
 import MachineIcon from './MachineIcon'
 import { useUser } from './UserContext'
@@ -51,12 +52,15 @@ function Message({ message, onConfirm, confirming }) {
 
 // A floating helper on every resident page: a mascot button in the corner opens a
 // chat that proposes open times. Confirm only adds a time to the cart.
-export default function AssistantWidget() {
+export default function AssistantWidget({ introTitle }) {
   const { user } = useUser()
   const cart = useCart()
   const storageKey = 'tumble-assistant:' + user.id
   const [saved] = useState(() => loadConversation(window.sessionStorage, storageKey))
-  const [open, setOpen] = useState(saved.open)
+  const [intro] = useState(() => introTitle && washerIntroReason(user.id))
+  // Keep the conversation on login, but greet the resident with the panel closed.
+  const restoreOpen = saved.open && intro !== 'login'
+  const [open, setOpen] = useState(restoreOpen)
   const [messages, setMessages] = useState(saved.messages)
   const [previousIntent, setPreviousIntent] = useState(saved.previousIntent)
   const [draft, setDraft] = useState('')
@@ -64,6 +68,7 @@ export default function AssistantWidget() {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
   const [hintSeen, setHintSeen] = useState(() => {
+    if (intro && !restoreOpen) return false
     try {
       return window.localStorage.getItem('tumble-assistant-hint') === 'seen'
     } catch {
@@ -73,6 +78,12 @@ export default function AssistantWidget() {
   const logEnd = useRef(null)
   const input = useRef(null)
   const launcher = useRef(null)
+
+  useLayoutEffect(() => {
+    if (intro && introTitle?.current && !restoreOpen) {
+      return startWasherIntro(introTitle.current, launcher.current)
+    }
+  }, [intro, introTitle, restoreOpen])
 
   useEffect(() => {
     saveConversation(window.sessionStorage, storageKey, { open, messages, previousIntent })

@@ -56,7 +56,10 @@ function Signup({ onNavigate }) {
     <main className="signup-page auth-page">
       <div className="auth-brand">
         <section className="signup-intro">
-          <h1 className="auth-wordmark">Tumble</h1>
+          <div className="auth-lockup">
+            <img src="/tumble-logo.png" className="auth-symbol" width="100" height="100" alt="" />
+            <h1 className="auth-wordmark">Tumble</h1>
+          </div>
           <p key={role}>
             {isManager
               ? 'Register your building and start managing its laundry room.'

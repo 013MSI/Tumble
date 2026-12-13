@@ -150,7 +150,7 @@ def candidate_starts(days, earliest, latest, now):
     return starts
 
 
-def building_machines(cursor, building_id, machine_type, excluded_ids):
+def building_machines(cursor, building_id, machine_type):
     cursor.execute(
         """
         SELECT machine_id, type, cost, duration_min, status, open_hour, close_hour
@@ -161,7 +161,6 @@ def building_machines(cursor, building_id, machine_type, excluded_ids):
     return [
         machine for machine in cursor.fetchall()
         if not machine_out_of_service(machine)
-        and machine["machine_id"] not in excluded_ids
         and machine_type in (None, machine["type"])
     ]
 
@@ -266,7 +265,6 @@ def ask_assistant():
     if intent["action"] == "other":
         return respond(OTHER_REPLY, previous, source)
 
-    notes = []
     if intent["date"] is not None:
         if date.fromisoformat(intent["date"]) not in days:
             last = days[-1]
@@ -285,17 +283,9 @@ def ask_assistant():
             reply = "You’ve reached your booking limit, so I can’t add another machine. Check your cart or History."
             return respond(reply, intent, source)
 
-        search_intent = intent
-        if holds:
-            # Everything in one cart is on the same day, like the Book page.
-            cart_day = holds[0]["start_at"].replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date()
-            if intent["date"] not in (None, cart_day.isoformat()):
-                notes.append(f"Your cart is for {day_phrase(cart_day, today)}, so I looked on that day.")
-            search_intent = dict(intent, date=cart_day.isoformat())
-        machines = building_machines(
-            cursor, tenant["building_id"], intent["machine_type"], {hold["machine_id"] for hold in holds},
-        )
-        matches, lead = search(cursor, tenant["building_id"], machines, search_intent, days, today, now)
+        # A cart can hold times on several days and machines. Its own holds keep those times out.
+        machines = building_machines(cursor, tenant["building_id"], intent["machine_type"])
+        matches, lead = search(cursor, tenant["building_id"], machines, intent, days, today, now)
 
-    reply = " ".join(notes + [lead + (CONFIRM_NOTE if matches else "")]).strip()
+    reply = (lead + (CONFIRM_NOTE if matches else "")).strip()
     return respond(reply, intent, source, (proposal(match) for match in matches))

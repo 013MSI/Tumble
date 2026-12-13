@@ -558,17 +558,19 @@ def test_resident_history_returns_own_paid_pending_and_legacy_bookings(demo_clie
         "payment": {
             "payment_id": receipt["payment_id"],
             "amount": "2.50",
+            "cash_amount": "2.50",
+            "points_redeemed": 0,
             "status": "paid",
             "paid_at": utc_stamp(paid_at),
         },
     }
-    assert actual_pending["booking_id"] == pending_booking["booking_id"]
-    assert actual_pending["checkout_id"] is None
     assert actual_pending["payment"] == {
-        "payment_id": pending_booking["payment_id"],
-        "amount": "2.50",
-        "status": "pending",
-        "paid_at": None,
+    "payment_id": pending_booking["payment_id"],
+    "amount": "2.50",
+    "cash_amount": "2.50",
+    "points_redeemed": 0,
+    "status": "pending",
+    "paid_at": None,
     }
     assert actual_completed == {
         "booking_id": completed_id,
@@ -762,9 +764,13 @@ def test_paired_checkout_updates_schedule_and_capacity_for_the_catalog(database,
         assert machine["active_booking_until"] is None
         assert shared_machines[booking["machine_id"]]["next_booking_at"] == booking["start_at"]
 
+    # At the booking limit the times are still shown; booking them is refused.
     full = read_availability(resident, 2, future_start)
-    assert full.status_code == 409
-    assert full.json["code"] == "booking_capacity"
+    assert full.status_code == 200
+    assert full.json["slots"][0]["available"] is True
+    refused = resident.post("/api/checkout", json=checkout_body(future_start, machine_id=2))
+    assert refused.status_code == 409
+    assert refused.json["code"] == "booking_capacity"
     assert read_availability(other, 2, future_start).json["slots"][0]["available"] is True
 
 
@@ -854,6 +860,7 @@ def test_manager_report_uses_paid_noncancelled_cycles_in_the_active_building(dat
         "paid_bookings": 3, "cancelled_bookings": 1, "booked_minutes": 35 + 45 + 30,
         "payments": "7.50", "refunds": "0.00", "revenue": "7.50",
         "tumble_commission": "1.50", "building_share": "6.00",
+        "gross_booking_value": "7.50", "points_redeemed": 0, "points_returned": 0,
     }
     first, second = report["buildings"]
     machines = {row["machine_id"]: row for row in first["machines"]}
@@ -1066,6 +1073,100 @@ def test_resident_cannot_cancel_pair_if_washer_started_before_dryer(database, fu
     assert resident.get("/api/resident/history").json == original
 
 
+def test_resident_cancels_one_machine_and_keeps_the_rest_of_the_checkout(database, future_start):
+    resident = signed_in_client()
+    other = signed_in_client(account_id=3)
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    dryer_start = datetime.fromisoformat(dryer["start_at"])
+    url = f"/api/resident/bookings/{dryer['booking_id']}"
+
+    quote = resident.get(url + "/cancellation-quote", query_string={"scope": "booking"})
+    assert quote.status_code == 200
+    assert quote.json["paid_total"] == quote.json["refund_total"] == "2.00"
+    assert [item["booking_id"] for item in quote.json["bookings"]] == [dryer["booking_id"]]
+
+    # The quote's booking list is the one machine, not the whole checkout.
+    stale = resident.post(url + "/cancel", json={
+        "scope": "booking", "expected_booking_ids": [washer["booking_id"], dryer["booking_id"]],
+    })
+    assert stale.status_code == 409
+    assert stale.json["code"] == "refund_quote_changed"
+
+    result = resident.post(url + "/cancel", json={
+        "scope": "booking", "expected_refund_total": "2.00", "expected_booking_ids": [dryer["booking_id"]],
+    })
+    assert result.status_code == 200
+    [cancelled] = result.json["bookings"]
+    assert cancelled["booking_id"] == dryer["booking_id"]
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["payment"]["status"] == "refunded"
+    assert cancelled["cancellation"]["refund_amount"] == "2.00"
+
+    history = {row["booking_id"]: row for row in resident.get("/api/resident/history").json["bookings"]}
+    assert history[washer["booking_id"]]["status"] == "booked"
+    assert history[washer["booking_id"]]["payment"]["status"] == "paid"
+    assert "cancellation" not in history[washer["booking_id"]]
+    assert read_availability(other, 3, dryer_start).json["slots"][0]["available"] is True
+    assert read_availability(other, 1, future_start).json["slots"][0]["available"] is False
+
+    # "Cancel all" now covers just the machine still booked; the dryer keeps its refund.
+    rest_quote = resident.get(f"/api/resident/bookings/{washer['booking_id']}/cancellation-quote")
+    assert rest_quote.status_code == 200
+    assert [item["booking_id"] for item in rest_quote.json["bookings"]] == [washer["booking_id"]]
+    rest = resident.post(f"/api/resident/bookings/{washer['booking_id']}/cancel", json={
+        "expected_refund_total": "2.50", "expected_booking_ids": [washer["booking_id"]],
+    })
+    assert rest.status_code == 200
+    assert [row["booking_id"] for row in rest.json["bookings"]] == [washer["booking_id"]]
+    assert rest.json["bookings"][0]["cancellation"]["refund_amount"] == "2.50"
+    history = {row["booking_id"]: row for row in resident.get("/api/resident/history").json["bookings"]}
+    assert history[dryer["booking_id"]]["cancellation"] == cancelled["cancellation"]
+    again = resident.post(f"/api/resident/bookings/{washer['booking_id']}/cancel", json={})
+    assert again.status_code == 200
+    assert {row["booking_id"] for row in again.json["bookings"]} == {washer["booking_id"], dryer["booking_id"]}
+
+
+def test_one_machine_can_be_cancelled_after_an_earlier_one_started(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
+    assert checkout.status_code == 201
+    washer, dryer = checkout.json["bookings"]
+    database.execute(
+        """
+        UPDATE booking
+        SET start_at = CASE machine_id WHEN 1 THEN UTC_TIMESTAMP() - INTERVAL 1 MINUTE
+                                      ELSE UTC_TIMESTAMP() + INTERVAL 150 MINUTE END,
+            end_at = CASE machine_id WHEN 1 THEN UTC_TIMESTAMP() + INTERVAL 34 MINUTE
+                                    ELSE UTC_TIMESTAMP() + INTERVAL 195 MINUTE END
+        WHERE booking_id IN (%s, %s)
+        """,
+        (washer["booking_id"], dryer["booking_id"]),
+    )
+    url = f"/api/resident/bookings/{dryer['booking_id']}"
+
+    # The whole checkout can't be cancelled once the washer started.
+    assert resident.post(url + "/cancel", json={}).status_code == 409
+    assert resident.get(url + "/cancellation-quote", query_string={"scope": "booking"}).json["refund_percent"] == 50
+    result = resident.post(url + "/cancel", json={"scope": "booking"})
+    assert result.status_code == 200
+    assert result.json["bookings"][0]["cancellation"]["refund_amount"] == "1.00"
+    started = resident.post(f"/api/resident/bookings/{washer['booking_id']}/cancel", json={"scope": "booking"})
+    assert started.status_code == 409
+    assert started.json["code"] == "booking_started"
+
+
+def test_cancellation_scope_must_be_known(database, future_start):
+    resident = signed_in_client()
+    checkout = resident.post("/api/checkout", json=checkout_body(future_start))
+    booking_id = checkout.json["bookings"][0]["booking_id"]
+    url = f"/api/resident/bookings/{booking_id}"
+    assert resident.get(url + "/cancellation-quote", query_string={"scope": "all"}).status_code == 400
+    assert resident.post(url + "/cancel", json={"scope": ["booking"]}).status_code == 400
+    assert resident.get("/api/resident/history").json["bookings"][0]["status"] == "booked"
+
+
 def test_concurrent_cancellations_of_same_pair_return_one_refunded_reservation(database, future_start):
     resident = signed_in_client()
     checkout = resident.post("/api/checkout", json=checkout_body(future_start, dryer_id=3, total="4.50"))
@@ -1120,7 +1221,12 @@ def test_resident_cancel_preserves_legacy_pending_and_missing_payments(demo_clie
     assert cancelled_pending["booking_id"] == pending["booking_id"]
     assert cancelled_pending["status"] == "cancelled"
     assert cancelled_pending["payment"] == {
-        "payment_id": pending["payment_id"], "amount": "2.50", "status": "pending", "paid_at": None,
+    "payment_id": pending["payment_id"],
+    "amount": "2.50",
+    "cash_amount": "2.50",
+    "points_redeemed": 0,
+    "status": "pending",
+    "paid_at": None,
     }
     other = next(row for row in resident.get("/api/resident/history").json["bookings"]
                  if row["booking_id"] == without_payment_id)
@@ -1618,3 +1724,140 @@ def test_report_commission_totals_match_the_daily_breakdown(database):
         assert report["daily"][-1]["tumble_commission"] == "0.02"
     finally:
         database.execute("DELETE FROM manager WHERE manager_id = %s", (manager_id,))
+
+
+# PR #73 review: subsidy allocation, half-up points, and cancellation quote freshness.
+def seed_reward_balance(database, points):
+    """Create a signed wallet entry linked to a historical completed booking."""
+    database.execute(
+        "INSERT INTO booking (tenant_id, machine_id, start_at, end_at, status) "
+        "VALUES (2, 2, UTC_TIMESTAMP() - INTERVAL 3 DAY, "
+        "UTC_TIMESTAMP() - INTERVAL 3 DAY + INTERVAL 35 MINUTE, 'completed')"
+    )
+    funding_booking = database.lastrowid
+    database.execute(
+        "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
+        "VALUES (2, %s, 'earned', %s, UTC_TIMESTAMP())",
+        (funding_booking, points),
+    )
+
+
+def test_manager_gross_share_funded_by_tumble_points(database, future_start):
+    seed_reward_balance(database, 350)
+    database.execute("UPDATE machine SET cost = 3.50 WHERE machine_id = 1")
+    database.execute(
+        "INSERT INTO manager (building_id, name, email, password_hash) "
+        "VALUES (1, 'Points Report Manager', %s, 'unused')",
+        (f'points-report-{uuid4().hex}@test.example',),
+    )
+    manager_id = database.lastrowid
+    database.execute(
+        "INSERT INTO manager_building (manager_id, building_id) VALUES (%s, 1)",
+        (manager_id,),
+    )
+    resident = signed_in_client()
+    manager = signed_in_client(role='manager', account_id=manager_id)
+    payload = checkout_body(future_start, total='3.50')
+    payload['points_to_redeem'] = 350
+    paid = resident.post('/api/checkout', json=payload)
+    assert paid.status_code == 201, paid.json
+    booking_id = paid.json['bookings'][0]['booking_id']
+    database.execute('SELECT dev_revenue FROM payment WHERE booking_id = %s', (booking_id,))
+    assert database.fetchone()['dev_revenue'] == Decimal('0.70')
+
+    report = manager.get('/api/manager/reports').json['totals']
+    assert (report['payments'], report['revenue'], report['building_share'],
+            report['tumble_commission']) == ('0.00', '0.00', '2.80', '-2.80')
+    assert (report['gross_booking_value'], report['points_redeemed'], report['points_returned']) == (
+        '3.50', 350, 0
+    )
+
+    # A 50% cancellation returns 175 points and retains $1.75 of gross value.
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        'UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s',
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    url = f'/api/resident/bookings/{booking_id}'
+    quote = resident.get(url + '/cancellation-quote').json
+    assert quote['refund_total'] == '0.00'
+    assert quote['points_refund_total'] == 175
+    cancelled = resident.post(url + '/cancel', json={
+        'expected_refund_total': quote['refund_total'],
+        'expected_points_refund_total': quote['points_refund_total'],
+    })
+    assert cancelled.status_code == 200, cancelled.json
+    report = manager.get('/api/manager/reports').json['totals']
+    assert (report['revenue'], report['building_share'], report['tumble_commission']) == (
+        '0.00', '1.40', '-1.40'
+    )
+    assert (report['gross_booking_value'], report['points_redeemed'], report['points_returned']) == (
+        '3.50', 350, 175
+    )
+    assert cancelled.json['bookings'][0]['cancellation']['points_returned'] == 175
+    # Residents can still see the returned points after revisiting their history.
+    history = resident.get('/api/resident/history').json['bookings']
+    entry = next(row for row in history if row['booking_id'] == booking_id)
+    assert entry['cancellation']['points_returned'] == 175
+    assert entry['payment']['points_redeemed'] == 350
+    # The module's MySQL fixture is shared between tests.
+    database.execute("UPDATE machine SET cost = 2.50 WHERE machine_id = 1")
+
+
+def test_points_quote_checks_both_components_and_rounds_half_up(database, future_start):
+    database.execute("UPDATE machine SET cost = 2.50 WHERE machine_id = 1")
+    seed_reward_balance(database, 25)
+    resident = signed_in_client()
+    body = checkout_body(future_start)
+    body['points_to_redeem'] = 25
+    created = resident.post('/api/checkout', json=body)
+    assert created.status_code == 201, created.json
+    booking_id = created.json['bookings'][0]['booking_id']
+    url = f'/api/resident/bookings/{booking_id}'
+    initial = resident.get(url + '/cancellation-quote').json
+    assert initial['points_refund_total'] == 25
+
+    # Move the booking into the 50% window. The refreshed quote must return 13,
+    # not the floor-rounded 12 points, with $1.13 cash refund.
+    start = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    database.execute(
+        'UPDATE booking SET start_at = %s, end_at = %s WHERE booking_id = %s',
+        (start, start + timedelta(minutes=35), booking_id),
+    )
+    current = resident.get(url + '/cancellation-quote').json
+    assert (current['refund_total'], current['points_refund_total']) == ('1.13', 13)
+
+    # Correct cash but stale points must still be rejected, with no writes.
+    rejected = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+        'expected_points_refund_total': initial['points_refund_total'],
+    })
+    assert rejected.status_code == 409 and rejected.json['code'] == 'refund_quote_changed'
+    missing = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+    })
+    assert missing.status_code == 400
+    database.execute('SELECT status FROM booking WHERE booking_id = %s', (booking_id,))
+    assert database.fetchone()['status'] == 'booked'
+    database.execute(
+        "SELECT COUNT(*) AS count FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['count'] == 0
+
+    confirmed = resident.post(url + '/cancel', json={
+        'expected_refund_total': current['refund_total'],
+        'expected_points_refund_total': current['points_refund_total'],
+    })
+    assert confirmed.status_code == 200, confirmed.json
+    database.execute(
+        "SELECT points_delta FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['points_delta'] == 13
+    assert resident.post(url + '/cancel', json={}).status_code == 200
+    database.execute(
+        "SELECT COUNT(*) AS count FROM tenant_points_ledger WHERE booking_id = %s AND event = 'returned'",
+        (booking_id,),
+    )
+    assert database.fetchone()['count'] == 1

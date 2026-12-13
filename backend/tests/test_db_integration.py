@@ -179,14 +179,16 @@ def test_booking_checks(db, start_at, end_at, status):
     )
 
 
-def test_checkout_id_is_unique_per_tenant_and_machine(db):
+def test_checkout_id_is_unique_per_tenant_machine_and_start(db):
     insert = (
         "INSERT INTO booking (tenant_id, machine_id, start_at, end_at, checkout_id)"
         " VALUES (1, 1, %s, %s, %s)"
     )
     checkout_id = str(uuid4())
     db.execute(insert, ("2030-01-01 10:00:00", "2030-01-01 10:35:00", checkout_id))
-    assert_rejected(db, DUPLICATE_KEY, insert, ("2030-01-02 10:00:00", "2030-01-02 10:35:00", checkout_id))
+    assert_rejected(db, DUPLICATE_KEY, insert, ("2030-01-01 10:00:00", "2030-01-01 10:35:00", checkout_id))
+    # One checkout can book the same machine at another time.
+    db.execute(insert, ("2030-01-01 11:00:00", "2030-01-01 11:35:00", checkout_id))
 
     # Bookings made without checkout (NULL checkout_id) never clash with each other.
     db.execute(insert, ("2030-01-03 10:00:00", "2030-01-03 10:35:00", None))
@@ -573,3 +575,35 @@ def test_cart_migration_upgrades_old_limits_once(monkeypatch):
             )
             cursor.execute("SELECT DISTINCT booking_capacity FROM tenant")
             assert cursor.fetchall() == [(5,)]
+
+
+def test_machine_slots_migration_lets_one_machine_repeat_at_other_times(monkeypatch):
+    with disposable_schema() as (settings, name):
+        monkeypatch.setenv("MYSQL_DATABASE", name)
+        for option in ("host", "port", "user", "password"):
+            monkeypatch.setenv("MYSQL_" + option.upper(), str(settings[option]))
+
+        with mysql.connector.connect(**settings, database=name) as connection, connection.cursor() as cursor:
+            # The keys before a machine could appear more than once per cart or checkout.
+            cursor.execute("ALTER TABLE booking_hold DROP PRIMARY KEY, ADD PRIMARY KEY (tenant_id, cart_id, machine_id)")
+            cursor.execute(
+                "ALTER TABLE booking DROP INDEX uk_booking_checkout_machine,"
+                " ADD UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id)"
+            )
+
+            assert migrate_database() == ["migrate_machine_slots.sql"]
+            assert migrate_database() == []
+            cart_id, checkout_id = str(uuid4()), str(uuid4())
+            for hour in (10, 11):
+                cursor.execute(
+                    "INSERT INTO booking_hold (tenant_id, cart_id, machine_id, start_at, end_at, expires_at)"
+                    " VALUES (1, %s, 1, %s, %s, UTC_TIMESTAMP(6))",
+                    (cart_id, f"2030-01-01 {hour}:00:00", f"2030-01-01 {hour}:35:00"),
+                )
+                cursor.execute(
+                    "INSERT INTO booking (tenant_id, machine_id, start_at, end_at, checkout_id)"
+                    " VALUES (1, 1, %s, %s, %s)",
+                    (f"2030-01-01 {hour}:00:00", f"2030-01-01 {hour}:35:00", checkout_id),
+                )
+            cursor.execute("SELECT COUNT(*) FROM booking_hold WHERE cart_id = %s", (cart_id,))
+            assert cursor.fetchone() == (2,)

@@ -19,6 +19,7 @@ if __package__:
     from .db import close_db
     from .notifications import notifications
     from .reports import reports
+    from .rewards import rewards
     from .routes import buildings, health, machines
     from .waitlist import waitlist
 else:
@@ -29,6 +30,7 @@ else:
     from db import close_db
     from notifications import notifications
     from reports import reports
+    from rewards import rewards
     from routes import buildings, health, machines
     from waitlist import waitlist
 
@@ -61,6 +63,7 @@ app.register_blueprint(checkout)
 app.register_blueprint(resident)
 app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
+app.register_blueprint(rewards)
 app.register_blueprint(assistant)
 app.register_blueprint(notifications)
 app.register_blueprint(waitlist)

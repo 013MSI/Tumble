@@ -219,12 +219,36 @@ def checkout_refunds(rows, first_start, now):
     for row in rows:
         refund = Decimal("0.00")
         if row["status"] == "booked" and row["payment_status"] == "paid" and row["amount"] is not None:
-            paid += row["amount"]
+            # Refund only cash actually collected; redeemed points are returned
+            # separately by the cancellation ledger transaction.
+            paid += row["amount"] - Decimal(row.get("points_redeemed") or 0) / 100
             total = calculate_refund(paid, first_start, now)
             refund = total - refunded
             refunded = total
         allocations[row["booking_id"]] = refund
     return paid, refunded, allocations
+
+
+def checkout_points_refunds(rows, refund_percent):
+    """Half-up points restitution, rounded once across a paired checkout.
+
+    A 25-point item refunded at 50% returns 13 points. Two such items
+    return 25 points in all (13 + 12), not 26.
+    """
+    redeemed = restored = 0
+    allocations = {}
+    for row in rows:
+        points = 0
+        if row["status"] == "booked" and row["payment_status"] == "paid":
+            redeemed += int(row.get("points_redeemed") or 0)
+            rounded = int(
+                (Decimal(redeemed) * Decimal(refund_percent) / Decimal(100))
+                .quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+            points = rounded - restored
+            restored = rounded
+        allocations[row["booking_id"]] = points
+    return redeemed, restored, allocations
 
 
 def booking_response(booking):
@@ -407,7 +431,7 @@ def existing_checkout(cursor, tenant_id, checkout_id):
     cursor.execute(
         """
         SELECT b.booking_id, b.machine_id, m.type AS machine_type, b.start_at, b.end_at,
-               b.status AS booking_status, p.payment_id, p.amount, p.payment_status
+               b.status AS booking_status, p.payment_id, p.amount, p.points_redeemed, p.payment_status
         FROM booking AS b
         JOIN machine AS m ON m.machine_id = b.machine_id
         LEFT JOIN payment AS p ON p.booking_id = b.booking_id
@@ -423,6 +447,11 @@ def checkout_receipt(checkout_id, rows):
     return {
         "checkout_id": checkout_id,
         "total": format(sum(booking["amount"] for booking in rows), ".2f"),
+        "points_redeemed": sum(int(booking.get("points_redeemed", 0)) for booking in rows),
+        "cash_paid": format(
+            sum((booking["amount"] - Decimal(booking.get("points_redeemed", 0)) / 100) for booking in rows),
+            ".2f",
+        ),
         "bookings": [
             booking_response({**booking, "amount": format(booking["amount"], ".2f")})
             for booking in rows
@@ -430,7 +459,7 @@ def checkout_receipt(checkout_id, rows):
     }
 
 
-def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at):
+def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at, points_redeemed=0):
     cursor.execute(
         """
         INSERT INTO booking (tenant_id, machine_id, start_at, end_at, checkout_id)
@@ -439,17 +468,27 @@ def record_paid_booking(cursor, tenant_id, checkout_id, reservation, paid_at):
         (tenant_id, reservation["machine_id"], reservation["start_at"], reservation["end_at"], checkout_id),
     )
     booking_id = cursor.lastrowid
-    # Tumble's 20% commission; the building keeps the rest.
-    dev_revenue = (Decimal(reservation["amount"]) * Decimal("0.20")).quantize(Decimal("0.01"), ROUND_HALF_UP)
-    cursor.execute(
-        "INSERT INTO payment (booking_id, amount, dev_revenue, payment_status, paid_at) "
-        "VALUES (%s, %s, %s, 'paid', %s)",
-        (booking_id, reservation["amount"], dev_revenue, paid_at),
+    # The 20% gross commission is recorded before Tumble funds points discounts.
+    dev_revenue = (reservation["amount"] * Decimal("0.20")).quantize(
+        Decimal("0.01"), ROUND_HALF_UP,
     )
+    cursor.execute(
+        "INSERT INTO payment (booking_id, amount, dev_revenue, points_redeemed, payment_status, paid_at) "
+        "VALUES (%s, %s, %s, %s, 'paid', %s)",
+        (booking_id, reservation["amount"], dev_revenue, points_redeemed, paid_at),
+    )
+    payment_id = cursor.lastrowid
+    if points_redeemed:
+        cursor.execute(
+            "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
+            "VALUES (%s, %s, 'redeemed', %s, %s)",
+            (tenant_id, booking_id, -points_redeemed, paid_at),
+        )
     return {
         **reservation,
         "booking_id": booking_id,
-        "payment_id": cursor.lastrowid,
+        "payment_id": payment_id,
+        "points_redeemed": points_redeemed,
         "payment_status": "paid",
     }
 
@@ -470,20 +509,16 @@ def parse_cart_items(values, *, checkout_snapshot=False):
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_MACHINES:
         raise BookingError(f"Select between 1 and {MAX_MACHINES} machines", 400)
     items = []
-    machine_ids = set()
-    days = set()
+    slots = set()
     for value in values:
         if not isinstance(value, dict):
             raise BookingError("Each cart item must be an object", 400)
         machine_id = parse_machine_id(value.get("machine_id"), "machine_id")
-        if machine_id in machine_ids:
-            raise BookingError("Choose each machine only once per checkout", 400)
-        machine_ids.add(machine_id)
         start_at = parse_start_at(value.get("start_at"))
-        try:
-            days.add(start_at.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date())
-        except OverflowError:
-            raise BookingError("The booking time is outside the supported range", 400) from None
+        # One machine can appear several times, each at its own start time.
+        if (machine_id, start_at) in slots:
+            raise BookingError("Choose each machine time only once per checkout", 400)
+        slots.add((machine_id, start_at))
         item = {"machine_id": machine_id, "start_at": start_at}
         if checkout_snapshot:
             if value.get("machine_type") not in ("washer", "dryer"):
@@ -494,8 +529,6 @@ def parse_cart_items(values, *, checkout_snapshot=False):
                 amount=parse_amount(value.get("amount"), "amount"),
             )
         items.append(item)
-    if len(days) > 1:
-        raise BookingError("Choose machine start times on the same day", 400)
     # New receipts and retries must agree even if the UI has reordered the cart.
     return sorted(items, key=lambda item: (item["start_at"], item["machine_id"]))
 
@@ -538,8 +571,23 @@ def lock_machines(cursor, items):
     return {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in machine_ids}
 
 
+def check_cart_overlap(reservations):
+    # Holds in the same cart don't block each other in machine_slot_taken,
+    # so two times on one machine must be checked against each other here.
+    for index, first in enumerate(reservations):
+        for second in reservations[index + 1:]:
+            if (
+                first["machine_id"] == second["machine_id"]
+                and first["start_at"] < second["end_at"] and second["start_at"] < first["end_at"]
+            ):
+                label = f"{first['machine_type'].title()} {first['machine_id']}"
+                raise BookingError(
+                    f"Your {label} times overlap. Pick another time.", 409, code="slot_unavailable"
+                )
+
+
 def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id):
-    machine_ids = [item["machine_id"] for item in items]
+    machine_ids = list(dict.fromkeys(item["machine_id"] for item in items))
     for machine_id in machine_ids:
         machine = machines[machine_id]
         check_machine_building(tenant, machine)
@@ -572,6 +620,7 @@ def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
             "end_at": end_at,
             "amount": machine["cost"],
         })
+    check_cart_overlap(reservations)
     return reservations
 
 
@@ -635,8 +684,12 @@ def check_cart_snapshot(previous, expected_items):
 def resident_cart(cart_id, machine_id=None):
     tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
     cart_id = parse_uuid(cart_id, "cart_id")
+    start_at = None
     if machine_id is not None:
         parse_machine_id(machine_id, "machine_id")
+        # With several times on one machine, start_at picks the one to release.
+        if "start_at" in request.args:
+            start_at = parse_start_at(request.args["start_at"])
     has_body = request.method == "PUT" or (request.method == "DELETE" and bool(request.get_data()))
     data = booking_input() if has_body else {}
     items = parse_cart_items(data.get("items")) if request.method == "PUT" else []
@@ -659,12 +712,12 @@ def resident_cart(cart_id, machine_id=None):
             replace_holds(cursor, tenant_id, cart_id, reservations, now, deadline)
         else:
             if request.method == "DELETE":
-                remove_holds(cursor, tenant_id, cart_id, machine_id)
+                remove_holds(cursor, tenant_id, cart_id, machine_id, start_at)
             settle_bookings(cursor, now, tenant_id=tenant_id)
         return cart_response(cursor, tenant_id, tenant, cart_id, now)
 
 
-def replay_checkout(checkout_id, existing, items, expected_total):
+def replay_checkout(checkout_id, existing, items, expected_total, requested_points=0):
     cancelled = sum(booking["booking_status"] == "cancelled" for booking in existing)
     if cancelled == len(existing):
         raise BookingError("This checkout was cancelled", 409, code="checkout_cancelled")
@@ -681,6 +734,7 @@ def replay_checkout(checkout_id, existing, items, expected_total):
         len(existing) != len(items)
         or any(row[key] != value for row, item in zip(existing, items) for key, value in item.items())
         or sum(booking["amount"] for booking in existing) != expected_total
+        or sum(int(booking.get("points_redeemed") or 0) for booking in existing) != requested_points
     ):
         raise BookingError("This checkout ID was already used for a different selection", 409)
     for booking in existing:
@@ -695,13 +749,17 @@ def create_checkout():
     checkout_id = parse_uuid(data.get("checkout_id"), "checkout_id")
     expected_total = parse_amount(data.get("expected_total"), "expected_total")
     cart_id, items = read_checkout_selection(data)
+    # Points must be bound to this exact checkout attempt and its UUID.
+    requested_points = data.get("points_to_redeem", 0)
+    if type(requested_points) is not int or not 0 <= requested_points <= 1_000_000:
+        raise BookingError("points_to_redeem must be a nonnegative integer", 400)
 
     with booking_transaction() as cursor:
         # Retry before looking for holds: a successful payment already consumed them.
         tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
         existing = existing_checkout(cursor, tenant_id, checkout_id)
         if existing:
-            return replay_checkout(checkout_id, existing, items, expected_total), 200
+            return replay_checkout(checkout_id, existing, items, expected_total, requested_points), 200
 
         machines = lock_machines(cursor, items)
         now = database_now(cursor)
@@ -724,9 +782,27 @@ def create_checkout():
         if cart_id and reservations != items:
             raise cart_changed()
 
+        # Lock order: resident -> machines -> booking/payment -> points ledger.
+        # This and the resident wallet serialize awards and deductions under the
+        # same resident lock, so concurrent checkouts cannot overspend points.
+        if requested_points:
+            if __package__:
+                from .rewards import award_completed_bookings, point_balance, allocate_redemption
+            else:
+                from rewards import award_completed_bookings, point_balance, allocate_redemption
+            award_completed_bookings(cursor, tenant_id, now)
+            if requested_points > point_balance(cursor, tenant_id):
+                raise BookingError("Your points balance changed. Review your discount.", 409,
+                                   code="points_balance_changed")
+            if requested_points > int(expected_total * 100):
+                raise BookingError("You cannot redeem more points than your total.", 400)
+            distribution = allocate_redemption([row["amount"] for row in reservations], requested_points)
+        else:
+            distribution = [0] * len(reservations)
+
         paid = [
-            record_paid_booking(cursor, tenant_id, checkout_id, reservation, now)
-            for reservation in reservations
+            record_paid_booking(cursor, tenant_id, checkout_id, reservation, now, redemption)
+            for reservation, redemption in zip(reservations, distribution)
         ]
         if cart_id:
             remove_holds(cursor, tenant_id, cart_id)
@@ -824,7 +900,8 @@ def resident_availability():
         check_machine_pair(machine_ids, machines)
         now = database_now(cursor)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
-        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids), exclude_cart=cart_id)
+        # Residents at their booking limit may still look at times. Holding a
+        # cart and checking out enforce the limit.
         slots = [
             {
                 "start_at": utc_iso(start_at),
@@ -840,8 +917,11 @@ def resident_availability():
 BOOKING_HISTORY_QUERY = """
     SELECT b.booking_id, b.machine_id, m.type AS machine_type,
            b.start_at, b.end_at, b.status, b.checkout_id,
-           p.payment_id, p.amount, p.payment_status, p.paid_at,
-           c.cancelled_at, c.refund_percent, c.refund_amount, c.reason
+           p.payment_id, p.amount, p.points_redeemed, p.payment_status, p.paid_at,
+           c.cancelled_at, c.refund_percent, c.refund_amount, c.reason,
+           -- A subquery, so FOR UPDATE on the outer query does not lock the ledger.
+           (SELECT l.points_delta FROM tenant_points_ledger AS l
+            WHERE l.booking_id = b.booking_id AND l.event = 'returned') AS points_returned
     FROM booking AS b
     JOIN machine AS m ON m.machine_id = b.machine_id
     LEFT JOIN payment AS p ON p.booking_id = b.booking_id
@@ -855,12 +935,14 @@ def history_entry(booking):
     payment_id = booking.pop("payment_id")
     amount = booking.pop("amount")
     payment_status = booking.pop("payment_status")
+    points_redeemed = booking.pop("points_redeemed") or 0
     paid_at = booking.pop("paid_at")
 
     cancelled_at = booking.pop("cancelled_at")
     refund_percent = booking.pop("refund_percent")
     refund_amount = booking.pop("refund_amount")
     reason = booking.pop("reason")
+    points_returned = booking.pop("points_returned") or 0
 
     payment = None
 
@@ -868,6 +950,8 @@ def history_entry(booking):
         payment = {
             "payment_id": payment_id,
             "amount": format(amount, ".2f"),
+            "cash_amount": format(amount - Decimal(points_redeemed) / 100, ".2f"),
+            "points_redeemed": points_redeemed,
             "status": payment_status,
             "paid_at": utc_iso(paid_at) if paid_at is not None else None,
         }
@@ -882,6 +966,7 @@ def history_entry(booking):
             "cancelled_at": utc_iso(cancelled_at),
             "refund_percent": refund_percent,
             "refund_amount": format(refund_amount, ".2f"),
+            "points_returned": points_returned,
         }
         if reason is not None:
             result["cancellation"]["reason"] = reason
@@ -903,12 +988,37 @@ def resident_cancellation_rows(rows, booking_id):
     return remaining
 
 
+CANCELLATION_SCOPES = ("checkout", "booking")
+
+
+def cancellation_scope(value):
+    """'checkout' cancels every remaining machine; 'booking' just the one selected."""
+    if value is None:
+        return "checkout"
+    if value not in CANCELLATION_SCOPES:
+        raise BookingError("scope must be 'checkout' or 'booking'", 400)
+    return value
+
+
+def scoped_cancellation_rows(rows, booking_id, scope):
+    # A single booking is cancelled on its own terms: its own start time sets
+    # the cutoff and the refund, and the rest of its checkout stays booked.
+    rows = resident_cancellation_rows(rows, booking_id)
+    if scope == "booking":
+        return [row for row in rows if row["booking_id"] == booking_id]
+    # "Cancel all" covers the machines still booked. Machines the resident
+    # already cancelled one at a time keep their own refund and cutoff. When
+    # everything is cancelled, the full list makes a repeated request a no-op.
+    return [row for row in rows if row["status"] != "cancelled"] or rows
+
+
 @resident.get("/bookings/<int:booking_id>/cancellation-quote")
 def quote_resident_cancellation(booking_id):
     tenant_id = require_resident_id()
 
     if not 1 <= booking_id <= MYSQL_INT_MAX:
         raise BookingError("Invalid booking ID", 400)
+    cancel_scope = cancellation_scope(request.args.get("scope"))
 
     with get_db().cursor(dictionary=True) as cursor:
         get_booking_tenant(
@@ -951,7 +1061,7 @@ def quote_resident_cancellation(booking_id):
             params,
         )
 
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
 
         if any(row["status"] != "booked" for row in rows):
             raise BookingError(
@@ -973,8 +1083,13 @@ def quote_resident_cancellation(booking_id):
         percentage = refund_percentage(first_start, now)
 
         paid_total, refund_total, allocations = checkout_refunds(rows, first_start, now)
+        points_paid, points_refund, point_allocations = checkout_points_refunds(rows, percentage)
         items = [
-            {"booking_id": key, "refund_amount": format(value, ".2f")}
+            {
+                "booking_id": key,
+                "refund_amount": format(value, ".2f"),
+                "points_refund": point_allocations[key],
+            }
             for key, value in allocations.items()
         ]
 
@@ -982,6 +1097,8 @@ def quote_resident_cancellation(booking_id):
             "refund_percent": percentage,
             "paid_total": format(paid_total, ".2f"),
             "refund_total": format(refund_total, ".2f"),
+            "points_paid_total": points_paid,
+            "points_refund_total": points_refund,
             "quoted_at": utc_iso(now),
             "bookings": items,
         }
@@ -997,8 +1114,14 @@ def cancel_resident_booking(booking_id):
         )
 
     data = booking_input()
+    cancel_scope = cancellation_scope(data.get("scope"))
 
     expected_refund = data.get("expected_refund_total")
+    expected_points = data.get("expected_points_refund_total")
+    if expected_points is not None and (
+        type(expected_points) is not int or not 0 <= expected_points <= 1_000_000
+    ):
+        raise BookingError("expected_points_refund_total must be a nonnegative integer", 400)
     expected_ids = data.get("expected_booking_ids")
     if expected_ids is not None and (
         not isinstance(expected_ids, list) or not 1 <= len(expected_ids) <= MAX_MACHINES
@@ -1073,7 +1196,7 @@ def cancel_resident_booking(booking_id):
         )
 
         cursor.execute(reservation_query, params)
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
         # Even a $0 quote can go stale if the composition of the checkout changed.
         if expected_ids is not None and set(expected_ids) != {row["booking_id"] for row in rows}:
             raise BookingError(
@@ -1122,23 +1245,41 @@ def cancel_resident_booking(booking_id):
         refund_percent = refund_percentage(first_start, now)
 
         _, actual_refund_total, allocations = checkout_refunds(rows, first_start, now)
+        _, actual_points_refund, point_allocations = checkout_points_refunds(rows, refund_percent)
 
-        if (
-            expected_refund is not None
-            and expected_refund != actual_refund_total
+        # Legacy cash-only clients may cancel without a quote; a points-assisted
+        # checkout must confirm BOTH cash and points, even when one value is zero.
+        points_assisted = any(
+            row["status"] == "booked" and row["payment_status"] == "paid"
+            and int(row.get("points_redeemed") or 0) > 0 for row in rows
+        )
+        if (points_assisted and (expected_refund is None or expected_points is None)) or (
+            expected_points is not None and expected_refund is None
+        ):
+            raise BookingError("Both cash and points refund quotes are required.", 400)
+
+        if (expected_refund is not None and expected_refund != actual_refund_total) or (
+            expected_points is not None and expected_points != actual_points_refund
         ):
             raise BookingError(
-                "Refund amount changed. Review the latest quote.",
-                409,
-                code="refund_quote_changed",
+                "Cash or points refund changed. Review the latest quote.",
+                409, code="refund_quote_changed",
             )
-
 
         for row in rows:
             if row["status"] == "cancelled":
                 continue
 
             refund_amount = allocations[row["booking_id"]]
+
+            # Use exactly the quoted half-up allocation under the tenant lock.
+            return_points = point_allocations[row["booking_id"]]
+            if return_points:
+                cursor.execute(
+                    "INSERT INTO tenant_points_ledger (tenant_id, booking_id, event, points_delta, created_at) "
+                    "VALUES (%s, %s, 'returned', %s, %s)",
+                    (tenant_id, row["booking_id"], return_points, now),
+                )
 
             # Record the cancellation regardless of refund amount.
             cursor.execute(
@@ -1168,7 +1309,7 @@ def cancel_resident_booking(booking_id):
 
             # A zero-refund cancellation retains its paid status.
             # A positive refund is recorded as simulated/refunded.
-            if refund_amount > 0:
+            if refund_amount > 0 or return_points:
                 cursor.execute(
                     """
                     UPDATE payment
@@ -1179,8 +1320,13 @@ def cancel_resident_booking(booking_id):
                     (row["booking_id"],),
                 )
 
+        # Report the machines this request covered, now cancelled.
+        covered = {row["booking_id"] for row in rows}
         cursor.execute(reservation_query, params)
-        updated = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        updated = [
+            row for row in resident_cancellation_rows(cursor.fetchall(), booking_id)
+            if row["booking_id"] in covered
+        ]
 
     return {
         "bookings": [history_entry(row) for row in updated]

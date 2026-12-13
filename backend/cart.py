@@ -22,12 +22,15 @@ def read_holds(cursor, tenant_id, cart_id, now):
     return cursor.fetchall()
 
 
-def remove_holds(cursor, tenant_id, cart_id, machine_id=None):
+def remove_holds(cursor, tenant_id, cart_id, machine_id=None, start_at=None):
     query = "DELETE FROM booking_hold WHERE tenant_id = %s AND cart_id = %s"
     params = [tenant_id, cart_id]
     if machine_id is not None:
         query += " AND machine_id = %s"
         params.append(machine_id)
+    if start_at is not None:
+        query += " AND start_at = %s"
+        params.append(start_at)
     cursor.execute(query, tuple(params))
 
 

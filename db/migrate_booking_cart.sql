@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS booking_hold (
   start_at   DATETIME NOT NULL,
   end_at     DATETIME NOT NULL,
   expires_at DATETIME(6) NOT NULL,
-  PRIMARY KEY (tenant_id, cart_id, machine_id),
+  PRIMARY KEY (tenant_id, cart_id, machine_id, start_at),
   CONSTRAINT fk_hold_tenant FOREIGN KEY (tenant_id)
     REFERENCES tenant(tenant_id) ON DELETE CASCADE,
   CONSTRAINT fk_hold_machine FOREIGN KEY (machine_id)

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { getMachineCatalog } from './api'
 import { bookingDates, bookingStarts } from './bookingTimes'
 import { subscribeToBookingUpdates } from './bookingUpdates'
-import { dryerStarts, localDate, useCart } from './cart'
+import { dryerStarts, useCart } from './cart'
 
 export function useMachineCatalog() {
   const { items } = useCart()
@@ -15,7 +15,8 @@ export function useMachineCatalog() {
     let requestId = 0
     async function refresh() {
       const id = ++requestId
-      const dates = items.length ? [localDate(items[0].start_at)] : bookingDates()
+      // Open-slot counts cover the next three days. The Book page checks any day.
+      const dates = bookingDates().slice(0, 3)
       try {
         const next = await getMachineCatalog(bookingStarts(dates), dryerStarts(items))
         if (mounted && id === requestId) {

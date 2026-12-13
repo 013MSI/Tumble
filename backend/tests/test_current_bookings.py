@@ -462,3 +462,38 @@ def test_schema_rejects_inconsistent_check_in_data(database):
         database.execute("UPDATE booking SET status = 'napping' WHERE booking_id = %s", (booking_id,))
     with pytest.raises(mysql.connector.Error):  # checked in without a cycle end
         database.execute("UPDATE booking SET checked_in_at = UTC_TIMESTAMP() WHERE booking_id = %s", (booking_id,))
+
+
+def test_points_wallet_awards_only_completed_paid_bookings(database):
+    """Points are recorded once, not at checkout or on a forfeit/cancellation."""
+    owner = resident()
+    completed = add_booking(database, start_in=-7200, status='completed')
+    forfeited = add_booking(database, start_in=-7200, machine_id=2, status='forfeited')
+    pending = add_booking(database, start_in=-7200, machine_id=3, status='completed', paid=False)
+    initial = owner.get('/api/resident/points')
+    assert initial.status_code == 200
+    assert initial.json['balance'] == 25
+    assert initial.json['discount_value'] == '0.25'
+    assert initial.json['activity'][0]['booking_id'] == completed
+    assert owner.get('/api/resident/points').json['balance'] == 25
+    database.execute("SELECT COUNT(*) AS n FROM tenant_points_ledger WHERE event = 'earned'")
+    assert database.fetchone()['n'] == 1
+    assert owner.get('/api/resident/bookings/current').status_code == 200
+    assert owner.get('/api/resident/points').json['balance'] == 25
+    assert forfeited != completed and pending != completed
+
+
+def test_points_wallet_excludes_points_assisted_payments(database):
+    owner = resident()
+    booking_id = add_booking(database, start_in=-7200, status='completed')
+    database.execute('UPDATE payment SET points_redeemed = 50 WHERE booking_id = %s', (booking_id,))
+    assert owner.get('/api/resident/points').json['balance'] == 0
+
+
+def test_points_wallet_has_resident_only_access(database):
+    assert app.test_client().get('/api/resident/points').status_code == 401
+    owner = resident()
+    other = resident(tenant_id=3)
+    add_booking(database, start_in=-7200, status='completed')
+    assert owner.get('/api/resident/points').json['balance'] == 25
+    assert other.get('/api/resident/points').json['balance'] == 0
