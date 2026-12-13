@@ -1,4 +1,4 @@
-import { machineLabel } from './cart.js'
+import { machineLabel, money } from './cart.js'
 
 export { machineLabel as machineName }
 
@@ -52,6 +52,21 @@ export function roomSummary(machines) {
     action: 'View offline machines',
     query: '?status=offline',
   }
+}
+
+export function outsideHoursNote(count) {
+  if (!count) return ''
+  return ` ${count} existing ${count === 1 ? 'booking is' : 'bookings are'} outside the new hours and will still go ahead.`
+}
+
+// What to tell the manager after saving a machine, including any refunds.
+export function machineSavedMessage(machine) {
+  const name = machineLabel(machine)
+  if (!machine.outage) return name + ' saved.' + outsideHoursNote(machine.bookings_outside_hours)
+  const { cancelled_count: count, refund_total: total, released_holds: holds } = machine.outage
+  const state = machine.status === 'maintenance' ? 'under maintenance' : 'unavailable'
+  const released = holds ? ` ${holds} cart ${holds === 1 ? 'hold' : 'holds'} released.` : ''
+  return `${name} is now ${state}. ${count} ${count === 1 ? 'booking' : 'bookings'} cancelled. ${money.format(total)} refunded.${released}`
 }
 
 export function initials(name) {

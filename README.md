@@ -77,6 +77,10 @@ When a manager marks a machine **Maintenance** or **Unavailable**, Tumble cancel
 
 The resident bell links each cancellation to **History**, which keeps the reason, simulated cash refund and any points returned. Restoring a machine opens it for new bookings without reinstating cancelled ones.
 
+### Problem reports
+
+On **Machines**, a resident selects **Report a problem** on a machine, picks what's wrong and can add a description. Each manager of that building gets a bell alert linking to **Problems**, which lists reports from all of their buildings. There they can resolve the report or mark the machine out of order, which cancels and refunds its bookings as described above. Marking it out of order keeps the report open until the machine is fixed and the report is resolved. A resident can't repeat a report that is still open.
+
 ### Resident notifications, waitlists and rewards
 
 - The bell checks for updates every 20 seconds while a resident page is open. It shows building announcements, upcoming bookings within 30 minutes, check-in reminders during the final three minutes, finished cycles, machine cancellations and live waitlist offers. Opening it marks messages read.

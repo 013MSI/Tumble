@@ -15,6 +15,7 @@ import History from './History'
 import Settings from './Settings'
 import Buildings from './Buildings'
 import ManageMachines from './ManageMachines'
+import ManagerProblems from './ManagerProblems'
 import Reports from './Reports'
 import Overview from './Overview'
 import DevOverview from './DevOverview'
@@ -40,6 +41,7 @@ const managerPages = {
   '/manager/overview': Overview,
   '/manager/buildings': Buildings,
   '/manager/machines': ManageMachines,
+  '/manager/problems': ManagerProblems,
   '/manager/reports': Reports,
   '/manager/settings': Settings,
 }

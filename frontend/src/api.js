@@ -332,6 +332,35 @@ export async function checkInBooking(bookingId) {
   return data.booking
 }
 
+export function reportMachineProblem(machineId, category, description) {
+  return request('/api/resident/problem-reports', {
+    method: 'POST',
+    body: { machine_id: machineId, category, description },
+    fallbackError: 'Could not send your report.',
+  })
+}
+
+// Open and recently resolved reports in all of this manager's buildings.
+export async function getProblemReports() {
+  const data = await request('/api/manager/problem-reports', { fallbackError: 'Could not load problem reports.' })
+  return data.reports
+}
+
+export function resolveProblemReport(reportId) {
+  return request(`/api/manager/problem-reports/${reportId}/resolve`, {
+    method: 'POST',
+    fallbackError: 'Could not resolve the report.',
+  })
+}
+
+export function getManagerNotifications() {
+  return request('/api/manager/notifications', { fallbackError: 'Could not load notifications.' })
+}
+
+export function markManagerNotificationsRead() {
+  return request('/api/manager/notifications/read', { method: 'POST' })
+}
+
 export function postAnnouncement(buildingId, message) {
   return request('/api/manager/announcements', {
     method: 'POST',

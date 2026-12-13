@@ -71,7 +71,7 @@ def test_outage_replaces_reminder_once_and_only_for_affected_resident(
     database.execute("UPDATE booking_cancellation SET cancelled_at = UTC_TIMESTAMP() - INTERVAL 2 DAY")
     alert, = alerts(resident)["notifications"]
     assert (alert["kind"], alert["booking_id"]) == ("machine_cancelled", booking)
-    assert alert["body"] == f"Washer 1 offline · {outcome}"
+    assert alert["body"] == f"Washer 1 is out of order. Booking cancelled · {outcome}"
     history, = resident.get("/api/resident/history").json["bookings"]
     assert alert["created_at"] == history["cancellation"]["cancelled_at"]
     assert alerts(resident) == {"unread_count": 1, "notifications": [alert]}

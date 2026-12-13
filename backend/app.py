@@ -19,6 +19,7 @@ if __package__:
     from .db import close_db
     from .developer import developer
     from .notifications import notifications
+    from .problems import problems
     from .reports import reports
     from .rewards import rewards
     from .routes import buildings, health, machines
@@ -31,6 +32,7 @@ else:
     from db import close_db
     from developer import developer
     from notifications import notifications
+    from problems import problems
     from reports import reports
     from rewards import rewards
     from routes import buildings, health, machines
@@ -69,6 +71,7 @@ app.register_blueprint(developer)
 app.register_blueprint(rewards)
 app.register_blueprint(assistant)
 app.register_blueprint(notifications)
+app.register_blueprint(problems)
 app.register_blueprint(waitlist)
 app.teardown_appcontext(close_db)
 

@@ -19,6 +19,7 @@ const icons = {
   calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm-2 6h18M8 2v4m8-4v4',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 16v-5m0-3h.01',
+  alert: 'M12 3 2 20h20L12 3Zm0 7v4m0 3h.01',
   megaphone: 'M10 8H5a3 3 0 0 0-3 3v1a3 3 0 0 0 3 3h5l9 4V4l-9 4Zm0 0v7m-5 0 1.5 6h4L9 15m13-5v3',
   gift: 'M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8H8a3 3 0 1 1 3-3zM12 8h4a3 3 0 1 0-3-3z',
   download: 'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',

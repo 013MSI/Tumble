@@ -28,6 +28,10 @@ test('only a current offer links to the waitlist and legacy alerts stay readable
   assert.equal(notificationLink({ kind: 'booking_soon' }), null)
 })
 
+test('a manager alert opens its problem report', () => {
+  assert.equal(notificationLink({ kind: 'problem_report', report_id: 9 }), '/manager/problems#report-9')
+})
+
 test('building announcements ring while unread and stay in the inbox without a link', () => {
   const announcement = { kind: 'building_announcement', notification_id: 23, read_at: null }
   assert.equal(notificationLink(announcement), null)

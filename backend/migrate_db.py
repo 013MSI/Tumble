@@ -249,6 +249,8 @@ def pending_migrations(cursor):
         raise RuntimeError('tenant_points_ledger must be a base table.')
     if developer_dashboard_upgrade_needed(cursor, tables):
         migrations.append("migrate_developer_dashboard.sql")
+    if not {"problem_report", "manager_notification"}.issubset(tables):
+        migrations.append("migrate_problem_reports.sql")
     # Runs last: it needs booking_hold and the checkout index from the migrations above.
     if machine_slots_upgrade_needed(cursor):
         migrations.append("migrate_machine_slots.sql")
