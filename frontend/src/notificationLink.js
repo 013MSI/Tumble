@@ -1,3 +1,10 @@
+// A notification can replace an expired reminder without changing the count.
+// IDs let us recognize new arrivals even when switching resident pages.
+export function newestUnreadId(notifications) {
+  return notifications.reduce((latest, item) =>
+    item.read_at ? latest : Math.max(latest, item.notification_id), 0)
+}
+
 export function notificationLink({ kind, booking_id, offer_id }) {
   if (kind === 'waitlist_offer' && offer_id) return '/book#waitlist'
   if (!booking_id) return null

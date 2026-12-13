@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { buildingFormat } from './buildingTime'
 import ManagerIcon from './ManagerIcon'
-import { notificationLink } from './notificationLink'
+import { newestUnreadId, notificationLink } from './notificationLink'
+import { useUser } from './UserContext'
 import { getNotifications, markAllNotificationsRead } from './residentExtras'
 import './residentExtras.css'
 
@@ -23,7 +24,7 @@ function NotificationItem({ item, onFollow }) {
     </span>
   )
   return (
-    <li className={item.read_at ? 'notif-item' : 'notif-item unread'}>
+    <li className={item.read_at ? 'notif-item' : 'notif-item unread'} data-kind={item.kind}>
       {href ? (
         <a href={href} onClick={onFollow}>
           <ManagerIcon name={eventIcons[item.kind]} size={18} />
@@ -36,6 +37,17 @@ function NotificationItem({ item, onFollow }) {
 }
 
 export default function NotificationsBell() {
+  const { user } = useUser()
+  const seenKey = 'tumble-bell:' + user.id
+  const [lastSeen] = useState(() => {
+    try {
+      return Number(window.sessionStorage.getItem(seenKey)) || 0
+    } catch {
+      return 0
+    }
+  })
+  const latest = useRef(lastSeen)
+  const [ring, setRing] = useState(0)
   const [items, setItems] = useState(null)
   const [unread, setUnread] = useState(0)
   const [open, setOpen] = useState(false)
@@ -54,6 +66,16 @@ export default function NotificationsBell() {
       try {
         const data = await getNotifications()
         if (!active) return
+        const arrival = newestUnreadId(data.notifications)
+        if (arrival > latest.current) {
+          latest.current = arrival
+          try {
+            window.sessionStorage.setItem(seenKey, String(arrival))
+          } catch {
+            // Still skip repeat polls on this page when storage is disabled.
+          }
+          if (!open && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setRing(arrival)
+        }
         setItems(data.notifications)
         setUnread(data.unread_count)
         setFailed(false)
@@ -77,7 +99,7 @@ export default function NotificationsBell() {
       active = false
       clearInterval(timer)
     }
-  }, [open])
+  }, [open, seenKey])
 
   useEffect(() => {
     if (!open) return
@@ -109,9 +131,14 @@ export default function NotificationsBell() {
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}
         aria-controls={open ? 'notif-panel' : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setRing(0)
+          setOpen(!open)
+        }}
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        <svg key={ring} className={ring ? 'bell-arrival' : undefined}
+          onAnimationEnd={ring ? () => setRing(0) : undefined}
+          width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
           <path d="M13.73 21a2 2 0 0 1-3.46 0" />

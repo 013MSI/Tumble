@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { notificationLink } from './notificationLink.js'
+import { newestUnreadId, notificationLink } from './notificationLink.js'
+
+test('bell follows new unread IDs even when a reminder expires and the count stays the same', () => {
+  const read = { notification_id: 10, read_at: '2026-12-12T10:00:00Z' }
+  const first = { notification_id: 11, read_at: null }
+  const next = { notification_id: 12, read_at: null }
+  assert.equal(newestUnreadId([]), 0)
+  assert.equal(newestUnreadId([read]), 0)
+  assert.equal(newestUnreadId([first, read]), 11)
+  assert.equal(newestUnreadId([read, next]), 12)
+  assert.equal(newestUnreadId([next, first]), 12)
+})
 
 test('booking reminders open the matching current booking and refunds open its history', () => {
   for (const kind of ['booking_soon', 'checkin_closing']) {
