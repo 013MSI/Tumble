@@ -92,18 +92,6 @@
   background: #fcf1d9;
 }
 
-.machines-page .machine-icon,
-.book-page .machine-icon,
-.cart-page .machine-icon {
-  padding: 4px;
-  border-radius: 13px;
-  background: linear-gradient(145deg, #d3f0ee, var(--color-blue));
-}
-
-:is(.machines-page, .book-page, .cart-page) .machine-icon[data-type="dryer"] {
-  background: linear-gradient(145deg, #eef0d7, var(--color-sage));
-}
-
 .book-page .booking-summary .machine-icon {
   width: 56px;
   height: 56px;
