@@ -11,7 +11,7 @@ import { subscribeToBookingUpdates } from './bookingUpdates'
 import { formatDuration } from './bookingPhase'
 import PaymentCard from './PaymentCard'
 import { ResidentHeader, ResidentNav } from './ResidentLayout'
-import { prefilledTestCard, validateTestCard } from './testCard'
+import { initialTestCard, validateTestCard } from './testCard'
 import { useUser } from './UserContext'
 
 const amountFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -91,7 +91,7 @@ function Payment() {
   const [quote, setQuote] = useState(null)
   const [quoteError, setQuoteError] = useState(null)
   const [requestVersion, setRequestVersion] = useState(0)
-  const [card, setCard] = useState(prefilledTestCard)
+  const [card, setCard] = useState(() => initialTestCard(window.location.protocol))
   const [cardErrors, setCardErrors] = useState({})
   const [paymentError, setPaymentError] = useState(null)
   const { wallet, error: pointsError } = useWallet()
@@ -175,7 +175,9 @@ function Payment() {
       const firstError = Object.keys(errors)[0]
       setCardErrors(errors)
       if (firstError) {
-        const field = event.currentTarget.elements.namedItem('checkout-card-' + firstError)
+        const field = firstError === 'choice'
+          ? event.currentTarget.querySelector('input:checked')
+          : event.currentTarget.elements.namedItem('checkout-card-' + firstError)
         window.requestAnimationFrame(() => field?.focus())
         return
       }
@@ -295,7 +297,7 @@ function Payment() {
           errors={cardErrors}
           onChange={updateCard}
           onSubmit={pay}
-          disabled={paying || rejected || expired}
+          disabled={hasAttempt || paying || rejected || expired}
         />
       )}
 
@@ -343,7 +345,7 @@ function Payment() {
         >
           {buttonLabel}
         </button>
-        {invalidFields > 0 && (
+        {invalidFields > 0 && !cardErrors.choice && !payWithPointsOnly && (
           <p className="payment-notice" role="status">
             Check {invalidFields === 1 ? 'the highlighted card field' : 'the ' + invalidFields + ' highlighted card fields'}.
           </p>
