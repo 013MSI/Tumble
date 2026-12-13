@@ -20,6 +20,11 @@ export function BookingSummary({ bookings, isReceipt = false }) {
         const end = new Date(booking.end_at)
         const duration = Math.round((end - start) / 60000)
         const refund = Number(booking.cancellation?.refund_amount)
+        const pointsReturned = booking.cancellation?.points_returned || 0
+        const refunds = [
+          refund > 0 && amountFormat.format(refund) + ' refunded',
+          pointsReturned > 0 && pointsReturned.toLocaleString() + ' Tumble Points returned',
+        ].filter(Boolean).join(' · ')
         const reason = outageReason(booking)
 
         return (
@@ -32,8 +37,8 @@ export function BookingSummary({ bookings, isReceipt = false }) {
             </div>
             <p>{timeFormat.formatRange(start, end)} · {duration} min</p>
             {isReceipt && <p>Booking #{booking.booking_id} · {statusLabels[booking.status]}</p>}
-            {isReceipt && (reason || refund > 0) && (
-              <p>{reason}{reason && refund > 0 && ' · '}{refund > 0 && amountFormat.format(refund) + ' refunded'}</p>
+            {isReceipt && (reason || refunds) && (
+              <p>{reason}{reason && refunds && ' · '}{refunds}</p>
             )}
           </div>
         )
@@ -138,8 +143,12 @@ function BookingReceipt({ receipt, onUnavailable }) {
             <span>{refundedCents ? 'Net paid' : 'Total paid'}</span>
             <strong>{amountFormat.format(netCents / 100)}</strong>
           </div>
+          {receipt.points_redeemed > 0 && (
+            <p>{receipt.points_redeemed.toLocaleString()} Tumble Points applied
+              (−{amountFormat.format(receipt.points_redeemed / 100)}).</p>
+          )}
           {refundedCents > 0 && (
-            <p>{amountFormat.format(receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
+            <p>{amountFormat.format(receipt.cash_paid ?? receipt.total)} paid · {amountFormat.format(refundedCents / 100)} refunded</p>
           )}
           <p>Simulated payment.</p>
         </section>
