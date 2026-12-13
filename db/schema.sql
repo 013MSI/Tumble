@@ -8,7 +8,9 @@ USE tumble;
 CREATE TABLE building (
   building_id   INT AUTO_INCREMENT PRIMARY KEY,
   name          VARCHAR(100) NOT NULL,
-  address       VARCHAR(255) NOT NULL
+  address       VARCHAR(255) NOT NULL,
+  -- When the account was created (UTC). NULL for rows from before this was tracked.
+  created_at    DATETIME NULL DEFAULT (UTC_TIMESTAMP())
 );
 
 CREATE TABLE tenant (
@@ -18,6 +20,7 @@ CREATE TABLE tenant (
   email             VARCHAR(255) NOT NULL,
   password_hash     VARCHAR(255) NOT NULL,
   booking_capacity  INT NOT NULL DEFAULT 5,
+  created_at        DATETIME NULL DEFAULT (UTC_TIMESTAMP()),
   CONSTRAINT uk_tenant_email UNIQUE (email),
   CONSTRAINT fk_tenant_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE,
@@ -30,10 +33,21 @@ CREATE TABLE manager (
   name              VARCHAR(100) NOT NULL,
   email             VARCHAR(255) NOT NULL,
   password_hash     VARCHAR(255) NOT NULL,
+  created_at        DATETIME NULL DEFAULT (UTC_TIMESTAMP()),
   CONSTRAINT uk_manager_email UNIQUE (email),
   CONSTRAINT fk_manager_building FOREIGN KEY (building_id)
     REFERENCES building(building_id) ON DELETE CASCADE
 );
+-- The people who run Tumble itself. Created with backend/create_developer.py; there is no sign-up.
+CREATE TABLE developer (
+  developer_id      INT AUTO_INCREMENT PRIMARY KEY,
+  name              VARCHAR(100) NOT NULL,
+  email             VARCHAR(255) NOT NULL,
+  password_hash     VARCHAR(255) NOT NULL,
+  created_at        DATETIME NOT NULL DEFAULT (UTC_TIMESTAMP()),
+  CONSTRAINT uk_developer_email UNIQUE (email)
+);
+
 CREATE TABLE manager_building (
   manager_id INT NOT NULL,
   building_id INT NOT NULL,

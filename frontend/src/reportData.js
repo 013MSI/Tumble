@@ -11,11 +11,23 @@ export function reportFilters(buildingId, query) {
   }
 }
 
-function csvCell(value) {
+export function csvCell(value) {
   const text = String(value)
   // Neutralize spreadsheet formulas in text fields such as a building name.
   const safe = /^\s*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text
   return '"' + safe.replaceAll('"', '""') + '"'
+}
+
+export function downloadCsv({ csv, filename }) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function fileSlug(text) {
@@ -65,14 +77,5 @@ export function reportCsv(report, exportDate) {
 
 export function exportReport(report) {
   // Use the manager's local date for the download and UTC dates for payments.
-  const { csv, filename } = reportCsv(report, localDate(new Date()))
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadCsv(reportCsv(report, localDate(new Date())))
 }

@@ -171,7 +171,7 @@ def test_login_returns_user_and_starts_session(db, client, role):
     assert user["role"] == role
     assert user["building_name"] == "Harlem Heights"
     assert "password_hash" not in user
-    assert db[1].execute.call_args.args[1] == ("james@tumble.test", "james@tumble.test")
+    assert db[1].execute.call_args.args[1] == ("james@tumble.test",) * 3
     with client.session_transaction() as session:
         assert session["user"] == {"role": role, "id": 2}
 
