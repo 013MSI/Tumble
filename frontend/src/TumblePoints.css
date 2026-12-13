@@ -86,13 +86,13 @@ html:has(.points-dialog[open]) {
   --points-accent: #0f735f;
   --points-muted: #526e6b;
   --points-border: #e7eeeb;
-  --points-gutter: 18px;
+  --points-gutter: 16px;
   --points-mint: #f4fbf9;
   position: fixed;
   inset: auto 0 0;
   margin: 0 auto;
   width: 100%;
-  max-width: 460px;
+  max-width: 400px;
   max-height: 85dvh;
   padding: 0;
   overflow: auto;
@@ -128,12 +128,12 @@ html:has(.points-dialog[open]) {
   top: 0;
   justify-content: space-between;
   background: var(--points-mint);
-  padding: 1px var(--points-gutter);
+  padding: 0 var(--points-gutter);
 }
 
 .points-header h2 {
   color: var(--points-ink);
-  font: 600 14.5px/20px var(--font-heading);
+  font: 600 14px/20px var(--font-heading);
   letter-spacing: -.026em;
 }
 
@@ -162,7 +162,7 @@ html:has(.points-dialog[open]) {
 }
 
 .points-balance {
-  padding: 0 var(--points-gutter) 16px;
+  padding: 0 var(--points-gutter) 12px;
   text-align: center;
   background: linear-gradient(var(--points-mint), #ddf3ee);
   color: var(--points-ink);
@@ -173,8 +173,9 @@ html:has(.points-dialog[open]) {
   margin: 0 auto;
   display: grid;
   place-items: center;
-  width: 114px;
-  height: 114px;
+  /* Allow extra room only for very long balances at the minimum font size. */
+  width: max(88px, 8px * var(--digits));
+  aspect-ratio: 1;
 }
 
 .points-ring {
@@ -188,13 +189,13 @@ html:has(.points-dialog[open]) {
   display: grid;
   justify-items: center;
   color: var(--points-muted);
-  font-size: 12.5px;
-  line-height: 17px;
+  font-size: 11.5px;
+  line-height: 15px;
 }
 
 .points-value strong {
   /* Fit longer balances and their thousands separators inside the ring. */
-  font-size: clamp(11px, 140px / var(--digits), 28px);
+  font-size: clamp(11px, 108px / var(--digits), 22px);
   line-height: 1.15;
   font-family: var(--font-heading);
   font-weight: 600;
@@ -202,22 +203,12 @@ html:has(.points-dialog[open]) {
   color: var(--points-ink);
 }
 
-.points-twinkles {
-  position: absolute;
-  width: 196px;
-  height: 80px;
-  top: 15px;
-  left: 50%;
-  transform: translateX(-50%);
-  fill: #57b69d;
-  pointer-events: none;
-}
-
 .points-worth {
-  margin-top: 9px;
+  margin-top: 6px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: -.015em;
-  line-height: 19px;
+  line-height: 18px;
 }
 
 .points-worth strong {
@@ -226,8 +217,8 @@ html:has(.points-dialog[open]) {
 
 .points-target {
   font-size: 12px;
-  line-height: 17px;
-  margin-top: 2px;
+  line-height: 16px;
+  margin-top: 1px;
   color: var(--points-muted);
 }
 
@@ -255,7 +246,7 @@ html:has(.points-dialog[open]) {
 }
 
 .points-dialog summary {
-  min-height: 48px;
+  min-height: 44px;
   font-weight: 500;
   letter-spacing: -.015em;
   gap: 10px;
@@ -374,9 +365,9 @@ html:has(.points-dialog[open]) {
   .points-dialog {
     inset: auto auto 74px calc(var(--resident-sidebar) + 12px);
     margin: 0;
-    width: 300px;
+    width: 264px;
     max-height: calc(100dvh - 90px);
-    border-radius: 18px;
+    border-radius: 16px;
   }
 
   .points-dialog::backdrop {
@@ -385,7 +376,8 @@ html:has(.points-dialog[open]) {
 }
 
 @media (min-width: 900px) and (pointer: fine) {
-  .points-dialog summary { min-height: 45px; }
+  .points-dialog .points-close { height: 40px; }
+  .points-dialog summary { min-height: 38px; }
   .points-activity a { min-height: 34px; }
 }
 

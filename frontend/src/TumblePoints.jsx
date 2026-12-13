@@ -75,7 +75,7 @@ function Balance({ wallet }) {
 
   return (
     <div className="points-balance">
-      <div className="points-dial" role="progressbar" aria-label="Tumble Points balance"
+      <div className="points-dial" style={{ '--digits': amount.length }} role="progressbar" aria-label="Tumble Points balance"
         aria-valuemin={0} aria-valuenow={balance} aria-valuemax={goal}
         aria-valuetext={amount + ' of ' + goal.toLocaleString() + ' points toward ' + target}>
         <svg viewBox="0 0 120 120" className="points-ring" aria-hidden="true">
@@ -93,13 +93,9 @@ function Balance({ wallet }) {
           )}
         </svg>
         <div className="points-value">
-          <strong style={{ '--digits': amount.length }}>{amount}</strong>
+          <strong>{amount}</strong>
           {unit}
         </div>
-        <svg className="points-twinkles" viewBox="0 0 196 80" aria-hidden="true">
-          <path d="M21 10Q22 20 31 21Q22 22 21 32Q20 22 11 21Q20 20 21 10ZM173 47Q174 55 181 56Q174 57 173 65Q172 57 165 56Q172 55 173 47Z" />
-          <path opacity=".57" d="M9 32q0 5 5 5-5 0-5 6 0-6-5-6 5 0 5-5Zm176 4q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6Z" />
-        </svg>
       </div>
       <p className="points-worth"><strong>{money.format(wallet.discount_value)}</strong> available at checkout</p>
       <p className="points-target">{remaining} more {remaining === 1 ? 'point' : 'points'} to reach {target}</p>
