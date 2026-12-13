@@ -98,6 +98,15 @@
   color: var(--color-text-2);
 }
 
+.notif-item a > span {
+  flex: 1;
+}
+
+.notif-item a > svg:first-child {
+  color: var(--color-primary);
+  margin-right: 3px;
+}
+
 .notif-item.unread,
 .notif-item a:hover {
   background: var(--color-surface-2);

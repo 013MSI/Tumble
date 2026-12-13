@@ -8,6 +8,10 @@ import './residentExtras.css'
 const POLL_MS = 20000
 const date = buildingFormat({ month: 'short', day: 'numeric' })
 const time = buildingFormat({ hour: 'numeric', minute: '2-digit' })
+const eventIcons = {
+  machine_cancelled: 'wrench', booking_soon: 'calendar', waitlist_offer: 'clock',
+  checkin_closing: 'clock', cycle_done: 'check',
+}
 
 function NotificationItem({ item, onFollow }) {
   const href = notificationLink(item)
@@ -22,6 +26,7 @@ function NotificationItem({ item, onFollow }) {
     <li className={item.read_at ? 'notif-item' : 'notif-item unread'}>
       {href ? (
         <a href={href} onClick={onFollow}>
+          <ManagerIcon name={eventIcons[item.kind]} size={18} />
           {message}
           <ManagerIcon name="chevron-right" size={16} />
         </a>
