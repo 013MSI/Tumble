@@ -72,7 +72,7 @@ CREATE TABLE booking_hold (
   start_at   DATETIME NOT NULL,
   end_at     DATETIME NOT NULL,
   expires_at DATETIME(6) NOT NULL,
-  PRIMARY KEY (tenant_id, cart_id, machine_id),
+  PRIMARY KEY (tenant_id, cart_id, machine_id, start_at),
   CONSTRAINT fk_hold_tenant FOREIGN KEY (tenant_id)
     REFERENCES tenant(tenant_id) ON DELETE CASCADE,
   CONSTRAINT fk_hold_machine FOREIGN KEY (machine_id)
@@ -103,7 +103,7 @@ CREATE TABLE booking (
       (checked_in_at IS NULL AND cycle_ends_at IS NULL)
       OR (checked_in_at IS NOT NULL AND cycle_ends_at IS NOT NULL AND cycle_ends_at > checked_in_at)
   ),
-  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id),
+  UNIQUE KEY uk_booking_checkout_machine (tenant_id, checkout_id, machine_id, start_at),
   INDEX idx_booking_machine_start (machine_id, start_at),
   INDEX idx_booking_tenant_status (tenant_id, status)
 );

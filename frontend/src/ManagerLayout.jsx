@@ -123,6 +123,8 @@ function ManagerLayout({ section, actions, children }) {
       <div className="manager-main container">
         <header className="manager-topbar">
           <Brand />
+          {/* The sidebar's Log out is hidden once the sidebar becomes a tab bar. */}
+          <LogoutButton className="resident-account-link manager-topbar-signout" />
           <h1>{section}</h1>
           {switchable && <BuildingSwitcher key={user.building_id} />}
           {actions && <div className="manager-actions">{actions}</div>}

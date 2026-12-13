@@ -1,4 +1,4 @@
-import { cartDate, cartLimit, cycleTime, localDate, machineLabel } from './cart.js'
+import { cartDate, cartLimit, cycleTime, machineLabel, overlapsCart } from './cart.js'
 
 export const assistantExamples = [
   'Book me a washer tonight after 8',
@@ -24,11 +24,8 @@ export function confirmProblem(cart, proposal) {
   if (cart.pending) return 'Review your last payment before adding more.'
   if (cart.expired) return 'Your cart hold expired. Review your cart first.'
   if (cart.items.length >= cartLimit) return 'Your cart is full.'
-  if (cart.items.some((item) => item.machine_id === proposal.machine_id)) {
-    return `${machineLabel(proposal)} is already in your cart.`
-  }
-  if (cart.items.length && localDate(cart.items[0].start_at) !== localDate(proposal.start_at)) {
-    return 'Your cart is for another day.'
+  if (overlapsCart(cart.items, proposal.machine_id, proposal.start_at, proposal.end_at)) {
+    return `${machineLabel(proposal)} is already in your cart at that time.`
   }
   return ''
 }

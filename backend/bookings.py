@@ -509,20 +509,16 @@ def parse_cart_items(values, *, checkout_snapshot=False):
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_MACHINES:
         raise BookingError(f"Select between 1 and {MAX_MACHINES} machines", 400)
     items = []
-    machine_ids = set()
-    days = set()
+    slots = set()
     for value in values:
         if not isinstance(value, dict):
             raise BookingError("Each cart item must be an object", 400)
         machine_id = parse_machine_id(value.get("machine_id"), "machine_id")
-        if machine_id in machine_ids:
-            raise BookingError("Choose each machine only once per checkout", 400)
-        machine_ids.add(machine_id)
         start_at = parse_start_at(value.get("start_at"))
-        try:
-            days.add(start_at.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE).date())
-        except OverflowError:
-            raise BookingError("The booking time is outside the supported range", 400) from None
+        # One machine can appear several times, each at its own start time.
+        if (machine_id, start_at) in slots:
+            raise BookingError("Choose each machine time only once per checkout", 400)
+        slots.add((machine_id, start_at))
         item = {"machine_id": machine_id, "start_at": start_at}
         if checkout_snapshot:
             if value.get("machine_type") not in ("washer", "dryer"):
@@ -533,8 +529,6 @@ def parse_cart_items(values, *, checkout_snapshot=False):
                 amount=parse_amount(value.get("amount"), "amount"),
             )
         items.append(item)
-    if len(days) > 1:
-        raise BookingError("Choose machine start times on the same day", 400)
     # New receipts and retries must agree even if the UI has reordered the cart.
     return sorted(items, key=lambda item: (item["start_at"], item["machine_id"]))
 
@@ -577,8 +571,23 @@ def lock_machines(cursor, items):
     return {machine_id: get_booking_machine(cursor, machine_id, lock=True) for machine_id in machine_ids}
 
 
+def check_cart_overlap(reservations):
+    # Holds in the same cart don't block each other in machine_slot_taken,
+    # so two times on one machine must be checked against each other here.
+    for index, first in enumerate(reservations):
+        for second in reservations[index + 1:]:
+            if (
+                first["machine_id"] == second["machine_id"]
+                and first["start_at"] < second["end_at"] and second["start_at"] < first["end_at"]
+            ):
+                label = f"{first['machine_type'].title()} {first['machine_id']}"
+                raise BookingError(
+                    f"Your {label} times overlap. Pick another time.", 409, code="slot_unavailable"
+                )
+
+
 def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id):
-    machine_ids = [item["machine_id"] for item in items]
+    machine_ids = list(dict.fromkeys(item["machine_id"] for item in items))
     for machine_id in machine_ids:
         machine = machines[machine_id]
         check_machine_building(tenant, machine)
@@ -611,6 +620,7 @@ def validate_selection(cursor, tenant_id, tenant, machines, items, now, cart_id)
             "end_at": end_at,
             "amount": machine["cost"],
         })
+    check_cart_overlap(reservations)
     return reservations
 
 
@@ -674,8 +684,12 @@ def check_cart_snapshot(previous, expected_items):
 def resident_cart(cart_id, machine_id=None):
     tenant_id = require_resident_id(expected_id=request.headers.get("X-Checkout-Resident-ID"))
     cart_id = parse_uuid(cart_id, "cart_id")
+    start_at = None
     if machine_id is not None:
         parse_machine_id(machine_id, "machine_id")
+        # With several times on one machine, start_at picks the one to release.
+        if "start_at" in request.args:
+            start_at = parse_start_at(request.args["start_at"])
     has_body = request.method == "PUT" or (request.method == "DELETE" and bool(request.get_data()))
     data = booking_input() if has_body else {}
     items = parse_cart_items(data.get("items")) if request.method == "PUT" else []
@@ -698,7 +712,7 @@ def resident_cart(cart_id, machine_id=None):
             replace_holds(cursor, tenant_id, cart_id, reservations, now, deadline)
         else:
             if request.method == "DELETE":
-                remove_holds(cursor, tenant_id, cart_id, machine_id)
+                remove_holds(cursor, tenant_id, cart_id, machine_id, start_at)
             settle_bookings(cursor, now, tenant_id=tenant_id)
         return cart_response(cursor, tenant_id, tenant, cart_id, now)
 
@@ -886,7 +900,8 @@ def resident_availability():
         check_machine_pair(machine_ids, machines)
         now = database_now(cursor)
         settle_bookings(cursor, now, tenant_id=tenant_id, machine_ids=machine_ids)
-        check_capacity(cursor, tenant_id, tenant["booking_capacity"], now, len(machine_ids), exclude_cart=cart_id)
+        # Residents at their booking limit may still look at times. Holding a
+        # cart and checking out enforce the limit.
         slots = [
             {
                 "start_at": utc_iso(start_at),
@@ -968,12 +983,37 @@ def resident_cancellation_rows(rows, booking_id):
     return remaining
 
 
+CANCELLATION_SCOPES = ("checkout", "booking")
+
+
+def cancellation_scope(value):
+    """'checkout' cancels every remaining machine; 'booking' just the one selected."""
+    if value is None:
+        return "checkout"
+    if value not in CANCELLATION_SCOPES:
+        raise BookingError("scope must be 'checkout' or 'booking'", 400)
+    return value
+
+
+def scoped_cancellation_rows(rows, booking_id, scope):
+    # A single booking is cancelled on its own terms: its own start time sets
+    # the cutoff and the refund, and the rest of its checkout stays booked.
+    rows = resident_cancellation_rows(rows, booking_id)
+    if scope == "booking":
+        return [row for row in rows if row["booking_id"] == booking_id]
+    # "Cancel all" covers the machines still booked. Machines the resident
+    # already cancelled one at a time keep their own refund and cutoff. When
+    # everything is cancelled, the full list makes a repeated request a no-op.
+    return [row for row in rows if row["status"] != "cancelled"] or rows
+
+
 @resident.get("/bookings/<int:booking_id>/cancellation-quote")
 def quote_resident_cancellation(booking_id):
     tenant_id = require_resident_id()
 
     if not 1 <= booking_id <= MYSQL_INT_MAX:
         raise BookingError("Invalid booking ID", 400)
+    cancel_scope = cancellation_scope(request.args.get("scope"))
 
     with get_db().cursor(dictionary=True) as cursor:
         get_booking_tenant(
@@ -1016,7 +1056,7 @@ def quote_resident_cancellation(booking_id):
             params,
         )
 
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
 
         if any(row["status"] != "booked" for row in rows):
             raise BookingError(
@@ -1069,6 +1109,7 @@ def cancel_resident_booking(booking_id):
         )
 
     data = booking_input()
+    cancel_scope = cancellation_scope(data.get("scope"))
 
     expected_refund = data.get("expected_refund_total")
     expected_points = data.get("expected_points_refund_total")
@@ -1150,7 +1191,7 @@ def cancel_resident_booking(booking_id):
         )
 
         cursor.execute(reservation_query, params)
-        rows = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        rows = scoped_cancellation_rows(cursor.fetchall(), booking_id, cancel_scope)
         # Even a $0 quote can go stale if the composition of the checkout changed.
         if expected_ids is not None and set(expected_ids) != {row["booking_id"] for row in rows}:
             raise BookingError(
@@ -1274,8 +1315,13 @@ def cancel_resident_booking(booking_id):
                     (row["booking_id"],),
                 )
 
+        # Report the machines this request covered, now cancelled.
+        covered = {row["booking_id"] for row in rows}
         cursor.execute(reservation_query, params)
-        updated = resident_cancellation_rows(cursor.fetchall(), booking_id)
+        updated = [
+            row for row in resident_cancellation_rows(cursor.fetchall(), booking_id)
+            if row["booking_id"] in covered
+        ]
 
     return {
         "bookings": [history_entry(row) for row in updated]

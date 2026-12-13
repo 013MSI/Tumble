@@ -94,35 +94,75 @@ export function receiptDetails(receipt, history) {
   return { bookings, refundedCents, netCents: cents(receipt.cash_paid ?? receipt.total) - refundedCents }
 }
 
+export const bookingFilters = ['upcoming', 'completed', 'cancelled', 'forfeited']
+export const paymentFilters = ['paid', 'pending', 'refunded', 'no_refund']
+
+// The payment states a checkout row can be found under. A refund counts as
+// "refunded" if any money came back across the checkout, else "no refund".
+export function paymentStates(group) {
+  const states = new Set()
+  let refundLines = 0
+  let refundedCents = 0
+  for (const line of group.map(booking => bookingAmount(booking))) {
+    if (line.amountLabel === 'paid' || line.amountLabel === 'pending') states.add(line.amountLabel)
+    if (line.amountLabel === 'refunded' || line.amountLabel === 'no refund') {
+      refundLines += 1
+      if (line.amountLabel === 'refunded') refundedCents += line.amountCents
+    }
+  }
+  if (refundLines) states.add(refundedCents > 0 ? 'refunded' : 'no_refund')
+  return states
+}
+
+function checkoutRecord(key, group, now) {
+  const statuses = new Set(group.map(booking => bookingStatus(booking, now)))
+  const isCurrent = statuses.has('active') || statuses.has('upcoming')
+  let status = statuses.size === 1 ? [...statuses][0] : 'mixed'
+  if (isCurrent) status = statuses.has('active') ? 'active' : 'upcoming'
+
+  // "Cancel all" covers the machines still booked while none has started.
+  const open = group.filter(booking => !outageReason(booking) && booking.status !== 'cancelled')
+  const isUpcoming = booking => bookingStatus(booking, now) === 'upcoming'
+  const canCancel = open.length > 0 && open.every(isUpcoming)
+  const schedule = isCurrent ? open : group
+  return {
+    key,
+    bookings: group,
+    statuses,
+    isCurrent,
+    date: new Date(schedule[0].start_at),
+    end: new Date(Math.max(...schedule.map(booking => Date.parse(booking.end_at)))),
+    status,
+    canCancel,
+    cancelBookings: canCancel ? open : [],
+    // Each machine that hasn't started can also be cancelled on its own,
+    // unless it is the only one left (then "Cancel all" is the same thing).
+    cancelEach: open.length > 1 || !canCancel ? open.filter(isUpcoming) : [],
+    ...checkoutAmount(group),
+  }
+}
+
+// One row per checkout. While a checkout is still active or upcoming, its
+// cancelled machines (by the resident or an outage) get their own row with
+// the past bookings. `filter` is 'all', a booking status or a payment state.
 export function bookingSections(bookings, filter = 'all', now = new Date()) {
   const upcoming = []
   const past = []
 
   for (const [key, group] of checkoutGroups(bookings)) {
-    const statuses = new Set(group.map(booking => bookingStatus(booking, now)))
-    const isCurrent = statuses.has('active') || statuses.has('upcoming')
-    const matches = filter === 'upcoming' ? isCurrent : statuses.has(filter)
-    if (filter !== 'all' && !matches) continue
+    const live = group.some(booking => ['active', 'upcoming'].includes(bookingStatus(booking, now)))
+    const kept = group.filter(booking => booking.status !== 'cancelled')
+    const parts = live && kept.length < group.length
+      ? [[key, kept], [key + '-cancelled', group.filter(booking => booking.status === 'cancelled')]]
+      : [[key, group]]
 
-    let status = statuses.size === 1 ? [...statuses][0] : 'mixed'
-    if (isCurrent) status = statuses.has('active') ? 'active' : 'upcoming'
-
-    // An outage releases just that machine. The remaining checkout still
-    // follows the normal rule that no cycle may have started.
-    const remaining = group.filter(booking => !outageReason(booking))
-    const canCancel = remaining.length > 0 && remaining.every(booking => bookingStatus(booking, now) === 'upcoming')
-    const schedule = isCurrent ? remaining : group
-    const records = isCurrent ? upcoming : past
-    records.push({
-      key,
-      bookings: group,
-      date: new Date(schedule[0].start_at),
-      end: new Date(Math.max(...schedule.map(booking => Date.parse(booking.end_at)))),
-      status,
-      canCancel,
-      cancelBookings: canCancel ? remaining : [],
-      ...checkoutAmount(group),
-    })
+    for (const [partKey, part] of parts) {
+      const { statuses, isCurrent, ...record } = checkoutRecord(partKey, part, now)
+      const matches = paymentFilters.includes(filter) ? paymentStates(part).has(filter)
+        : filter === 'upcoming' ? isCurrent : statuses.has(filter)
+      if (filter !== 'all' && !matches) continue
+      ;(isCurrent ? upcoming : past).push(record)
+    }
   }
 
   const sections = groupByMonth(past)
@@ -130,45 +170,4 @@ export function bookingSections(bookings, filter = 'all', now = new Date()) {
     sections.unshift(['Active and upcoming', upcoming.sort((a, b) => a.date - b.date)])
   }
   return sections
-}
-
-export function paymentSections(bookings, filter = 'all') {
-  const events = new Map()
-
-  function addEvent(key, booking, status, timestamp) {
-    const eventKey = key + '-' + status
-    const date = new Date(timestamp)
-    const event = events.get(eventKey) ?? {
-      key: eventKey, date, status, bookings: [], amountCents: 0,
-    }
-    if (date > event.date) event.date = date
-    event.bookings.push(booking)
-    event.amountCents += bookingAmount(booking, status).amountCents
-    events.set(eventKey, event)
-  }
-
-  for (const [key, group] of checkoutGroups(bookings)) {
-    for (const booking of group) {
-      const payment = listedPayment(booking)
-      if (!payment) continue
-
-      // Older refunds have no cancellation details or separate refund timestamp.
-      const legacyRefund = payment.status === 'refunded' && !booking.cancellation
-      const status = legacyRefund ? 'refunded' : payment.paid_at ? 'paid' : 'pending'
-      addEvent(key, booking, status, payment.paid_at ?? booking.start_at)
-
-      if (booking.cancellation && payment.paid_at) {
-        // Each machine outage is independent. A resident cancellation can
-        // still span several machines with one rounded refund total.
-        const when = booking.cancellation.cancelled_at
-        const event = outageReason(booking) ? 'machine-' + booking.booking_id : Date.parse(when)
-        addEvent(key + '-' + event, booking, 'refunded', when)
-      }
-    }
-  }
-  const records = [...events.values()]
-  for (const record of records) {
-    if (record.status === 'refunded' && !record.amountCents) record.status = 'no_refund'
-  }
-  return groupByMonth(records.filter(record => filter === 'all' || record.status === filter))
 }

@@ -190,7 +190,15 @@
 }
 
 .manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
   grid-column: -2;
+}
+
+.manager-topbar .manager-topbar-signout {
+  display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -273,25 +281,38 @@
     scroll-margin-bottom: 95px;
   }
 
+  /* Row 1: logo and Log out. Row 2: title and building. Row 3: page actions. */
   .manager-topbar {
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 24px 8px;
+    gap: 16px 12px;
     margin-bottom: 18px;
   }
 
   .manager-topbar .manager-brand {
     display: inline-flex;
+    grid-row: 1;
     align-self: center;
     margin: 0;
     min-height: 48px;
   }
 
-  .manager-topbar h1 {
-    grid-row: 2;
+  .manager-topbar .manager-topbar-signout {
+    display: inline-flex;
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+    min-height: 44px;
   }
 
-  .manager-switcher {
-    grid-row: 1;
+  .manager-topbar h1 {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .manager-switcher,
+  .manager-topbar:has(.manager-actions) .manager-switcher {
+    grid-row: 2;
+    grid-column: 2;
     justify-self: end;
     width: min(100%, 248px);
   }
@@ -311,14 +332,21 @@
   }
 
   .manager-actions {
-    grid-row: 2;
-    justify-self: end;
+    grid-row: 3;
+    grid-column: 1 / -1;
   }
 
   .manager-actions button {
     padding-inline: 14px;
     font-size: 14px;
     gap: 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  .manager-actions > * {
+    flex: 1;
+    justify-content: center;
   }
 }
 
