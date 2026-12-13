@@ -155,6 +155,7 @@ def test_upgrade_preserves_notifications_and_read_receipts(upgrade_db):
     )
     assert migrate_database() == [
         "migrate_cancellation_notices.sql", "migrate_notification_events.sql", "migrate_building_announcements.sql",
+        "migrate_problem_resolved_notices.sql",
     ]
     assert migrate_database() == []
     upgrade_db.execute("SELECT body, read_at IS NOT NULL, offer_id FROM notification WHERE tenant_id = 1")
@@ -163,7 +164,9 @@ def test_upgrade_preserves_notifications_and_read_receipts(upgrade_db):
 
 def test_upgrade_creates_an_announcement_ready_inbox_when_absent(upgrade_db):
     upgrade_db.execute("DROP TABLE notification")
-    assert migrate_database() == ["migrate_notifications.sql", "migrate_building_announcements.sql"]
+    assert migrate_database() == [
+        "migrate_notifications.sql", "migrate_building_announcements.sql", "migrate_problem_resolved_notices.sql",
+    ]
     assert migrate_database() == []
 
 
@@ -177,7 +180,7 @@ def test_upgrade_supports_full_announcements_and_keeps_existing_alerts(upgrade_d
         """INSERT INTO notification (tenant_id, kind, body, created_at, read_at)
            VALUES (1, 'machine_cancelled', 'Refunded', UTC_TIMESTAMP(), UTC_TIMESTAMP())"""
     )
-    assert migrate_database() == ["migrate_building_announcements.sql"]
+    assert migrate_database() == ["migrate_building_announcements.sql", "migrate_problem_resolved_notices.sql"]
     assert migrate_database() == []
     upgrade_db.execute(
         """INSERT INTO notification (tenant_id, kind, body, created_at)

@@ -199,6 +199,7 @@ def pending_migrations(cursor):
     if "notification" not in tables:
         migrations.append("migrate_notifications.sql")
         migrations.append("migrate_building_announcements.sql")
+        migrations.append("migrate_problem_resolved_notices.sql")
     elif tables["notification"] != "BASE TABLE":
         raise RuntimeError("notification must be a base table.")
     else:
@@ -222,6 +223,9 @@ def pending_migrations(cursor):
             raise RuntimeError("The notification body and chk_notification_kind must both exist.")
         if needs_events or spec[0] < 500 or "building_announcement" not in spec[1]:
             migrations.append("migrate_building_announcements.sql")
+        # That migration reinstalls the check without problem_resolved, so this one follows it.
+        if migrations[-1:] == ["migrate_building_announcements.sql"] or "problem_resolved" not in spec[1]:
+            migrations.append("migrate_problem_resolved_notices.sql")
     if "waitlist_entry" not in tables:
         migrations.append("migrate_waitlist.sql")
     elif tables["waitlist_entry"] != "BASE TABLE":

@@ -38,3 +38,7 @@ test('building announcements ring while unread and stay in the inbox without a l
   assert.equal(newestUnreadId([announcement]), 23)
   assert.equal(newestUnreadId([{ ...announcement, read_at: '2026-12-12T12:00:00Z' }]), 0)
 })
+
+test('a resolved problem report opens the machines page', () => {
+  assert.equal(notificationLink({ kind: 'problem_resolved' }), '/machines')
+})

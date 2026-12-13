@@ -226,3 +226,9 @@
     gap: 16px;
   }
 }
+
+/* The shared report link (ReportProblemDialog.css), placed at the foot of a booking card. */
+.current-booking-card .current-booking-report {
+  display: block;
+  margin: 12px 0 -8px -8px;
+}
