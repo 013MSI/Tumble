@@ -1,7 +1,8 @@
 """Problem reports (issue #66).
 
 A resident reports a machine in their building. Every manager of that building gets a
-bell alert, and the report stays open until one of them resolves it. Taking the machine
+bell alert, and the report stays open until one of them resolves it. Resolving it puts a
+bell alert in the reporting resident's inbox. Taking the machine
 out of order goes through PATCH /api/manager/machines/<id>, which handles the refunds;
 it leaves the report open, because the machine still needs fixing.
 """
@@ -16,12 +17,14 @@ if __package__:
         MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction, database_now,
         get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
     )
+    from .notifications import create_notification, machine_label
     from .routes import json_object, manager_transaction, optional_utc_iso, require_manager
 else:
     from bookings import (
         MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction, database_now,
         get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
     )
+    from notifications import create_notification, machine_label
     from routes import json_object, manager_transaction, optional_utc_iso, require_manager
 
 problems = Blueprint("problems", __name__, url_prefix="/api")
@@ -160,7 +163,8 @@ def resolve_problem_report(report_id):
     with manager_transaction() as cursor:
         cursor.execute(
             """
-            SELECT r.resolved_at FROM problem_report AS r
+            SELECT r.resolved_at, r.tenant_id, r.category, r.machine_id, m.type AS machine_type
+            FROM problem_report AS r
             JOIN machine AS m ON m.machine_id = r.machine_id
             JOIN manager_building AS mb ON mb.building_id = m.building_id
             WHERE r.report_id = %s AND mb.manager_id = %s
@@ -176,6 +180,13 @@ def resolve_problem_report(report_id):
             resolved_at = database_now(cursor)
             cursor.execute(
                 "UPDATE problem_report SET resolved_at = %s WHERE report_id = %s", (resolved_at, report_id),
+            )
+            # Only the first resolve gets here, so the resident hears about it once.
+            create_notification(
+                cursor, report["tenant_id"], "problem_resolved",
+                f"{machine_label(report['machine_type']).title()} {report['machine_id']}: "
+                f"your report ({CATEGORIES[report['category']]}) was resolved.",
+                created_at=resolved_at,
             )
     return {"report_id": report_id, "resolved_at": utc_iso(resolved_at)}
 

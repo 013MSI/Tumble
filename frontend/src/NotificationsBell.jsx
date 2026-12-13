@@ -11,7 +11,7 @@ const date = buildingFormat({ month: 'short', day: 'numeric' })
 const time = buildingFormat({ hour: 'numeric', minute: '2-digit' })
 const eventIcons = {
   machine_cancelled: 'wrench', booking_soon: 'calendar', waitlist_offer: 'clock',
-  checkin_closing: 'clock', cycle_done: 'check', problem_report: 'alert',
+  checkin_closing: 'clock', cycle_done: 'check', problem_report: 'alert', problem_resolved: 'check',
 }
 
 function NotificationItem({ item, onFollow }) {

@@ -13,12 +13,18 @@ from backend.tests.test_db_integration import upgrade_db  # noqa: F401
 REPORT = "/api/resident/problem-reports"
 REPORTS = "/api/manager/problem-reports"
 BELL = "/api/manager/notifications"
+RESIDENT_BELL = "/api/resident/notifications"
+
+
+def resolved_alerts(client):
+    return [item for item in client.get(RESIDENT_BELL).json["notifications"] if item["kind"] == "problem_resolved"]
 
 
 @pytest.fixture(autouse=True)
 def clean_reports(database):
     yield
     database.execute("DELETE FROM problem_report")
+    database.execute("DELETE FROM notification WHERE kind = 'problem_resolved'")
 
 
 def send(client, machine_id=1, category="leaking", **extra):
@@ -126,3 +132,38 @@ def test_upgrade_adds_both_tables(upgrade_db):
     upgrade_db.execute("DROP TABLE manager_notification, problem_report")
     assert migrate_database() == ["migrate_problem_reports.sql"]
     assert migrate_database() == []
+
+
+def test_resolving_a_report_tells_the_resident_once(database, machine_manager):
+    resident = signed_in_client()
+    report_id = send(resident, category="wont_start").json["report_id"]
+    assert resolved_alerts(resident) == []
+
+    done = machine_manager.post(f"{REPORTS}/{report_id}/resolve").json
+    alert, = resolved_alerts(resident)
+    assert alert["body"] == "Washer 1: your report (Won’t start) was resolved."
+    assert (alert["created_at"], alert["read_at"], alert["booking_id"]) == (done["resolved_at"], None, None)
+
+    # Resolving again keeps the original time and does not ring the resident twice.
+    assert machine_manager.post(f"{REPORTS}/{report_id}/resolve").json == done
+    assert resolved_alerts(resident) == [alert]
+
+
+def test_upgrade_lets_the_inbox_hold_resolved_reports(upgrade_db):
+    upgrade_db.execute(
+        """ALTER TABLE notification DROP CHECK chk_notification_kind, ADD CONSTRAINT chk_notification_kind
+           CHECK (kind IN ('booking_soon', 'checkin_closing', 'cycle_done', 'waitlist_offer', 'machine_cancelled',
+                           'building_announcement'))"""
+    )
+    upgrade_db.execute(
+        """INSERT INTO notification (tenant_id, kind, body, created_at, read_at)
+           VALUES (1, 'building_announcement', 'Kept', UTC_TIMESTAMP(), UTC_TIMESTAMP())"""
+    )
+    assert migrate_database() == ["migrate_problem_resolved_notices.sql"]
+    assert migrate_database() == []
+    upgrade_db.execute(
+        """INSERT INTO notification (tenant_id, kind, body, created_at)
+           VALUES (1, 'problem_resolved', 'Fixed', UTC_TIMESTAMP())"""
+    )
+    upgrade_db.execute("SELECT body, read_at IS NULL FROM notification WHERE tenant_id = 1 ORDER BY notification_id")
+    assert upgrade_db.fetchall()[-2:] == [("Kept", 0), ("Fixed", 1)]
