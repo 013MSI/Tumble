@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCart, removeFromCart, updateCart } from './api'
 import { CartContext, cartCountdown, cartTotal, reconcileHolds } from './cart'
+import CartExpiredDialog from './CartExpiredDialog'
+import { showExpiredNotice } from './cartExpiry'
 import { cartCheckoutKey, cartStorageKey, readCheckout, saveCheckout } from './checkoutSession'
 import { notifyBookingUpdate, subscribeToBookingUpdates } from './bookingUpdates'
 import { useUser } from './UserContext'
@@ -139,6 +141,13 @@ function CartProvider({ children }) {
     if (cartId === id) store(empty)
   }
 
+  // The popup appears on any resident page the moment the hold expires.
+  const expiredNotice = showExpiredNotice({
+    expired,
+    pending,
+    paymentStarted: Boolean(id && readCheckout(cartCheckoutKey(user.id, id))?.request),
+  })
+
   return (
     <CartContext.Provider value={{
       id, items, countdown, expired, pending, error, notice, loading, refresh, replace, remove, paid,
@@ -146,6 +155,12 @@ function CartProvider({ children }) {
       paymentUrl: '/pay?cart=' + id,
     }}>
       {children}
+      {expiredNotice && (
+        // The holds already lapsed on the server, so clearing is local only.
+        <CartExpiredDialog items={items}
+          onRenew={() => replace(items, true)}
+          onClear={() => store(empty, '')} />
+      )}
     </CartContext.Provider>
   )
 }

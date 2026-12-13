@@ -2702,6 +2702,49 @@ a.machines-nav-item:hover {
   gap: 12px;
 }
 
+/* Expired cart popup: hold the times again, or let them go. */
+.cart-expired-dialog {
+  text-align: left;
+}
+
+.cart-expired-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.cart-expired-actions button {
+  justify-content: center;
+  width: 100%;
+  min-height: 46px;
+}
+
+.cart-expired-dialog .logout-error {
+  margin: -8px 0 16px;
+}
+
+/* An expired hold "breathes" red in the header until the resident acts. */
+.cart-clock[data-expired] {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cart-link:has(.cart-clock[data-expired]) {
+    animation: cart-expired-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes cart-expired-breathe {
+  0%, 100% {
+    border-color: var(--color-border);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-danger) 18%, transparent);
+  }
+}
+
 .logout-dialog .logout-actions button {
   font-family: var(--font-body);
   font-size: 14px;
