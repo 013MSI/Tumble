@@ -19,9 +19,9 @@ function MachinePicker({ catalog, missing }) {
   const cart = useCart()
   const remaining = catalog?.remaining_capacity
   const full = remaining === 0 || cart.items.length >= cartLimit
-  const machines = (catalog?.machines ?? []).filter((machine) =>
-    canChooseMachine(machine) && machine.open_slot_count > 0
-  )
+  // Even machines with no openings in the catalog's three-day window have
+  // a calendar where residents can join a day's waitlist or book a later date.
+  const machines = (catalog?.machines ?? []).filter(canChooseMachine)
   return (
     <>
       <section className="signup-intro">
@@ -60,7 +60,7 @@ function MachinePicker({ catalog, missing }) {
         )
       })}
       {!cart.items.length && !machines.length && (
-        <p className="book-picker-empty">No machines have open booking times. <a href="/machines">See all machines</a></p>
+        <p className="book-picker-empty">No machines are available. <a href="/machines">See all machines</a></p>
       )}
     </>
   )
@@ -208,6 +208,7 @@ function ChooseTime({ machine, remaining, retry }) {
   const inCart = (start) => overlapsCart(items, machineId, start, endOf(start).getTime(), existing)
   const openAt = (start) => known.get(start) === true && !inCart(start)
   const dayStarts = starts.filter((start) => localDate(start) === day)
+  const noOpenTimes = ready && !dayStarts.some(openAt)
   // At the limit, times can still be picked to look at; only adding is blocked.
   const chosen = picked.filter(openAt).sort()
   const canAdd = chosen.length > 0 && !blocked
@@ -257,7 +258,7 @@ function ChooseTime({ machine, remaining, retry }) {
   else if (cart.expired && !existing) notice = 'Your hold expired. Review your cart to hold the times again.'
   else if (current?.error) notice = current.error
   else if (!ready) notice = 'Checking start times…'
-  else if (!dayStarts.some(openAt)) notice = 'No open times on this date.'
+  else if (noOpenTimes) notice = 'No open times on this date.'
   else if (picked.length && !chosen.length) notice = 'That time is unavailable. Choose another time.'
   else if (!existing && room > 1) notice = `Pick up to ${room} times, on any days.`
 
@@ -284,7 +285,7 @@ function ChooseTime({ machine, remaining, retry }) {
               const instant = dateLabelInstant(date)
               return (
                 <button key={date} className={date === day ? 'selected' : ''}
-                  disabled={saving || soldOut} aria-pressed={date === day}
+                  disabled={saving} aria-pressed={date === day}
                   aria-label={pickLabel.format(instant) + (count ? `, ${count} picked` : '') + (soldOut ? ', sold out' : '')}
                   onClick={() => chooseDay(date)}>
                   <span className="booking-week-day">{weekdayLabel.format(instant)}</span>
@@ -304,6 +305,7 @@ function ChooseTime({ machine, remaining, retry }) {
           <CalendarDialog dates={dates} day={day} marked={pickedOn}
             onPick={chooseDay} onClose={() => setCalendarOpen(false)} />
         )}
+        {noOpenTimes && <Waitlist key={day} machineId={machineId} date={day} />}
       </section>
       <section className="booking-times">
         <h2>Start time · {pickLabel.format(dateLabelInstant(day))}</h2>

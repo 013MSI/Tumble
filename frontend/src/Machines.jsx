@@ -124,9 +124,9 @@ function Machines({ machinesTitle }) {
         {visibleMachines.map((machine) => {
           const slotsVerified = Number.isInteger(machine.open_slot_count)
           const selected = cart.items.some((item) => item.machine_id === machine.machine_id)
-          // Times stay viewable at the booking limit; the Book page blocks adding.
-          const canBook = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
-            !outOfService.has(machine.status) && (selected || (slotsVerified && machine.open_slot_count > 0))
+          // Keep the calendar accessible for a fully booked day or a later date.
+          const canView = !error && !cart.loading && !cart.pending && !cart.expired && !cart.error &&
+            !outOfService.has(machine.status) && (selected || slotsVerified)
           return (
             <MachineCard key={machine.machine_id} machine={machine} statusLabel={statusLabels[machine.status]}>
               {machine.active_booking_until && (
@@ -153,15 +153,15 @@ function Machines({ machinesTitle }) {
                 {slotsVerified && (
                   <p className="machine-openings">
                     {machine.open_slot_count === 0
-                      ? 'No open slots'
+                      ? 'No slots in the next 3 days'
                       : machine.open_slot_count + (machine.open_slot_count === 1 ? ' open slot' : ' open slots')}
                   </p>
                 )}
                 <button
                   type="button"
                   aria-describedby={'machine-name-' + machine.machine_id}
-                  className={canBook ? 'machine-book primary' : 'machine-book disabled'}
-                  disabled={!canBook}
+                  className={canView ? 'machine-book primary' : 'machine-book disabled'}
+                  disabled={!canView}
                   onClick={() => {
                     // A machine already in the cart can take more times; at the limit, times can still be viewed.
                     window.location.href = '/book?machine=' + machine.machine_id
