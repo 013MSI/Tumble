@@ -979,7 +979,8 @@ a.machines-nav-item:hover {
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34%;
-  align-items: center;
+  /* Keep the washer's landing points fixed as booking messages load or wrap. */
+  align-items: start;
   column-gap: clamp(8px, 2vw, 24px);
   min-height: clamp(144px, 16vw, 196px);
   margin-top: 20px;
@@ -995,7 +996,7 @@ a.machines-nav-item:hover {
   display: grid;
   gap: 10px;
   /* Leave headroom for the helper jumping across the title. */
-  padding-block: clamp(38px, 4.6vw, 60px) 16px;
+  padding-block: clamp(48px, 6vw, 72px) 16px;
 }
 
 .machines-heading-art {
@@ -1283,7 +1284,6 @@ a.machines-nav-item:hover {
   .machines-heading-copy {
     grid-column: 1 / -1;
     grid-row: 1;
-    align-self: start;
     padding-top: clamp(42px, 12vw, 50px);
     gap: 14px;
   }
