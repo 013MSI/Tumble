@@ -12,6 +12,7 @@ Kinds:
   machine_cancelled a machine outage or maintenance cancelled a booking
   waitlist_offer   a machine opened up for someone on the waitlist (created by waitlist.py)
   building_announcement  a manager posted a message to the building's current residents
+  problem_resolved  a manager resolved a problem this resident reported (created by problems.py)
 
 create_notification() is the shared primitive. Other modules (e.g. waitlist) import it
 to record an alert inside their own transaction.
@@ -45,6 +46,7 @@ NOTIFY_LOOKBACK = timedelta(hours=24)
 
 VALID_KINDS = (
     "booking_soon", "checkin_closing", "cycle_done", "waitlist_offer", "machine_cancelled", "building_announcement",
+    "problem_resolved",
 )
 
 

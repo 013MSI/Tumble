@@ -5,6 +5,7 @@ import { subscribeToBookingUpdates } from './bookingUpdates'
 import { BUILDING_TIME_ZONE } from './buildingTime'
 import CancelBookingDialog from './CancelBookingDialog'
 import { machineLabel } from './cart'
+import ReportProblemDialog from './ReportProblemDialog'
 import './CurrentBookings.css'
 
 const dateFormat = { weekday: 'short', month: 'short', day: 'numeric', timeZone: BUILDING_TIME_ZONE }
@@ -56,6 +57,9 @@ function CurrentBookings() {
   const [notice, setNotice] = useState('')
   const cancelTrigger = useRef(null)
   const noticeLine = useRef(null)
+  // The machine in the report dialog. A machine can break while the resident is at it, so
+  // every card from check-in onward offers the same report as the Machines page.
+  const [reporting, setReporting] = useState(null)
 
   const load = useCallback(() => {
     const requestId = ++latestRequest.current
@@ -274,10 +278,26 @@ function CurrentBookings() {
                     <strong>Completed</strong>
                   </div>
                 )}
+
+                {state.phase !== 'upcoming' && (
+                  <button
+                    type="button"
+                    className="machine-report current-booking-report"
+                    aria-haspopup="dialog"
+                    aria-label={`Report a problem with ${machineName}`}
+                    onClick={() => setReporting(booking)}
+                  >
+                    Report a problem
+                  </button>
+                )}
               </article>
             )
           })}
         </div>
+      )}
+
+      {reporting && (
+        <ReportProblemDialog key={reporting.booking_id} machine={reporting} onClose={() => setReporting(null)} />
       )}
 
       {cancelling && (
