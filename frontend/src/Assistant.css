@@ -302,13 +302,6 @@
   margin: 0;
 }
 
-.assistant-source {
-  display: block;
-  margin-top: 6px;
-  color: var(--color-text-2);
-  font-size: 11px;
-}
-
 .assistant-typing {
   display: flex;
   gap: 4px;
