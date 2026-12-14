@@ -45,7 +45,6 @@ function Message({ message, onConfirm, confirming }) {
           ))}
         </ul>
       )}
-      {message.source === 'rules' && <small className="assistant-source">Matched without AI</small>}
     </li>
   )
 }
@@ -130,7 +129,7 @@ export default function AssistantWidget({ introTitle }) {
       const answer = await askAssistant({ message, previousIntent, cartId: assistantCartId(cart) })
       if (answer.intent) setPreviousIntent(answer.intent)
       setMessages((current) => [...current, {
-        role: 'assistant', text: answer.reply, proposals: answer.proposals, source: answer.source,
+        role: 'assistant', text: answer.reply, proposals: answer.proposals,
       }])
     } catch (failure) {
       setError(failure.message)
