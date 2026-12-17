@@ -1,152 +1,240 @@
 # Tumble
-CSC33600 Introduction to Database Systems Final Project
 
-## Project Overview
+Tumble lets residents of an apartment building book the shared laundry room. Residents see which washers and dryers are free, reserve a time, pay, and get a reminder when it's time to check in. Property managers run their machines, deal with reported problems, and track usage and revenue. The Tumble team sees how every building is doing.
 
-**Project:** Building Laundry Application  
-**Product Name:** Tumble
+Tumble was built as part of CSC33600 Introduction to Database Systems at CCNY.
 
-Tumble is an  application that helps apartment buildings manage shared in-building laundry rooms. Residents can view machine availability, book washers and dryers, and pay for their reservations through the app. Property managers can register and manage machines, set pricing and cycle lengths, and access usage and revenue reports.
+![The resident Machines page](docs/screenshots/resident-machines.png)
 
-The application uses a relational database to efficiently organize and store information across multiple related tables.
+## Why
 
-## Tech Stack
+Residents usually can't tell whether a machine is free until they walk to the laundry room, and managers have little idea how the machines are used or what they earn. Tumble gives both sides one place to see machine status, bookings and payments, all kept in a single relational database.
 
-Tumble will be developed using the following technologies:
-
-- **Frontend:** React.js
-- **Backend:** Python (Flask)
-- **Database:** SQL (Relational Database)
-- **Documentation:** Markdown
-- **Containerization:** Docker Compose
-
-## Team & Work Distribution
-
-Our team will distribute the project work evenly among team members. Each member will contribute to the database design, implementation, testing, and documentation.
-
-## Problem
-
-Apartment residents often have no way to know whether a laundry machine is available before walking to the laundry room. This can lead to wasted trips, long wait times, and uncertainty about when machines will become available.
-
-Building managers also have limited visibility into machine usage, bookings, and laundry revenue.
-
-Tumble addresses these problems by providing a centralized system for both residents and property managers.
-
-
-## Solution
-
-Tumble allows:
+## Features
 
 ### Residents
-- Create an account associated with their apartment building
-- Log in securely
-- View available washers and dryers
-- Book machines for specific time slots
-- Reserve multiple machines when permitted by their booking capacity
-- Pay for bookings through the application
-- View booking and payment history
 
-### Property Managers
-- Register their apartment building
-- Add and manage laundry machines
-- Set machine prices
-- Set cycle durations
-- Monitor machine status
-- Select a building in **Overview** and use **Announce** to send up to 500 characters to its current residents
-- View laundry usage
-- View revenue and payment reports
+- Sign up for an apartment building and see every washer and dryer: price, cycle length, booking hours and open times.
+- Book up to five machines in one checkout. Times are held for a few minutes while you pay. Payment is simulated with test cards.
+- Ask the booking assistant in plain words, for example "washer tomorrow after 8". It suggests open times. You still confirm and pay yourself.
+- Check in during the window before your booking. A timer then counts down the cycle.
+- Cancel up to the moment the booking starts. The refund depends on how early you cancel.
+- Join a waitlist when a machine is full for the day. If someone cancels, the first person in line gets an exclusive ten-minute offer.
+- Earn Tumble Points: ten points per dollar spent, each worth one cent at checkout.
+- Report a broken machine, and get told when the manager has fixed it.
+- The notification bell covers upcoming bookings, check-in reminders, finished cycles, cancellations, waitlist offers and building announcements.
+- History lists past bookings, payments, refunds and points.
+
+### Property managers
+
+![The manager Overview page](docs/screenshots/manager-overview.png)
+
+- See every building they manage: machines that need attention, machine status, machines in use now, and the building's share of revenue.
+- Add machines and set price, cycle length, booking hours and status. Schedule maintenance ahead of time.
+- Taking a machine out of order cancels its upcoming bookings and refunds residents in full. Other machines in the same checkout keep their bookings.
+- Get a bell alert for each problem report. Resolve it or mark the machine out of order from **Problems**.
+- Send announcements of up to 500 characters to a building's residents.
+- Usage and revenue reports by building and date range, with CSV export.
 
 ### Developers (the Tumble team)
-- See Tumble's net (its 20% commission minus the Tumble Points it pays for), revenue and refunds across every building
-- Compare a period with the previous one, by day or by week
-- Track active buildings and residents, new sign-ups, and unspent Tumble Points
-- Search, sort and export every building, and open one for its managers, machines and chart
 
-There is no developer sign-up. Create an account from the command line; it asks for a name, email and password:
+![The developer Overview page](docs/screenshots/developer-overview.png)
+
+- See Tumble's net (its 20% commission minus the Tumble Points it pays for), revenue and refunds across all buildings, compared with the previous period.
+- Track active buildings and residents, new sign-ups and unspent points.
+- Search, sort and export buildings, and open any building to see its managers, machines and chart.
+
+There is no developer sign-up. Create a developer account from the command line. It asks for a name, email and password:
 
 ```sh
 docker compose run --rm migrate python -m backend.create_developer   # with Docker
 python -m backend.create_developer                                   # without Docker
 ```
 
-Developers log in on the normal login page and land on `/dev`. Buildings and accounts that existed before this upgrade show "Before tracking" as their sign-up date.
+## Tech stack
 
-### Machine outages
+| Layer | What we used |
+| --- | --- |
+| Frontend | React 19 and Vite, with plain JavaScript and CSS |
+| Backend | Python 3 and Flask 3: REST JSON API with session cookie login |
+| Database | MySQL 8 through `mysql-connector-python`, with hand-written SQL and no ORM |
+| Booking assistant | Groq (`https://console.groq.com/home`) or any OpenAI-compatible API. Without one, a built-in phrase matcher takes over. |
+| Serving | Nginx serves the built frontend and forwards `/api` to Gunicorn |
+| Packaging and CI | Docker Compose and GitHub Actions |
 
-When a manager marks a machine **Maintenance** or **Unavailable**, Tumble cancels all upcoming bookings and unfinished cycles on that machine, including checked-in cycles. Residents get a full simulated refund of the original charge. Other machines in the same checkout keep their reservations. Unpaid holds on the affected machine are released immediately.
+## Quick start with Docker
 
-The resident bell links each cancellation to **History**, which keeps the reason, simulated cash refund and any points returned. Restoring a machine opens it for new bookings without reinstating cancelled ones.
-
-### Problem reports
-
-On **Machines**, a resident selects **Report a problem** on a machine, picks what's wrong and can add a description. Each manager of that building gets a bell alert linking to **Problems**, which lists reports from all of their buildings. There they can resolve the report or mark the machine out of order, which cancels and refunds its bookings as described above. Marking it out of order keeps the report open until the machine is fixed and the report is resolved. A resident can't repeat a report that is still open.
-
-### Resident notifications, waitlists and rewards
-
-- The bell checks for updates every 20 seconds while a resident page is open. It shows building announcements, upcoming bookings within 30 minutes, check-in reminders during the final three minutes, finished cycles, machine cancellations and live waitlist offers. Opening it marks messages read.
-- In **Book**, choose a machine and date. **Join waitlist** appears only when reservations fill all of that machine’s regular start times that day. Temporary holds and maintenance alone do not qualify. Existing lines and offers appear under Current bookings. Residents with older building-wide entries can leave them and select a specific machine and date.
-- A cancellation gives the first eligible resident an exclusive hold for up to ten minutes, ending no later than the start time. Opening the offer takes the resident through checkout, with points available and their normal cart preserved. Skipping or timing out passes that time to the next person and keeps the resident eligible for different openings that day.
-- **Tumble Points** appear under the resident’s name in the desktop sidebar or at the top of Account on phones and tablets. Select the balance to see its dollar value, progress and recent activity. Completed bookings earn ten points per dollar, rounded down per machine. Checkouts that use points do not earn more points. Each point is worth one cent at checkout.
-
-
-## Run the demo with Docker
-
-1. Install Docker with Compose v2. If you do not have a `.env` file, copy `.env.example` to `.env` in the repo root.
-2. Set `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, and `FLASK_SECRET_KEY` in `.env`. Use the original MySQL credentials if reusing a database volume. Docker publishes MySQL on `MYSQL_PORT` by default. Set `TUMBLE_MYSQL_PORT` in the same file to give Docker a separate port, or set `TUMBLE_HTTP_PORT` if port 8080 is taken.
-3. From the repo root, build the app and start the stack.
+1. Install Docker with Compose v2, then copy `.env.example` to `.env` in the repository root.
+2. In `.env`, set `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD` and `FLASK_SECRET_KEY`. Port settings are listed under [Configuration](#configuration).
+3. Start everything:
 
    ```sh
    docker compose up --build --detach --wait
    ```
 
-4. Open [Tumble](http://localhost:8080). For a fresh database, sign in as `james@tumble.test` or `manager1@tumble.test` with the demo password `password123`. The checkout accepts simulated payments.
+4. Open <http://localhost:8080> and sign in with a demo account.
 
-Compose starts MySQL, runs the database upgrades, and serves the built frontend with Flask behind the same `/api` URL. For an existing database, run from the same Compose project so it uses the existing `tumble_db_data` volume. The upgrade also cancels and refunds eligible bookings on machines already offline. Running it again won't duplicate refunds.
+Compose starts MySQL, applies any database upgrades, starts the API, and serves the site.
 
-Use `docker compose ps` to check service health, `docker compose logs migrate api web` to troubleshoot startup, and `docker compose down` to stop the stack and keep the database volume.
+| Command | Use |
+| --- | --- |
+| `docker compose ps` | Check that the services are healthy |
+| `docker compose logs migrate api web` | Troubleshoot startup |
+| `docker compose down` | Stop the app and keep the data |
 
-The default web binding is localhost. For a hosted demo, put the web service behind an HTTPS reverse proxy and set `TUMBLE_SECURE_COOKIES=1`. Use private access for a deployment that contains the seeded demo accounts.
+### Demo accounts
 
-### Optional local HTTPS
+Every demo account uses the password `password123`.
 
-For manual test-card checkout over HTTPS, place a locally trusted PEM certificate valid for `127.0.0.1` and `localhost` in `.local-https/localhost.crt` and its private key in `.local-https/localhost.key`. Git ignores this directory. Keep the key private. Compose reads these files without installing certificates on the host.
+| Role | Email | Building |
+| --- | --- | --- |
+| Resident | `james@tumble.test` | Harlem Heights |
+| Resident | `nina@tumble.test` | Riverside Lofts |
+| Resident | `sofia@tumble.test` | Hamilton Terrace |
+| Manager | `manager1@tumble.test` | Harlem Heights |
+| Manager | `manager2@tumble.test` | Riverside Lofts |
+| Manager | `manager3@tumble.test` | Hamilton Terrace |
 
-```sh
-docker compose -f docker-compose.yml -f docker-compose.https.yml up --build --detach --wait
-```
-
-The override enables secure session cookies and redirects the local HTTP address to [https://127.0.0.1:8443](https://127.0.0.1:8443). Start a new cart there because browser session storage is separate for each origin. Continue to use test card details only.
+The full list is at the top of the sample data in [`db/schema.sql`](db/schema.sql). To get a developer account, run `create_developer` as shown above.
 
 ## Run without Docker
 
-1. **Configure the database connection.** Copy `.env.example` to `.env` in the repo root and fill in the MySQL settings. The backend loads this file automatically.
-2. **Initialize a fresh local database.** In the MySQL client as root, with the password from your `.env`:
+You need Python 3.11 or newer, Node 22 and MySQL 8.
+
+1. Copy `.env.example` to `.env` and fill in the MySQL settings. The backend reads this file automatically.
+2. Create the database. In the MySQL client as root, use the same user and password as in `.env`:
+
    ```sql
    CREATE DATABASE IF NOT EXISTS tumble;
-   CREATE USER IF NOT EXISTS 'tumble_app'@'localhost' IDENTIFIED BY 'your_password';
-   GRANT ALL PRIVILEGES ON tumble.* TO 'tumble_app'@'localhost';
+   CREATE USER IF NOT EXISTS 'tumble_user'@'localhost' IDENTIFIED BY 'change_me';
+   GRANT ALL PRIVILEGES ON tumble.* TO 'tumble_user'@'localhost';
+   USE tumble;
    SOURCE db/schema.sql;
    ```
-   Skip this step if the database already exists.
-3. **Apply database upgrades and start the backend** from the repository root (http://127.0.0.1:5000).
-   ```
+
+3. Install the backend, apply upgrades, and start the API on <http://127.0.0.1:5000>:
+
+   ```sh
    python -m pip install -r backend/requirements.txt
    python -m backend.migrate_db
    python -m backend.app
    ```
-4. **Start the frontend** in a second terminal (http://localhost:5173):
-   ```
+
+4. In a second terminal, start the frontend on <http://localhost:5173>:
+
+   ```sh
    cd frontend
    npm install
    npm run dev
    ```
 
-The sample data's demo accounts all use the password `password123`; they are listed at the top of the sample data section in `db/schema.sql`.
+## Configuration
 
-## Database Design / Data Model
-### Before 
-<img width="500" alt="Tumble db" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
+All settings live in `.env`. [`.env.example`](.env.example) describes each one.
 
-### After
-<img width="8191" height="2779" alt="Tumble Booking Payment Data Model-2026-12-07-005103" src="https://github.com/user-attachments/assets/cda78d16-bbfe-4b59-b2c4-2156042f3155" />
+- `TUMBLE_HTTP_PORT` changes the web port from 8080. `TUMBLE_MYSQL_PORT` gives Docker's MySQL its own port.
+- `GROQ_API_KEY` turns on the AI booking assistant. Without a key, the assistant still understands common phrases.
+- `TUMBLE_SECURE_COOKIES=1` is for serving over HTTPS. For local HTTPS, see [`docker-compose.https.yml`](docker-compose.https.yml).
 
+The site listens only on localhost by default. Because the sample data includes demo accounts with a shared password, don't put it on a public address.
+
+## How the database is used
+
+The database is the core of Tumble, so most of the important rules are enforced in MySQL itself rather than only in Python.
+
+- **Constraints.** Foreign keys with `ON DELETE CASCADE`, `UNIQUE` keys and `CHECK` constraints protect the data. For example, a booking can have only one payment, a refund can't exceed the charge, and the same notification can't be stored twice.
+- **Transactions and row locks.** Holding, paying for and cancelling bookings happen inside transactions that lock rows with `SELECT ... FOR UPDATE`. Rows are always locked in the same order: tenant, then machine, then booking. That way two residents can't book the same time, and one machine going down can't half-refund a checkout.
+- **Overlap checks.** A new booking is accepted only if no existing booking, hold or maintenance window on that machine overlaps it.
+- **Reports in SQL.** Usage, revenue, commission and refund figures are computed with `GROUP BY` queries over bookings and payments.
+- **Migrations.** [`db/schema.sql`](db/schema.sql) builds a fresh database with sample data. `python -m backend.migrate_db` brings an older database up to date by running the `db/migrate_*.sql` files it still needs. It is safe to run more than once.
+- **Notifications.** Notifications are stored as rows and created when the bell checks for new ones, which it does every 20 seconds. Booking pages refresh every 5 seconds. There are no WebSockets.
+
+### Data model
+
+<img width="8191" height="2779" alt="Tumble data model" src="https://github.com/user-attachments/assets/cda78d16-bbfe-4b59-b2c4-2156042f3155" />
+
+The diagram below matches the current [`db/schema.sql`](db/schema.sql), including the tables added since the image above was made:
+
+```mermaid
+erDiagram
+    building ||--o{ tenant : houses
+    building ||--o{ machine : has
+    building ||--o{ announcement : posts
+    building ||--o{ manager_building : "managed through"
+    manager ||--o{ manager_building : manages
+    machine ||--o{ maintenance_window : schedules
+    tenant ||--o{ booking_hold : "holds while paying"
+    machine ||--o{ booking_hold : "is held"
+    tenant ||--o{ booking : makes
+    machine ||--o{ booking : "is booked"
+    booking ||--o| payment : "paid by"
+    booking ||--o| booking_cancellation : "cancelled by"
+    tenant ||--o{ tenant_points_ledger : earns
+    booking ||--o{ tenant_points_ledger : "earns or spends"
+    tenant ||--o{ notification : receives
+    tenant ||--o{ waitlist_entry : joins
+    machine |o--o{ waitlist_entry : "waited for"
+    waitlist_entry ||--o{ waitlist_offer : offers
+    tenant ||--o{ problem_report : reports
+    machine ||--o{ problem_report : "is reported"
+    manager ||--o{ manager_notification : "is alerted"
+    problem_report ||--o{ manager_notification : alerts
+```
+
+Every manager has a home building and can manage more buildings through `manager_building`. The `developer` table stands alone.
+
+<details>
+<summary>Original data model from the start of the project</summary>
+
+<img width="500" alt="Original Tumble data model" src="https://github.com/user-attachments/assets/4a7044a4-7c95-4df7-bdc1-f565e853a8ae" />
+
+</details>
+
+## Project layout
+
+```text
+backend/     Flask API: one module per area (bookings, cart, waitlist, problems, reports ...)
+  tests/     pytest suite
+db/          schema.sql (fresh database and sample data), migrate_*.sql (upgrades), reset.sql
+frontend/    React app (src/) and the Nginx config used in Docker
+docs/        Screenshots, workflow designs and feature notes
+```
+
+## Tests and CI
+
+```sh
+# Backend, from the repository root
+python -m pytest
+
+# Frontend
+cd frontend
+npm run lint
+node --test src/*.test.js
+npm run build
+```
+
+Most backend tests need a real MySQL server. Without one, they are skipped. Each test creates and drops its own database, so point the tests at a server where root can do that, such as the Compose database:
+
+```sh
+TUMBLE_TEST_MYSQL_PORT=3306 TUMBLE_TEST_MYSQL_PASSWORD=<MYSQL_ROOT_PASSWORD> python -m pytest
+```
+
+Every pull request runs [GitHub Actions](.github/workflows/python-app.yml) with three jobs:
+
+- **Backend** runs the full pytest suite against MySQL 8.
+- **Frontend** lints, tests and builds the app.
+- **Docker** starts the whole stack and signs in.
+
+## Team
+
+Tumble was mainly designed and built by:
+
+- **[013MSI](https://github.com/013MSI):** set the database and ERD requirements and designed the app's features. Built sign-up, login and accounts; the design system; manager machine and building settings; usage and revenue reports with the 20% commission; booking hours and building time zones; the AI booking assistant; responsive navigation; booking history and cancellations; the developer dashboard; problem reports; and the CI workflow.
+- **Fuad Rabbi ([Rabbi-1](https://github.com/Rabbi-1)):** the Flask backend and database connection; the machine, booking, checkout and cancellation APIs; resident booking, payments and history; Docker Compose packaging; the multi-machine cart and check-in; automatic refunds when a machine goes out of order; manager buildings, reports and CSV export; waitlist offers; the Tumble Points interface; announcements; test-card checkout; and the data model diagrams.
+
+With contributions from:
+
+- **[Hsaung23](https://github.com/Hsaung23):** the first schema and environment setup, database integration tests, and resident notifications and waitlists.
+- **Nadim ([nadim-sid](https://github.com/nadim-sid)):** the early resident and manager screens, time-based cancellation refunds, and pricing and Tumble Points.
+- **Mohamed Ibrahim ([mohamedreda06](https://github.com/mohamedreda06)):** workflow designs, current bookings with check-in and timer, and reporting problems from a booking.
+- **[mobinboy12](https://github.com/mobinboy12):** the React app scaffold and API connection, multiple buildings per manager, and scheduled maintenance.
