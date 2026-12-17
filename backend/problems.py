@@ -9,27 +9,16 @@ it leaves the report open, because the machine still needs fixing.
 
 from datetime import timedelta
 
-from flask import Blueprint
-from mysql.connector import Error as MySQLError
+from .auth import require_manager, require_resident_id
+from .booking_rules import (
+    booking_transaction, database_now, get_booking_machine, get_booking_tenant, settle_bookings,
+)
+from .notifications import create_notification, machine_label
+from .routes import manager_transaction
+from .timeutil import optional_utc_iso, utc_iso
+from .web import MYSQL_INT_MAX, ApiError, api_blueprint, read_json
 
-if __package__:
-    from .bookings import (
-        MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction, database_now,
-        get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
-    from .notifications import create_notification, machine_label
-    from .routes import json_object, manager_transaction, optional_utc_iso, require_manager
-else:
-    from bookings import (
-        MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction, database_now,
-        get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
-    from notifications import create_notification, machine_label
-    from routes import json_object, manager_transaction, optional_utc_iso, require_manager
-
-problems = Blueprint("problems", __name__, url_prefix="/api")
-problems.register_error_handler(BookingError, booking_error)
-problems.register_error_handler(MySQLError, booking_database_error)
+problems = api_blueprint("problems", __name__, "/api", database_errors=True)
 
 CATEGORIES = {
     "wont_start": "Won’t start",
@@ -45,37 +34,31 @@ MAX_DESCRIPTION = 500
 SHOW_RESOLVED_FOR = timedelta(days=30)
 
 
-@problems.after_request
-def prevent_response_caching(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
 @problems.post("/resident/problem-reports")
 def report_problem():
     tenant_id = require_resident_id()
-    data = json_object("Invalid problem report")
+    data = read_json("Invalid problem report")
     machine_id = data.get("machine_id")
     if type(machine_id) is not int or not 1 <= machine_id <= MYSQL_INT_MAX:
-        raise BookingError("machine_id must be a positive MySQL INT", 400)
+        raise ApiError("machine_id must be a positive MySQL INT", 400)
     category = data.get("category")
     if not isinstance(category, str) or category not in CATEGORIES:
-        raise BookingError("Choose what’s wrong", 400)
+        raise ApiError("Choose what’s wrong", 400)
     description = data.get("description", "")
     if not isinstance(description, str):
-        raise BookingError("description must be text", 400)
+        raise ApiError("description must be text", 400)
     description = description.strip()
     if len(description) > MAX_DESCRIPTION:
-        raise BookingError(f"Use {MAX_DESCRIPTION} characters or fewer", 400)
+        raise ApiError(f"Use {MAX_DESCRIPTION} characters or fewer", 400)
     if category == "other" and not description:
-        raise BookingError("Describe the problem", 400)
+        raise ApiError("Describe the problem", 400)
 
     with booking_transaction() as cursor:
         # The lock also makes a double submit wait, so the check below sees the first report.
         tenant = get_booking_tenant(cursor, tenant_id, lock=True, missing_status=401)
         machine = get_booking_machine(cursor, machine_id)
         if machine["building_id"] != tenant["building_id"]:
-            raise BookingError("Machine not found", 404)
+            raise ApiError("Machine not found", 404)
         cursor.execute(
             """
             SELECT 1 FROM problem_report
@@ -84,7 +67,7 @@ def report_problem():
             (tenant_id, machine_id, category),
         )
         if cursor.fetchone() is not None:
-            raise BookingError(
+            raise ApiError(
                 "You already reported this. Your building manager has it.", 409, code="already_reported",
             )
         now = database_now(cursor)
@@ -174,7 +157,7 @@ def resolve_problem_report(report_id):
         )
         report = cursor.fetchone()
         if report is None:
-            raise BookingError("Report not found", 404)
+            raise ApiError("Report not found", 404)
         resolved_at = report["resolved_at"]
         if resolved_at is None:
             resolved_at = database_now(cursor)

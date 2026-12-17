@@ -1,20 +1,16 @@
 import { useEffect, useState } from 'react'
-import { addMachine, deleteMachine, setBuildingMachineHours, updateMachine } from './api'
-import { closingHours, DEFAULT_CLOSE_HOUR, DEFAULT_OPEN_HOUR, hoursLabel, openingHours } from './bookingTimes'
+import { hoursLabel } from './bookingTimes'
+import BuildingHours from './BuildingHours'
 import { notifyBookingUpdate } from './bookingUpdates'
 import { money } from './cart'
 import MachineCard from './MachineCard'
-import MachineConfirmation from './MachineConfirmation'
+import MachineEditor from './MachineEditor'
 import MachineIcon from './MachineIcon'
-import {
-  machineName, machineSavedMessage, machineStatuses, offlineStatuses, outsideHoursNote, reservationTime,
-} from './managerData'
+import { machineName, machineSchedule, machineStatuses, offlineStatuses } from './managerData'
 import ManagerIcon from './ManagerIcon'
 import ManagerLayout from './ManagerLayout'
-import ManagerModal from './ManagerModal'
 import { useManagerMachines } from './useManagerMachines'
 import { useUser } from './UserContext'
-import { formatCents, splitMachinePrice } from './pricing'
 import './ManageMachines.css'
 
 const filters = { all: 'All', ...machineStatuses }
@@ -33,20 +29,12 @@ function matches(filter, status) {
   return filter === 'all' || filter === status
 }
 
-function schedule(machine) {
-  if (machine.status === 'maintenance') return 'Offline for repairs'
-  if (machine.status === 'out_of_order') return 'Out of service'
-  if (machine.active_booking_until) return 'Until ' + reservationTime(machine.active_booking_until)
-  if (machine.next_booking_at) return 'Next at ' + reservationTime(machine.next_booking_at)
-  return 'No bookings'
-}
-
 function InventoryCard({ machine, onOpen }) {
   const scheduleId = 'machine-schedule-' + machine.machine_id
   return (
     <MachineCard machine={machine} statusLabel={machineStatuses[machine.status]} className="inventory-card">
       <div className="machine-card-bottom">
-        <p className="machine-openings" id={scheduleId}>{schedule(machine)}</p>
+        <p className="machine-openings" id={scheduleId}>{machineSchedule(machine)}</p>
         <button type="button" className="machine-book primary" onClick={onOpen} aria-haspopup="dialog"
           aria-label={'Manage ' + machineName(machine)} aria-describedby={scheduleId}>
           Manage <span aria-hidden="true">→</span>
@@ -85,7 +73,7 @@ function InventoryList({ machines, onOpen }) {
                   <span>{machine.duration_min} min</span>
                 </span>
                 <span className="inventory-schedule" id={id + '-schedule'}>
-                  {schedule(machine)}
+                  {machineSchedule(machine)}
                   <span className="inventory-hours">{hoursLabel(machine)}</span>
                 </span>
                 <span className="inventory-manage"><span>Manage</span><ManagerIcon name="chevron-right" size={16} /></span>
@@ -122,264 +110,6 @@ function InventoryToolbar({ machines, filter, setFilter, view, onViewChange, cou
         ))}
       </div>
     </div>
-  )
-}
-
-// Problems the server would also reject, shown before saving.
-function hoursProblem(open, close, cycle) {
-  if (close <= open) return 'Closing time must be after opening time.'
-  if (Number(cycle) > (close - open) * 60) return `A ${cycle}-minute cycle doesn’t fit in these hours.`
-  return ''
-}
-
-function HoursFields({ idPrefix, open, close, onOpen, onClose, problem, hint }) {
-  return (
-    <div className="manager-field inventory-hours-field">
-      <span className="manager-field-label" id={idPrefix + '-label'}>Booking hours</span>
-      <div className="manager-form-row" role="group" aria-labelledby={idPrefix + '-label'}>
-        <div className="manager-field">
-          <label htmlFor={idPrefix + '-open'}>Opens</label>
-          <select id={idPrefix + '-open'} value={open} onChange={event => onOpen(Number(event.target.value))}>
-            {openingHours.map(hour => <option key={hour.value} value={hour.value}>{hour.label}</option>)}
-          </select>
-        </div>
-        <div className="manager-field">
-          <label htmlFor={idPrefix + '-close'}>Closes</label>
-          <select id={idPrefix + '-close'} value={close} onChange={event => onClose(Number(event.target.value))}>
-            {closingHours.map(hour => <option key={hour.value} value={hour.value}>{hour.label}</option>)}
-          </select>
-        </div>
-      </div>
-      <p data-warning={Boolean(problem)} role={problem ? 'alert' : undefined}>
-        {problem || hint}
-      </p>
-    </div>
-  )
-}
-
-function MachineEditor({ machine, building, onClose, onSaved, refresh }) {
-  // Keep unsaved edits separate from polling. Only submit fields the manager changed.
-  const [original] = useState(machine)
-  const [type, setType] = useState(original?.type ?? 'washer')
-  const [price, setPrice] = useState(original?.cost ?? '3.50')
-  const [priceTouched, setPriceTouched] = useState(false)
-  const [cycle, setCycle] = useState(original?.duration_min ?? 45)
-  const [status, setStatus] = useState(original?.service_status ?? 'available')
-  const [openHour, setOpenHour] = useState(original?.open_hour ?? DEFAULT_OPEN_HOUR)
-  const [closeHour, setCloseHour] = useState(original?.close_hour ?? DEFAULT_CLOSE_HOUR)
-  const [review, setReview] = useState(null)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const changes = {}
-  if (type !== original?.type) changes.type = type
-  if (!original || Number(price) !== Number(original.cost)) changes.cost = Number(price).toFixed(2)
-  if (Number(cycle) !== original?.duration_min) changes.duration_min = Number(cycle)
-  if (status !== original?.service_status) changes.status = status
-  if (openHour !== original?.open_hour) changes.open_hour = openHour
-  if (closeHour !== original?.close_hour) changes.close_hour = closeHour
-  const hoursError = hoursProblem(openHour, closeHour, cycle)
-  const takingOffline = machine && offlineStatuses.includes(changes.status)
-  const priceBreakdown = splitMachinePrice(price)
-
-  function submit(event) {
-    event.preventDefault()
-    if (takingOffline) {
-      // Freeze the count shown in this review so the server can detect new bookings.
-      setReview({ count: machine.reservation_count, active: Boolean(machine.active_booking_until) })
-    } else {
-      void save()
-    }
-  }
-
-  async function save() {
-    setBusy(true)
-    setError('')
-    try {
-      if (review?.remove) {
-        await deleteMachine(machine.machine_id)
-        onSaved(machineName(machine) + ' removed.')
-      } else if (machine) {
-        const updated = await updateMachine(machine.machine_id, takingOffline
-          ? { ...changes, expected_reservation_count: review.count }
-          : changes)
-        onSaved(machineSavedMessage(updated))
-      } else {
-        const added = await addMachine(changes)
-        onSaved(machineName(added) + ' added.')
-      }
-    } catch (err) {
-      setReview(null)
-      if (err.code === 'outage_changed') refresh()
-      setError(err.message)
-      setBusy(false)
-    }
-  }
-
-  return (
-    <ManagerModal className="inventory-editor" titleId="machine-editor-title" busy={busy} onClose={onClose}>
-      <div className="inventory-heading">
-        <div>
-          <h2 id="machine-editor-title">{machine ? 'Edit ' + machineName(machine) : 'Add machine'}</h2>
-          <p>{building}</p>
-        </div>
-        <button type="button" className="inventory-close" aria-label="Close dialog" onClick={onClose} disabled={busy}>
-          <ManagerIcon name="close" size={20} />
-        </button>
-      </div>
-
-      {machine && (
-        <div className="inventory-preview">
-          <MachineIcon type={machine.type} />
-          <div>
-            <span className="machine-status" data-status={machine.status}>{machineStatuses[machine.status]}</span>
-            <p>{schedule(machine)}</p>
-            {machine.reservation_count > 0 && (
-              <p>{machine.reservation_count} {machine.reservation_count === 1 ? 'booking' : 'bookings'} total</p>
-            )}
-          </div>
-        </div>
-      )}
-
-      <form onSubmit={submit}>
-        <fieldset disabled={busy}>
-          <div className="manager-field">
-            <label htmlFor="machine-type">Type</label>
-            <select id="machine-type" value={type} onChange={event => {
-              const nextType = event.target.value
-              setType(nextType)
-              if (!original && !priceTouched) setPrice(nextType === 'washer' ? '3.50' : '2.50')
-            }}>
-              <option value="washer">Washer</option>
-              <option value="dryer">Dryer</option>
-            </select>
-          </div>
-          <div className="manager-form-row">
-            <div className="manager-field">
-              <label htmlFor="machine-price">Price ($)</label>
-              <input id="machine-price" type="number" required min="0" max="9999.99" step="0.01"
-                value={price} onChange={event => { setPrice(event.target.value); setPriceTouched(true) }} />
-            </div>
-            <div className="manager-field">
-              <label htmlFor="machine-cycle">Cycle length (min)</label>
-              <input id="machine-cycle" type="number" required min="1" max="240" step="1"
-                value={cycle} onChange={event => setCycle(event.target.value)} />
-            </div>
-          </div>
-          <section className="manager-price-preview" aria-label="Estimated earnings" aria-live="polite">
-            <div className="manager-price-preview-title">Estimated earnings per cycle</div>
-            {priceBreakdown ? (
-              <div className="manager-price-preview-split">
-                <div>
-                  <span>Building · 80%</span>
-                  <strong>${formatCents(priceBreakdown.buildingCents)}</strong>
-                </div>
-                <div>
-                  <span>Tumble · 20%</span>
-                  <strong>${formatCents(priceBreakdown.tumbleCents)}</strong>
-                </div>
-              </div>
-            ) : <small>Enter a valid price to preview the split.</small>}
-          </section>
-          <div className="manager-field">
-            <label htmlFor="machine-status">Service status</label>
-            <select id="machine-status" value={status} aria-describedby="service-hint"
-              onChange={event => setStatus(event.target.value)}>
-              {['available', ...offlineStatuses].map(value => (
-                <option key={value} value={value}>{machineStatuses[value]}</option>
-              ))}
-            </select>
-            <p id="service-hint" data-warning={Boolean(takingOffline)}>
-              {takingOffline ? 'Taking this machine offline cancels its bookings and refunds residents in full.'
-                : status === 'available' ? 'This machine shows as In use automatically during a booking.'
-                  : 'Residents can’t book this machine until you set it to Available.'}
-            </p>
-          </div>
-          <HoursFields idPrefix="machine-hours" open={openHour} close={closeHour}
-            onOpen={setOpenHour} onClose={setCloseHour} problem={hoursError}
-            hint="Residents can book start times on the hour, and each cycle must finish by closing." />
-          {error && <p role="alert">{error}</p>}
-          <div className="manager-form-actions">
-            <button type="submit" className="manager-primary-button"
-              disabled={!Object.keys(changes).length || Boolean(hoursError)}>
-              {busy ? 'Saving…' : takingOffline ? 'Review change' : 'Save machine'}
-            </button>
-            <button type="button" className="manager-secondary-button" onClick={onClose}>Cancel</button>
-          </div>
-          {machine && (
-            <button type="button" className="inventory-remove" onClick={() => setReview({ remove: true })}>
-              <ManagerIcon name="trash" size={18} /> Remove machine
-            </button>
-          )}
-        </fieldset>
-      </form>
-      {review && <MachineConfirmation machine={machine} review={review} busy={busy}
-        onBack={() => setReview(null)} onConfirm={save} />}
-    </ManagerModal>
-  )
-}
-
-function sharedHours(machines) {
-  const [first] = machines
-  const same = first && machines.every(row => row.open_hour === first.open_hour && row.close_hour === first.close_hour)
-  return same ? [first.open_hour, first.close_hour] : [DEFAULT_OPEN_HOUR, DEFAULT_CLOSE_HOUR]
-}
-
-function BuildingHours({ buildingId, building, machines, onClose, onSaved }) {
-  const [initialOpen, initialClose] = sharedHours(machines)
-  const [openHour, setOpenHour] = useState(initialOpen)
-  const [closeHour, setCloseHour] = useState(initialClose)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const longest = Math.max(1, ...machines.map(row => row.duration_min))
-  const problem = hoursProblem(openHour, closeHour, longest)
-  const mixed = machines.some(row => row.open_hour !== initialOpen || row.close_hour !== initialClose)
-
-  async function submit(event) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      const result = await setBuildingMachineHours(buildingId, openHour, closeHour)
-      const count = result.machines_updated
-      onSaved(`Booking hours set to ${hoursLabel(result)} for ${count} ${count === 1 ? 'machine' : 'machines'}.`
-        + outsideHoursNote(result.bookings_outside_hours))
-    } catch (err) {
-      setError(err.message)
-      setBusy(false)
-    }
-  }
-
-  return (
-    <ManagerModal className="inventory-editor" titleId="building-hours-title" busy={busy} onClose={onClose}>
-      <div className="inventory-heading">
-        <div>
-          <h2 id="building-hours-title">Booking hours</h2>
-          <p>{building}</p>
-        </div>
-        <button type="button" className="inventory-close" aria-label="Close dialog" onClick={onClose} disabled={busy}>
-          <ManagerIcon name="close" size={20} />
-        </button>
-      </div>
-      <form onSubmit={submit}>
-        <fieldset disabled={busy}>
-          <p className="inventory-hours-intro">
-            Set the same hours for all {machines.length} {machines.length === 1 ? 'machine' : 'machines'}.
-            {mixed && ' Some machines have their own hours now; this replaces them.'} To change one machine,
-            open it and edit its hours.
-          </p>
-          <HoursFields idPrefix="building-hours" open={openHour} close={closeHour}
-            onOpen={setOpenHour} onClose={setCloseHour} problem={problem}
-            hint="Existing bookings stay booked. New bookings must finish by closing." />
-          {error && <p role="alert">{error}</p>}
-          <div className="manager-form-actions">
-            <button type="submit" className="manager-primary-button" disabled={Boolean(problem)}>
-              {busy ? 'Saving…' : 'Apply to all machines'}
-            </button>
-            <button type="button" className="manager-secondary-button" onClick={onClose}>Cancel</button>
-          </div>
-        </fieldset>
-      </form>
-    </ManagerModal>
   )
 }
 

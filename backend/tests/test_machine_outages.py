@@ -6,7 +6,7 @@ from threading import Barrier
 
 import pytest
 
-from backend import bookings, current_bookings, routes
+from backend import booking_rules, current_bookings, routes
 from backend.tests.test_bookings import (
     assert_booking_and_payment_counts,
     checkout_body,
@@ -328,7 +328,7 @@ def test_resident_cancellation_racing_with_outage_records_only_the_first_refund(
             "expected_booking_ids": [booking_id], "expected_refund_total": "1.25",
         })
 
-    outage, response = race_with_outage(monkeypatch, machine_manager, bookings, cancel, outage_first)
+    outage, response = race_with_outage(monkeypatch, machine_manager, booking_rules, cancel, outage_first)
     assert response.status_code == (409 if outage_first else 200)
     assert outage["cancelled_count"] == (1 if outage_first else 0)
     assert outage["refund_total"] == ("2.50" if outage_first else "0.00")

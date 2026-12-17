@@ -1,14 +1,11 @@
-
 import re
 
-from flask import Blueprint, request, session
+from flask import Blueprint, g, request, session
 from mysql.connector import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-if __package__:
-    from .db import get_db
-else:
-    from db import get_db
+from .db import get_db
+from .web import MYSQL_INT_MAX, ApiError
 
 auth = Blueprint("auth", __name__, url_prefix="/api/auth")
 
@@ -112,6 +109,50 @@ def current_developer():
     if account is None:
         session.clear()
     return account
+
+
+def require_resident_id(*, expected_id=None):
+    """The signed-in resident's tenant_id, from the session alone.
+
+    expected_id is the resident ID the page was loaded for. A mismatch means another
+    account signed in from a different tab, so the request must not be applied.
+    """
+    identity = session.get("user")
+    tenant_id = identity.get("id") if isinstance(identity, dict) else None
+    if type(tenant_id) is not int or not 1 <= tenant_id <= MYSQL_INT_MAX:
+        raise ApiError("Login required", 401)
+    if expected_id is not None and (identity.get("role") != "tenant" or str(tenant_id) != expected_id):
+        raise ApiError(
+            "Your account changed. Review the booking again with your current account.",
+            409,
+            code="checkout_account_changed",
+        )
+    if identity.get("role") != "tenant":
+        raise ApiError("Resident access required", 403)
+    return tenant_id
+
+
+def load_resident():
+    """before_request hook for resident-only blueprints. Sets g.resident_id."""
+    g.resident_id = require_resident_id()
+
+
+def require_manager():
+    account = current_account()
+    if not account:
+        raise ApiError("Login required", 401)
+    if account["role"] != "manager":
+        raise ApiError("Manager access required", 403)
+    return account
+
+
+def require_developer():
+    account = current_developer()
+    if account is not None:
+        return account
+    if current_account() is not None:
+        raise ApiError("Developer access required", 403)
+    raise ApiError("Login required", 401)
 
 
 @auth.post("/signup")

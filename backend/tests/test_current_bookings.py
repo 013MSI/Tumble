@@ -290,15 +290,11 @@ def test_late_check_in_attempt_forfeits_instead_of_rolling_back(database):
     assert stored(database, booking_id)["status"] == "forfeited"
 
 
-def test_demo_booking_releases_a_no_show_after_the_window(database, monkeypatch):
-    demo = app.test_client()
-    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", True)
+def test_checkout_releases_a_no_show_after_the_window(database):
     booking_id = add_booking(database, start_in=-2 * MINUTE, tenant_id=3, machine_id=2)
     retry_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    body = {"machine_id": 2, "start_at": retry_at.isoformat(timespec="seconds")}
-    headers = {"X-Tenant-ID": "2"}
 
-    blocked = demo.post("/api/bookings", json=body, headers=headers)
+    blocked = checkout(resident(), 2, retry_at)
     assert blocked.status_code == 409
     assert "already booked" in blocked.json["error"]
     assert stored(database, booking_id)["status"] == "booked"
@@ -307,7 +303,7 @@ def test_demo_booking_releases_a_no_show_after_the_window(database, monkeypatch)
         "UPDATE booking SET start_at = UTC_TIMESTAMP() - INTERVAL 6 MINUTE WHERE booking_id = %s",
         (booking_id,),
     )
-    assert demo.post("/api/bookings", json=body, headers=headers).status_code == 201
+    assert checkout(resident(), 2, retry_at).status_code == 201
     assert stored(database, booking_id)["status"] == "forfeited"
 
 

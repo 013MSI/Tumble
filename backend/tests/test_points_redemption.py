@@ -20,7 +20,7 @@ def test_reject_bad_redemption(points):
 
 
 def test_points_refund_half_up_and_group_total():
-    from backend.bookings import checkout_points_refunds
+    from backend.history import checkout_points_refunds
     one = [{"booking_id": 1, "status": "booked", "payment_status": "paid", "points_redeemed": 25}]
     assert checkout_points_refunds(one, 50) == (25, 13, {1: 13})
     two = one + [{"booking_id": 2, "status": "booked", "payment_status": "paid", "points_redeemed": 25}]

@@ -19,10 +19,7 @@ import os
 import urllib.error
 import urllib.request
 
-if __package__:
-    from .assistant_intent import InvalidIntent, normalize_intent
-else:
-    from assistant_intent import InvalidIntent, normalize_intent
+from .assistant_intent import InvalidIntent, normalize_intent
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-20b"

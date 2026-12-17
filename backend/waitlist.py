@@ -5,61 +5,37 @@ the line during cancellation and polling, and before another writer can take an
 expired offer. No worker or browser timer is responsible for reserving a slot.
 """
 
-from datetime import date, timedelta, timezone
+from datetime import date, timedelta
 from uuid import uuid4
 
-from flask import Blueprint, g, request
-from mysql.connector import Error as MySQLError
+from flask import g, request
 
-if __package__:
-    from .assistant import candidate_starts
-    from .bookings import (
-        BUILDING_TIMEZONE, BookingError, booking_database_error, booking_end_at, booking_error,
-        booking_input, booking_transaction, check_machine_building, database_now, get_booking_machine,
-        get_booking_tenant, machine_out_of_service, machine_slot_taken, parse_machine_id,
-        precise_utc_iso, query_machine_id, remaining_capacity, require_resident_id, utc_iso, within_machine_hours,
-    )
-    from .notifications import create_notification
-else:
-    from assistant import candidate_starts
-    from bookings import (
-        BUILDING_TIMEZONE, BookingError, booking_database_error, booking_end_at, booking_error,
-        booking_input, booking_transaction, check_machine_building, database_now, get_booking_machine,
-        get_booking_tenant, machine_out_of_service, machine_slot_taken, parse_machine_id,
-        precise_utc_iso, query_machine_id, remaining_capacity, require_resident_id, utc_iso, within_machine_hours,
-    )
-    from notifications import create_notification
+from .assistant import candidate_starts
+from .auth import load_resident
+from .booking_rules import (
+    booking_end_at, booking_transaction, check_machine_building, database_now, get_booking_machine,
+    get_booking_tenant, machine_out_of_service, machine_slot_taken, remaining_capacity, within_machine_hours,
+)
+from .notifications import create_notification
+from .timeutil import local_time, precise_utc_iso, utc_iso
+from .web import ApiError, api_blueprint, parse_id, query_id, read_json
 
-waitlist = Blueprint("waitlist", __name__, url_prefix="/api/resident/waitlist")
-waitlist.register_error_handler(BookingError, booking_error)
-waitlist.register_error_handler(MySQLError, booking_database_error)
+waitlist = api_blueprint("waitlist", __name__, "/api/resident/waitlist", database_errors=True)
 
 CLAIM_WINDOW = timedelta(minutes=10)
 BOOKING_DAYS = 30
 
 
-@waitlist.after_request
-def prevent_response_caching(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@waitlist.before_request
-def identify_resident():
-    g.resident_id = require_resident_id()
-
-
-def building_time(value):
-    return value.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE)
+waitlist.before_request(load_resident)
 
 
 def requested_day(value, now):
     try:
         day = date.fromisoformat(value)
     except (ValueError, TypeError):
-        raise BookingError("Choose a booking date (YYYY-MM-DD).", 400) from None
-    if day.isoformat() != value or not 1 <= (day - building_time(now).date()).days <= BOOKING_DAYS:
-        raise BookingError("Choose a date in the next 30 days.", 400)
+        raise ApiError("Choose a booking date (YYYY-MM-DD).", 400) from None
+    if day.isoformat() != value or not 1 <= (day - local_time(now).date()).days <= BOOKING_DAYS:
+        raise ApiError("Choose a date in the next 30 days.", 400)
     return day
 
 
@@ -93,7 +69,7 @@ def finish_offer(cursor, offer, outcome):
         (outcome, offer["offer_id"]),
     )
     if not cursor.rowcount:
-        raise BookingError("This offer has already ended.", 409, code="offer_expired")
+        raise ApiError("This offer has already ended.", 409, code="offer_expired")
     cursor.execute("DELETE FROM booking_hold WHERE tenant_id = %s AND cart_id = %s",
                    (offer["tenant_id"], offer["cart_id"]))
     cursor.execute(
@@ -137,7 +113,7 @@ def reserve_offer(cursor, waiter, machine, start, end, now):
            offered_end_at = %s, offer_expires_at = %s WHERE waitlist_id = %s""",
         (machine_id, start, end, deadline, waiter["waitlist_id"]),
     )
-    clock = building_time(start).strftime("%I:%M %p").lstrip("0")
+    clock = local_time(start).strftime("%I:%M %p").lstrip("0")
     create_notification(cursor, tenant_id, "waitlist_offer",
                         f"{machine['type'].title()} {machine_id} is available at {clock}.",
                         offer_id=offer_id)
@@ -158,7 +134,7 @@ def advance_day(cursor, machine_id, machine, day, now):
         elif (offer["start_at"], offer["end_at"]) not in slots:
             finish_offer(cursor, offer, "released")
 
-    if day < building_time(now).date() or (not slots and not machine_out_of_service(machine)):
+    if day < local_time(now).date() or (not slots and not machine_out_of_service(machine)):
         cursor.execute(
             """UPDATE waitlist_entry SET status = 'expired'
                WHERE machine_id = %s AND requested_date = %s AND status = 'waiting'""",
@@ -221,7 +197,7 @@ def advance_machine(cursor, machine_id, machine, now, *, competing=False):
     )
     for row in cursor.fetchall():
         if not advance_day(cursor, machine_id, machine, row["requested_date"], now) and competing:
-            raise BookingError("A waitlist offer is being processed. Please try again.", 409, code="slot_unavailable")
+            raise ApiError("A waitlist offer is being processed. Please try again.", 409, code="slot_unavailable")
 
 
 def refresh_waitlist(cursor, now, tenant_id):
@@ -288,7 +264,7 @@ def list_waitlist():
         refresh_waitlist(cursor, now, tenant_id)
         eligible = False
         if "machine_id" in request.args or "date" in request.args:
-            machine_id = query_machine_id("machine_id")
+            machine_id = query_id("machine_id")
             day = requested_day(request.args.get("date"), now)
             machine = get_booking_machine(cursor, machine_id)
             check_machine_building(tenant, machine)
@@ -299,8 +275,8 @@ def list_waitlist():
 @waitlist.post("")
 def join_waitlist():
     tenant_id = g.resident_id
-    body = booking_input()
-    machine_id = parse_machine_id(body.get("machine_id"), "machine_id")
+    body = read_json()
+    machine_id = parse_id(body.get("machine_id"), "machine_id")
     with booking_transaction() as cursor:
         tenant = get_booking_tenant(cursor, tenant_id, lock=True)
         machine = get_booking_machine(cursor, machine_id, lock=True)
@@ -313,9 +289,9 @@ def join_waitlist():
             (tenant_id, machine_id, day),
         )
         if cursor.fetchone():
-            raise BookingError("You're already on this waitlist.", 409, code="already_waiting")
+            raise ApiError("You're already on this waitlist.", 409, code="already_waiting")
         if not fully_booked(cursor, machine_id, machine, day, now):
-            raise BookingError("This machine is not fully booked for that date.", 409, code="not_fully_booked")
+            raise ApiError("This machine is not fully booked for that date.", 409, code="not_fully_booked")
         cursor.execute(
             """INSERT INTO waitlist_entry (tenant_id, building_id, machine_type, machine_id, requested_date, joined_at)
                VALUES (%s, %s, %s, %s, %s, %s)""",
@@ -328,9 +304,9 @@ def join_waitlist():
 @waitlist.post("/<int:waitlist_id>/skip")
 def leave_or_skip(waitlist_id):
     tenant_id = g.resident_id
-    parse_machine_id(waitlist_id, "waitlist_id")
+    parse_id(waitlist_id, "waitlist_id")
     skip = request.path.endswith("/skip")
-    offer_id = parse_machine_id(booking_input().get("offer_id"), "offer_id") if skip else None
+    offer_id = parse_id(read_json().get("offer_id"), "offer_id") if skip else None
     with booking_transaction() as cursor:
         get_booking_tenant(cursor, tenant_id, lock=True)
         cursor.execute(
@@ -339,7 +315,7 @@ def leave_or_skip(waitlist_id):
         )
         row = cursor.fetchone()
         if not row:
-            raise BookingError("Waitlist entry not found.", 404)
+            raise ApiError("Waitlist entry not found.", 404)
         machine_id = row["machine_id"]
         machine = get_booking_machine(cursor, machine_id, lock=True) if machine_id else None
         cursor.execute(
@@ -348,7 +324,7 @@ def leave_or_skip(waitlist_id):
         )
         offer = cursor.fetchone()
         if skip and (not offer or offer["offer_id"] != offer_id):
-            raise BookingError("This offer has already ended.", 409, code="offer_expired")
+            raise ApiError("This offer has already ended.", 409, code="offer_expired")
         if offer:
             finish_offer(cursor, offer, "skipped" if skip else "released")
         if not skip:

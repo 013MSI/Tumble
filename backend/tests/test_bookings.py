@@ -12,59 +12,41 @@ import pytest
 from backend.app import app
 
 
-@pytest.fixture
-def demo_client(monkeypatch):
-    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", True)
-    return app.test_client()
-
-
-def test_demo_requires_opt_in_and_loopback(demo_client, monkeypatch):
-    remote = demo_client.post(
-        "/api/bookings",
-        headers={"X-Tenant-ID": "2", "X-Forwarded-For": "127.0.0.1"},
-        environ_overrides={"REMOTE_ADDR": "192.0.2.10"},
-    )
-    assert remote.status_code == 404
-
-    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", False)
-    assert demo_client.post("/api/bookings", headers={"X-Tenant-ID": "2"}).status_code == 404
-
-
-@pytest.mark.parametrize(("tenant_id", "status"), [(None, 401), ("-1", 400), ("2147483648", 400)])
-def test_demo_identity_validation(demo_client, tenant_id, status):
-    headers = {} if tenant_id is None else {"X-Tenant-ID": tenant_id}
-    assert demo_client.post("/api/bookings", headers=headers).status_code == status
-
-
-def test_booking_cors_preflight(demo_client):
+def test_checkout_cors_preflight():
     origin = "http://localhost:5173"
-    response = demo_client.options(
-        "/api/bookings",
+    response = app.test_client().options(
+        "/api/checkout",
         headers={
             "Origin": origin,
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "Content-Type, X-Tenant-ID",
+            "Access-Control-Request-Headers": "Content-Type, X-Checkout-Resident-ID",
         },
     )
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == origin
-    assert "X-Tenant-ID" in response.headers["Access-Control-Allow-Headers"]
+    assert "X-Checkout-Resident-ID" in response.headers["Access-Control-Allow-Headers"]
 
 
 @pytest.mark.parametrize(
-    "body",
+    "changes",
     [
-        [],
-        {"machine_id": True, "start_at": "2030-01-01T12:00:00Z"},
-        {"machine_id": 1, "start_at": "2030-01-01T12:00:00"},
-        {"machine_id": 1, "start_at": "2030-01-01T12:00:00+03:60"},
-        {"machine_id": 1, "start_at": "2030-02-30T12:00:00Z"},
+        {"machine_id": True},
+        {"start_at": "2030-01-01T12:00:00"},
+        {"start_at": "2030-01-01T12:00:00+03:60"},
+        {"start_at": "2030-02-30T12:00:00Z"},
     ],
 )
-def test_invalid_booking_input(demo_client, body):
-    response = demo_client.post("/api/bookings", json=body, headers={"X-Tenant-ID": "2"})
+def test_invalid_booking_input(changes):
+    body = {**checkout_body(datetime(2030, 1, 1, 12, tzinfo=timezone.utc)), **changes}
+    response = signed_in_client().post("/api/checkout", json=body)
     assert response.status_code == 400
     assert "error" in response.json
+
+
+def test_booking_input_must_be_a_json_object():
+    response = signed_in_client().post("/api/checkout", json=[])
+    assert response.status_code == 400
+    assert response.json == {"error": "Expected a JSON object"}
 
 
 @pytest.fixture(scope="module")
@@ -140,101 +122,90 @@ def future_start():
     return datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
 
 
-def reserve(client, tenant_id, machine_id, start_at):
-    return client.post(
-        "/api/bookings",
-        headers={"X-Tenant-ID": str(tenant_id)},
-        json={"machine_id": machine_id, "start_at": start_at.isoformat(timespec="milliseconds")},
+COSTS = {1: "2.50", 2: "2.50", 3: "2.00", 4: "2.00", 5: "3.00"}
+CYCLE_MINUTES = {1: 35, 2: 35, 3: 45, 4: 45, 5: 30}
+
+
+def pay_for(tenant_id, machine_id, start_at):
+    """Check out one machine as the given resident."""
+    body = checkout_body(start_at, machine_id=machine_id, total=COSTS[machine_id])
+    return signed_in_client(account_id=tenant_id).post("/api/checkout", json=body)
+
+
+def cancel_as(tenant_id, booking_id):
+    return signed_in_client(account_id=tenant_id).post(f"/api/resident/bookings/{booking_id}/cancel", json={})
+
+
+def add_pending_booking(database, tenant_id, machine_id, start_at):
+    """A booking with an unpaid payment row, as older versions of Tumble created."""
+    start = start_at.astimezone(timezone.utc).replace(tzinfo=None)
+    database.execute(
+        "INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES (%s, %s, %s, %s)",
+        (tenant_id, machine_id, start, start + timedelta(minutes=CYCLE_MINUTES[machine_id])),
     )
+    booking_id = database.lastrowid
+    database.execute("INSERT INTO payment (booking_id, amount) VALUES (%s, %s)", (booking_id, COSTS[machine_id]))
+    return {"booking_id": booking_id, "payment_id": database.lastrowid}
 
 
-def cancel(client, tenant_id, booking_id):
-    return client.post(f"/api/bookings/{booking_id}/cancel", headers={"X-Tenant-ID": str(tenant_id)})
-
-
-def test_reservation_creates_pending_payment_and_uses_machine_duration(demo_client, database, future_start):
-    local_start = future_start.astimezone(timezone(timedelta(hours=-5)))
-    result = reserve(demo_client, 2, 1, local_start)
-    assert result.status_code == 201
-    booking = result.json
-    assert booking["start_at"] == future_start.isoformat().replace("+00:00", "Z")
-    expected_end = future_start + timedelta(minutes=35)
-    assert booking["end_at"] == expected_end.isoformat().replace("+00:00", "Z")
-    assert booking["status"] == "booked"
-    assert booking["amount"] == "2.50"
-
-    database.execute("SELECT * FROM payment WHERE booking_id = %s", (booking["booking_id"],))
-    payment = database.fetchone()
-    assert payment["payment_id"] == booking["payment_id"]
-    assert payment["payment_status"] == "pending"
-    assert payment["paid_at"] is None
-    assert payment["dev_revenue"] == 0
-
-
-def test_overlap_back_to_back_and_capacity(demo_client, database, future_start):
-    assert reserve(demo_client, 2, 1, future_start).status_code == 201
-    overlap = reserve(demo_client, 3, 1, future_start + timedelta(minutes=34))
+def test_overlap_back_to_back_and_capacity(database, future_start):
+    assert pay_for(2, 1, future_start).status_code == 201
+    overlap = pay_for(3, 1, future_start + timedelta(minutes=34))
     assert overlap.status_code == 409
     assert "already booked" in overlap.json["error"]
-    assert reserve(demo_client, 3, 1, future_start + timedelta(minutes=35)).status_code == 201
-    assert reserve(demo_client, 2, 2, future_start).status_code == 201
-    capacity = reserve(demo_client, 2, 3, future_start)
+    assert pay_for(3, 1, future_start + timedelta(minutes=35)).status_code == 201
+    assert pay_for(2, 2, future_start).status_code == 201
+    capacity = pay_for(2, 3, future_start)
     assert capacity.status_code == 409
     assert "capacity" in capacity.json["error"]
 
 
-def test_rejects_invalid_reservations(demo_client, database, future_start):
+def test_rejects_invalid_reservations(database, future_start):
     past = future_start - timedelta(days=4)
-    assert reserve(demo_client, 2, 1, past).status_code == 400
-    assert reserve(demo_client, 2, 5, future_start).status_code == 403
-    assert reserve(demo_client, 2, 99, future_start).status_code == 404
-    assert reserve(demo_client, 99, 1, future_start).status_code == 404
-    assert reserve(demo_client, 2, 4, future_start).status_code == 409
+    assert pay_for(2, 1, past).status_code == 400
+    assert pay_for(2, 5, future_start).status_code == 403
+    assert signed_in_client().post("/api/checkout", json=checkout_body(future_start, machine_id=99)).status_code == 404
+    assert pay_for(99, 1, future_start).status_code == 401
+    assert pay_for(2, 4, future_start).status_code == 409
 
 
-def test_cancel_releases_slot_and_capacity(demo_client, database, future_start):
-    booking_id = reserve(demo_client, 2, 1, future_start).json["booking_id"]
-    assert reserve(demo_client, 2, 2, future_start).status_code == 201
-    assert cancel(demo_client, 3, booking_id).status_code == 404
+def test_cancel_releases_slot_and_capacity(database, future_start):
+    booking_id = pay_for(2, 1, future_start).json["bookings"][0]["booking_id"]
+    assert pay_for(2, 2, future_start).status_code == 201
+    assert cancel_as(3, booking_id).status_code == 404
 
-    result = cancel(demo_client, 2, booking_id)
+    result = cancel_as(2, booking_id)
     assert result.status_code == 200
-    assert result.json["status"] == "cancelled"
-    assert cancel(demo_client, 2, booking_id).json == result.json
-    database.execute("SELECT payment_status FROM payment WHERE booking_id = %s", (booking_id,))
-    assert database.fetchone()["payment_status"] == "pending"
-    assert reserve(demo_client, 3, 1, future_start).status_code == 201
-    assert reserve(demo_client, 2, 3, future_start).status_code == 201
+    assert result.json["bookings"][0]["status"] == "cancelled"
+    assert cancel_as(2, booking_id).json == result.json
+    assert pay_for(3, 1, future_start).status_code == 201
+    assert pay_for(2, 3, future_start).status_code == 201
 
 
-def test_cannot_cancel_paid_or_started_bookings(demo_client, database, future_start):
-    paid = reserve(demo_client, 2, 1, future_start).json["booking_id"]
-    started = reserve(demo_client, 2, 2, future_start).json["booking_id"]
-    database.execute("UPDATE payment SET payment_status = 'paid' WHERE booking_id = %s", (paid,))
+def test_started_bookings_cannot_be_cancelled_and_hold_capacity_until_they_end(database, future_start):
+    pay_for(2, 1, future_start)
+    started = pay_for(2, 2, future_start).json["bookings"][0]["booking_id"]
     database.execute("UPDATE booking SET start_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE booking_id = %s", (started,))
 
-    assert cancel(demo_client, 2, paid).status_code == 409
-    assert cancel(demo_client, 2, started).status_code == 409
-    assert reserve(demo_client, 2, 3, future_start).status_code == 409
+    assert cancel_as(2, started).status_code == 409
+    assert pay_for(2, 3, future_start).status_code == 409
 
     database.execute("UPDATE booking SET end_at = UTC_TIMESTAMP() WHERE booking_id = %s", (started,))
-    assert reserve(demo_client, 2, 3, future_start).status_code == 201
+    assert pay_for(2, 3, future_start).status_code == 201
 
 
 @pytest.mark.parametrize(
     ("requests", "conflict", "before"),
     [([(2, 1), (3, 1)], "already booked", 0), ([(2, 1), (2, 2)], "capacity", 1)],
 )
-def test_concurrent_reservations(demo_client, database, future_start, requests, conflict, before):
+def test_concurrent_reservations(database, future_start, requests, conflict, before):
     if before:
-        assert reserve(demo_client, 2, 3, future_start).status_code == 201
+        assert pay_for(2, 3, future_start).status_code == 201
     ready = Barrier(2, timeout=5)
 
     def make_request(tenant_and_machine):
-        tenant_id, machine_id = tenant_and_machine
-        with app.test_client() as client:
-            ready.wait()
-            return reserve(client, tenant_id, machine_id, future_start)
+        ready.wait()
+        return pay_for(*tenant_and_machine, future_start)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         results = list(workers.map(make_request, requests))
@@ -244,7 +215,7 @@ def test_concurrent_reservations(demo_client, database, future_start, requests, 
     assert database.fetchone()["total"] == before + 1
 
 
-def test_payment_failure_rolls_back_booking(demo_client, database, future_start):
+def test_payment_failure_rolls_back_booking(database, future_start):
     database.execute(
         """
         CREATE TRIGGER reject_test_payment BEFORE INSERT ON payment FOR EACH ROW
@@ -252,14 +223,14 @@ def test_payment_failure_rolls_back_booking(demo_client, database, future_start)
         """
     )
     try:
-        result = reserve(demo_client, 2, 1, future_start)
+        result = pay_for(2, 1, future_start)
         assert result.status_code == 500
         assert result.json == {"error": "Booking database operation failed"}
         database.execute("SELECT COUNT(*) AS total FROM booking")
         assert database.fetchone()["total"] == 0
     finally:
         database.execute("DROP TRIGGER reject_test_payment")
-    assert reserve(demo_client, 2, 1, future_start).status_code == 201
+    assert pay_for(2, 1, future_start).status_code == 201
 
 
 def signed_in_client(role="tenant", account_id=2):
@@ -290,9 +261,9 @@ def assert_booking_and_payment_counts(database, expected):
     assert database.fetchone()["total"] == expected
 
 
-def test_checkout_requires_resident_session_even_when_demo_header_is_enabled(demo_client, future_start):
+def test_checkout_requires_resident_session(future_start):
     body = checkout_body(future_start)
-    unauthenticated = demo_client.post("/api/checkout", json=body, headers={"X-Tenant-ID": "2"})
+    unauthenticated = app.test_client().post("/api/checkout", json=body)
     assert unauthenticated.status_code == 401
     assert "error" in unauthenticated.json
 
@@ -340,7 +311,6 @@ def test_checkout_rejects_invalid_payload(future_start, changes):
 
 @pytest.mark.parametrize(("dryer_id", "total"), [(None, "2.50"), (3, "4.50")])
 def test_checkout_pays_for_machine_and_optional_dryer(database, future_start, dryer_id, total, monkeypatch):
-    monkeypatch.setitem(app.config, "TUMBLE_BOOKING_DEMO", False)
     start_with_offset = future_start.astimezone(timezone(timedelta(hours=-5)))
     body = checkout_body(start_with_offset, dryer_id=dryer_id, total=total)
     result = signed_in_client().post("/api/checkout", json=body)
@@ -502,8 +472,8 @@ def test_concurrent_checkouts(database, future_start, duplicate):
 
 
 @pytest.mark.parametrize("path", ["/api/resident/history", "/api/resident/availability"])
-def test_resident_read_routes_require_resident_session(demo_client, path):
-    anonymous = demo_client.get(path, headers={"X-Tenant-ID": "2"})
+def test_resident_read_routes_require_resident_session(path):
+    anonymous = app.test_client().get(path)
     assert anonymous.status_code == 401
     assert anonymous.cache_control.no_store
 
@@ -512,7 +482,7 @@ def test_resident_read_routes_require_resident_session(demo_client, path):
     assert manager.cache_control.no_store
 
 
-def test_resident_history_returns_own_paid_pending_and_legacy_bookings(demo_client, database, future_start):
+def test_resident_history_returns_own_paid_pending_and_legacy_bookings(database, future_start):
     client = signed_in_client()
     other_resident = signed_in_client(account_id=3)
     assert other_resident.get("/api/resident/history").json == {"bookings": []}
@@ -523,9 +493,7 @@ def test_resident_history_returns_own_paid_pending_and_legacy_bookings(demo_clie
     receipt = paid.json["bookings"][0]
 
     pending_start = future_start - timedelta(hours=1)
-    pending = reserve(demo_client, 2, 2, pending_start)
-    assert pending.status_code == 201
-    pending_booking = pending.json
+    pending_booking = add_pending_booking(database, 2, 2, pending_start)
 
     completed_start = future_start - timedelta(days=4)
     completed_end = completed_start + timedelta(minutes=35)
@@ -596,10 +564,8 @@ def read_availability(client, machine_id, *starts, dryer_id=None):
     return client.get("/api/resident/availability", query_string=query)
 
 
-def test_resident_availability_keeps_slot_order_and_ignores_cancelled_bookings(
-    demo_client, database, future_start,
-):
-    reservation = reserve(demo_client, 3, 1, future_start)
+def test_resident_availability_keeps_slot_order_and_ignores_cancelled_bookings(database, future_start):
+    reservation = pay_for(3, 1, future_start)
     assert reservation.status_code == 201
     cycle = timedelta(minutes=35)
     one_second = timedelta(seconds=1)
@@ -623,7 +589,7 @@ def test_resident_availability_keeps_slot_order_and_ignores_cancelled_bookings(
         ]
     }
 
-    assert cancel(demo_client, 3, reservation.json["booking_id"]).status_code == 200
+    assert cancel_as(3, reservation.json["bookings"][0]["booking_id"]).status_code == 200
     after_cancel = read_availability(client, 1, *starts)
     assert after_cancel.status_code == 200
     assert [slot["available"] for slot in after_cancel.json["slots"]] == [True, True, True, True, False]
@@ -658,7 +624,7 @@ def test_resident_availability_rejects_machines_in_other_buildings(database, fut
     assert result.cache_control.no_store
 
 
-def test_resident_can_reserve_the_same_machine_at_another_time(demo_client, database, future_start):
+def test_resident_can_reserve_the_same_machine_at_another_time(database, future_start):
     client = signed_in_client()
     body = checkout_body(future_start)
     first = client.post("/api/checkout", json=body)
@@ -668,7 +634,7 @@ def test_resident_can_reserve_the_same_machine_at_another_time(demo_client, data
     assert overlap.status_code == 409
     assert "already booked" in overlap.json["error"]
 
-    next_slot = reserve(demo_client, 2, 1, future_start + timedelta(hours=2))
+    next_slot = pay_for(2, 1, future_start + timedelta(hours=2))
     assert next_slot.status_code == 201
     assert client.post("/api/checkout", json=checkout_body(future_start + timedelta(hours=3))).json["code"] == "booking_capacity"
 
@@ -955,8 +921,8 @@ def cancel_resident_booking(client, booking_id, headers=None):
     return client.post(f"/api/resident/bookings/{booking_id}/cancel", json={}, headers=headers)
 
 
-def test_cancel_resident_booking_requires_signed_in_resident(demo_client):
-    anonymous = cancel_resident_booking(demo_client, 1, headers={"X-Tenant-ID": "2"})
+def test_cancel_resident_booking_requires_signed_in_resident():
+    anonymous = cancel_resident_booking(app.test_client(), 1)
     assert anonymous.status_code == 401
     assert anonymous.cache_control.no_store
 
@@ -1204,10 +1170,8 @@ def test_resident_cannot_cancel_completed_booking(database, future_start):
     assert booking["payment"]["status"] == "paid"
 
 
-def test_resident_cancel_preserves_legacy_pending_and_missing_payments(demo_client, database, future_start):
-    reserve_pending = reserve(demo_client, 2, 1, future_start)
-    assert reserve_pending.status_code == 201
-    pending = reserve_pending.json
+def test_resident_cancel_preserves_legacy_pending_and_missing_payments(database, future_start):
+    pending = add_pending_booking(database, 2, 1, future_start)
     database.execute(
         "INSERT INTO booking (tenant_id, machine_id, start_at, end_at) VALUES (2, 2, %s, %s)",
         (future_start.replace(tzinfo=None), (future_start + timedelta(minutes=35)).replace(tzinfo=None)),
@@ -1271,7 +1235,7 @@ def test_resident_cancellation_rolls_back_pair_if_a_refund_update_fails(database
      (60, 50), (59, 0), (0, 0)],
 )
 def test_refund_policy_boundaries(minutes, percentage):
-    from backend.bookings import refund_percentage
+    from backend.history import refund_percentage
 
     now = datetime(2026, 12, 7, 12, 0)
     assert refund_percentage(now + timedelta(minutes=minutes), now) == percentage
@@ -1279,7 +1243,7 @@ def test_refund_policy_boundaries(minutes, percentage):
 
 def test_refund_rounds_half_up_to_cents():
     from decimal import Decimal
-    from backend.bookings import calculate_refund
+    from backend.history import calculate_refund
 
     now = datetime(2026, 12, 7, 12, 0)
     assert calculate_refund(Decimal("2.55"), now + timedelta(hours=2), now) == Decimal("1.28")

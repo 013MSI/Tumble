@@ -5,27 +5,12 @@ change checkout charges or cancellation rules.
 """
 from decimal import Decimal, ROUND_DOWN
 
-from flask import Blueprint
+from .auth import require_resident_id
+from .booking_rules import booking_transaction, database_now, get_booking_tenant, settle_bookings
+from .timeutil import utc_iso
+from .web import api_blueprint
 
-if __package__:
-    from .bookings import (
-        BookingError, booking_error, booking_transaction, database_now,
-        get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
-else:
-    from bookings import (
-        BookingError, booking_error, booking_transaction, database_now,
-        get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
-
-rewards = Blueprint('rewards', __name__, url_prefix='/api/resident')
-rewards.register_error_handler(BookingError, booking_error)
-
-
-@rewards.after_request
-def prevent_wallet_caching(response):
-    response.headers['Cache-Control'] = 'no-store'
-    return response
+rewards = api_blueprint("rewards", __name__, "/api/resident")
 
 
 def points_for_payment(amount):

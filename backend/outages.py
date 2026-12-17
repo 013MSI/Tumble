@@ -2,12 +2,9 @@
 
 from decimal import Decimal
 
-if __package__:
-    from .bookings import BookingError, database_now, machine_out_of_service, settle_bookings
-    from .notifications import cancellation_message
-else:
-    from bookings import BookingError, database_now, machine_out_of_service, settle_bookings
-    from notifications import cancellation_message
+from .booking_rules import database_now, machine_out_of_service, settle_bookings
+from .notifications import cancellation_message
+from .web import ApiError
 
 
 def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, window=None):
@@ -40,7 +37,7 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, win
     rows = cursor.fetchall()
     retry = not rows and machine_out_of_service(machine)
     if expected_count is not None and expected_count != len(rows) and not retry:
-        raise BookingError(
+        raise ApiError(
             "The reservation count changed. Review the machine again.",
             409,
             code="outage_changed",
@@ -100,10 +97,7 @@ def cancel_machine_bookings(cursor, machine, reason, *, expected_count=None, win
             (machine_id, now, window[1], window[0]),
         )
     released_holds = cursor.rowcount
-    if __package__:
-        from .waitlist import release_machine_offers
-    else:
-        from waitlist import release_machine_offers
+    from .waitlist import release_machine_offers
     release_machine_offers(cursor, machine_id, window)
     return {
         "cancelled_count": len(rows),

@@ -17,23 +17,17 @@ checked-in cycle, in which case its cancellation preserves the original check-in
 
 from datetime import timedelta
 
-from flask import Blueprint, g
-from mysql.connector import Error as MySQLError
+from flask import g
 
-if __package__:
-    from .bookings import (
-        CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        database_now, get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
-else:
-    from bookings import (
-        CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error, booking_transaction,
-        database_now, get_booking_machine, get_booking_tenant, require_resident_id, settle_bookings, utc_iso,
-    )
+from .auth import load_resident
+from .booking_rules import (
+    CHECK_IN_WINDOW, booking_transaction, database_now, get_booking_machine, get_booking_tenant,
+    settle_bookings,
+)
+from .timeutil import optional_utc_iso, utc_iso
+from .web import MYSQL_INT_MAX, ApiError, api_blueprint
 
-current_bookings = Blueprint("current_bookings", __name__, url_prefix="/api/resident/bookings")
-current_bookings.register_error_handler(BookingError, booking_error)
-current_bookings.register_error_handler(MySQLError, booking_database_error)
+current_bookings = api_blueprint("current_bookings", __name__, "/api/resident/bookings", database_errors=True)
 
 # Finished (completed or forfeited) bookings stay visible for this long.
 SHOW_FINISHED_FOR = timedelta(hours=24)
@@ -41,15 +35,7 @@ SHOW_FINISHED_FOR = timedelta(hours=24)
 REQUIRE_PAID_TO_CHECK_IN = True
 
 
-@current_bookings.after_request
-def prevent_response_caching(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@current_bookings.before_request
-def identify_resident():
-    g.resident_id = require_resident_id()
+current_bookings.before_request(load_resident)
 
 
 def fetch_booking_rows(cursor, tenant_id, now, booking_id=None):
@@ -78,10 +64,6 @@ def fetch_booking_rows(cursor, tenant_id, now, booking_id=None):
     query += " ORDER BY c.cancelled_at DESC, b.start_at, b.booking_id"
     cursor.execute(query, tuple(params))
     return cursor.fetchall()
-
-
-def optional_utc_iso(value):
-    return None if value is None else utc_iso(value)
 
 
 def booking_view(row, now):
@@ -148,7 +130,7 @@ def list_current_bookings():
 @current_bookings.post("/<int:booking_id>/check-in")
 def check_in(booking_id):
     if not 1 <= booking_id <= MYSQL_INT_MAX:
-        raise BookingError("booking_id must be a positive MySQL INT", 400)
+        raise ApiError("booking_id must be a positive MySQL INT", 400)
     tenant_id = g.resident_id
     refusal = None
 
@@ -162,7 +144,7 @@ def check_in(booking_id):
         )
         reservation = cursor.fetchone()
         if reservation is None:
-            raise BookingError("Booking not found", 404)
+            raise ApiError("Booking not found", 404)
         get_booking_machine(cursor, reservation["machine_id"], lock=True)
 
         # Read the clock after locking the row so a queued check-in cannot use an expired window.
@@ -171,7 +153,7 @@ def check_in(booking_id):
             (booking_id, tenant_id),
         )
         if cursor.fetchone() is None:
-            raise BookingError("Booking not found", 404)
+            raise ApiError("Booking not found", 404)
         now = database_now(cursor)
         settle_bookings(cursor, now, booking_id=booking_id)
         row = fetch_booking_rows(cursor, tenant_id, now, booking_id)[0]
@@ -201,6 +183,6 @@ def check_in(booking_id):
 
     # Raised after the transaction block so a forfeit made by settle_bookings() is committed, not rolled back.
     if refusal is not None:
-        raise BookingError(refusal, 409)
+        raise ApiError(refusal, 409)
 
     return {"server_time": utc_iso(now.replace(microsecond=0)), "booking": booking_view(row, now)}

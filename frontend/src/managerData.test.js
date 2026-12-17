@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { initials, reportPeriod, reservationTime, roomSummary } from './managerData.js'
+import {
+  hoursProblem, initials, machineSchedule, reportPeriod, reservationTime, roomSummary,
+} from './managerData.js'
 
 test('the first machine and a healthy room each lead to the appropriate action', () => {
   assert.equal(roomSummary([]).query, '?add=1')
@@ -37,4 +39,20 @@ test('reservation labels distinguish today from tomorrow in New York', () => {
 test('manager avatars show first and last initials for names with spaces', () => {
   assert.equal(initials('  maria  del Carmen  '), 'MC')
   assert.equal(initials('Sam'), 'S')
+})
+
+test('a machine schedule names an outage before any booking', () => {
+  assert.equal(machineSchedule({ status: 'maintenance', next_booking_at: '2030-01-01T12:00:00Z' }), 'Offline for repairs')
+  assert.equal(machineSchedule({ status: 'out_of_order' }), 'Out of service')
+  assert.equal(machineSchedule({ status: 'available' }), 'No bookings')
+  assert.match(machineSchedule({ status: 'in_use', active_booking_until: '2030-01-01T12:00:00Z' }), /^Until /)
+  assert.match(machineSchedule({ status: 'available', next_booking_at: '2030-01-01T12:00:00Z' }), /^Next at /)
+})
+
+test('booking hours must close after opening and fit a whole cycle', () => {
+  assert.equal(hoursProblem(7, 22, 45), '')
+  assert.equal(hoursProblem(22, 7, 45), 'Closing time must be after opening time.')
+  assert.equal(hoursProblem(7, 7, 45), 'Closing time must be after opening time.')
+  assert.equal(hoursProblem(7, 8, 60), '')
+  assert.match(hoursProblem(7, 8, '61'), /61-minute cycle/)
 })

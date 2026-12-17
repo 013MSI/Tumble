@@ -2,33 +2,22 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
-from flask import Blueprint, request
+from flask import request
 
-if __package__:
-    from .auth import current_account
-    from .bookings import (
-        MYSQL_INT_MAX, BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
-        settle_bookings, utc_iso, within_machine_hours,
-    )
-    from .db import get_db
-    from .notifications import notify_building_residents
-    from .outages import cancel_machine_bookings
-else:
-    from auth import current_account
-    from bookings import (
-        MYSQL_INT_MAX, BookingError, booking_end_at, booking_error, booking_transaction, database_now,
-        get_booking_tenant, machine_out_of_service, parse_availability_starts, parse_start_at, remaining_capacity,
-        settle_bookings, utc_iso, within_machine_hours,
-    )
-    from db import get_db
-    from notifications import notify_building_residents
-    from outages import cancel_machine_bookings
+from .auth import current_account, require_manager
+from .booking_rules import (
+    booking_end_at, booking_transaction, database_now, get_booking_tenant, machine_out_of_service,
+    parse_availability_starts, remaining_capacity, settle_bookings, within_machine_hours,
+)
+from .db import get_db
+from .notifications import notify_building_residents
+from .outages import cancel_machine_bookings
+from .timeutil import optional_utc_iso, utc_iso
+from .web import MYSQL_INT_MAX, ApiError, api_blueprint, parse_timestamp, read_json
 
-health = Blueprint("health", __name__)
-machines = Blueprint("machines", __name__, url_prefix="/api")
-buildings = Blueprint("buildings", __name__, url_prefix="/api")
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+health = api_blueprint("health", __name__)
+machines = api_blueprint("machines", __name__, "/api")
+buildings = api_blueprint("buildings", __name__, "/api")
 MACHINE_COLUMNS = "machine_id, building_id, type, cost, duration_min, status, open_hour, close_hour"
 # What residents and managers see. in_use is never stored: it means a reservation covers the current time.
 MACHINE_STATUSES = ("available", "in_use", "maintenance", "out_of_order")
@@ -41,36 +30,17 @@ DEFAULT_OPEN_HOUR = 7
 DEFAULT_CLOSE_HOUR = 22
 COST_PATTERN = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", re.ASCII)
 
-machines.register_error_handler(BookingError, booking_error)
-buildings.register_error_handler(BookingError, booking_error)
-
-
-def require_manager():
-    account = current_account()
-    if not account:
-        raise BookingError("Login required", 401)
-    if account["role"] != "manager":
-        raise BookingError("Manager access required", 403)
-    return account
-
-
-def json_object(message):
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise BookingError(message, 400)
-    return data
-
 
 def read_building_details():
-    data = json_object("Invalid building details")
+    data = read_json("Invalid building details")
     name = data.get("name", "")
     address = data.get("address", "")
     if not isinstance(name, str) or not isinstance(address, str):
-        raise BookingError("Invalid building details", 400)
+        raise ApiError("Invalid building details", 400)
     name = name.strip()
     address = address.strip()
     if not name or not address or len(name) > 100 or len(address) > 255:
-        raise BookingError("Invalid building name or address", 400)
+        raise ApiError("Invalid building name or address", 400)
     return name, address
 
 
@@ -78,7 +48,7 @@ def parse_machine_cost(cost):
     if type(cost) in (int, float):
         cost = str(cost)
     if not isinstance(cost, str) or COST_PATTERN.fullmatch(cost.strip()) is None:
-        raise BookingError(f"cost must be between 0.00 and {MAX_MACHINE_COST} with at most two decimal places", 400)
+        raise ApiError(f"cost must be between 0.00 and {MAX_MACHINE_COST} with at most two decimal places", 400)
     return Decimal(cost.strip())
 
 
@@ -88,7 +58,7 @@ def read_machine_fields(data, *, partial):
 
     if "type" in data or not partial:
         if data.get("type") not in MACHINE_TYPES:
-            raise BookingError("type must be washer or dryer", 400)
+            raise ApiError("type must be washer or dryer", 400)
         fields["type"] = data["type"]
 
     if "cost" in data or not partial:
@@ -97,13 +67,13 @@ def read_machine_fields(data, *, partial):
     if "duration_min" in data or not partial:
         duration = data.get("duration_min")
         if type(duration) is not int or not 1 <= duration <= MAX_CYCLE_MINUTES:
-            raise BookingError(f"duration_min must be a whole number from 1 to {MAX_CYCLE_MINUTES}", 400)
+            raise ApiError(f"duration_min must be a whole number from 1 to {MAX_CYCLE_MINUTES}", 400)
         fields["duration_min"] = duration
 
     if "status" in data or not partial:
         status = data.get("status", "available")
         if status not in SERVICE_STATUSES:
-            raise BookingError("status must be available, maintenance, or out_of_order", 400)
+            raise ApiError("status must be available, maintenance, or out_of_order", 400)
         fields["status"] = status
 
     fields.update(read_hours(data, partial=True))
@@ -112,7 +82,7 @@ def read_machine_fields(data, *, partial):
         fields.setdefault("close_hour", DEFAULT_CLOSE_HOUR)
 
     if not fields:
-        raise BookingError("Provide at least one of type, cost, duration_min, status, open_hour, or close_hour", 400)
+        raise ApiError("Provide at least one of type, cost, duration_min, status, open_hour, or close_hour", 400)
     return fields
 
 
@@ -123,16 +93,16 @@ def read_hours(data, *, partial):
         if field in data or not partial:
             value = data.get(field)
             if type(value) is not int or not low <= value <= high:
-                raise BookingError(f"{field} must be a whole hour from {low} to {high}", 400)
+                raise ApiError(f"{field} must be a whole hour from {low} to {high}", 400)
             hours[field] = value
     return hours
 
 
 def check_machine_schedule(machine):
     if machine["open_hour"] >= machine["close_hour"]:
-        raise BookingError("Closing time must be after opening time", 400)
+        raise ApiError("Closing time must be after opening time", 400)
     if machine["duration_min"] > (machine["close_hour"] - machine["open_hour"]) * 60:
-        raise BookingError(
+        raise ApiError(
             f"A {machine['duration_min']}-minute cycle doesn't fit between opening and closing. Widen the hours.", 400
         )
 
@@ -247,20 +217,10 @@ def count_building_open_slots(cursor, building_id, machines, starts, now, dryer_
     return counts
 
 
-def optional_utc_iso(value):
-    return utc_iso(value) if value is not None else None
-
-
 def live_machine_status(machine):
     if machine_out_of_service(machine):
         return machine["status"]
     return "in_use" if machine["active_booking_until"] is not None else "available"
-
-
-@machines.after_request
-def prevent_machine_response_caching(response):
-    response.headers.update(NO_STORE_HEADERS)
-    return response
 
 
 @machines.get("/machines")
@@ -458,7 +418,7 @@ def edit_building(building_id):
     connection = get_db()
     with connection.cursor(dictionary=True) as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
-            raise BookingError("Building access denied", 403)
+            raise ApiError("Building access denied", 403)
         cursor.execute(
             "UPDATE building SET name = %s, address = %s WHERE building_id = %s",
             (name, address, building_id),
@@ -471,10 +431,10 @@ def edit_building(building_id):
 def set_building_machine_hours(building_id):
     """Give every machine in the building the same booking hours."""
     account = require_manager()
-    hours = read_hours(json_object("Invalid booking hours"), partial=False)
+    hours = read_hours(read_json("Invalid booking hours"), partial=False)
     with manager_transaction() as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
-            raise BookingError("Building access denied", 403)
+            raise ApiError("Building access denied", 403)
         cursor.execute(
             f"SELECT {MACHINE_COLUMNS} FROM machine WHERE building_id = %s ORDER BY machine_id FOR UPDATE",
             (building_id,),
@@ -510,7 +470,7 @@ def managed_machine(cursor, manager_id, machine_id):
     )
     machine = cursor.fetchone()
     if machine is None:
-        raise BookingError("Machine not found", 404)
+        raise ApiError("Machine not found", 404)
     return machine
 
 
@@ -546,12 +506,12 @@ def manager_transaction():
 @machines.post("/manager/machines")
 def add_machine():
     account = require_manager()
-    fields = read_machine_fields(json_object("Invalid machine details"), partial=False)
+    fields = read_machine_fields(read_json("Invalid machine details"), partial=False)
     check_machine_schedule(fields)
     building_id = account["building_id"]
     with manager_transaction() as cursor:
         if not manager_has_building(cursor, account["id"], building_id):
-            raise BookingError("Building access denied", 403)
+            raise ApiError("Building access denied", 403)
         cursor.execute(
             """
             INSERT INTO machine (building_id, type, cost, duration_min, status, open_hour, close_hour)
@@ -569,22 +529,22 @@ def add_machine():
 @machines.patch("/manager/machines/<int:machine_id>")
 def edit_machine(machine_id):
     account = require_manager()
-    data = json_object("Invalid machine details")
+    data = read_json("Invalid machine details")
     fields = read_machine_fields(data, partial=True)
     offline = "status" in fields and machine_out_of_service(fields)
     expected_count = data.get("expected_reservation_count")
     if "expected_reservation_count" in data:
         if not offline or type(expected_count) is not int or expected_count < 0:
-            raise BookingError("Provide a nonnegative expected_reservation_count when taking a machine offline", 400)
+            raise ApiError("Provide a nonnegative expected_reservation_count when taking a machine offline", 400)
     with manager_transaction() as cursor:
         machine = managed_machine(cursor, account["id"], machine_id)
         updated = {**machine, **fields}
         check_machine_schedule(updated)
         if fields.get("type", machine["type"]) != machine["type"] and upcoming_reservations(cursor, machine_id):
-            raise BookingError("This machine has upcoming reservations, so its type can't change", 409)
+            raise ApiError("This machine has upcoming reservations, so its type can't change", 409)
         duration_changed = fields.get("duration_min", machine["duration_min"]) != machine["duration_min"]
         if duration_changed and has_active_hold(cursor, machine_id):
-            raise BookingError("Wait until the resident’s cart hold ends to change the cycle length.", 409)
+            raise ApiError("Wait until the resident’s cart hold ends to change the cycle length.", 409)
         if offline:
             updated["outage"] = cancel_machine_bookings(cursor, machine, fields["status"], expected_count=expected_count)
         # Column names come from read_machine_fields, never from the request.
@@ -608,11 +568,11 @@ def remove_machine(machine_id):
         # Deleting a machine would cascade to its bookings and payments and change past reports.
         cursor.execute("SELECT 1 FROM booking WHERE machine_id = %s LIMIT 1", (machine_id,))
         if cursor.fetchone() is not None:
-            raise BookingError(
+            raise ApiError(
                 "This machine has booking history, so it can't be removed. Mark it Unavailable instead.", 409
             )
         if has_active_hold(cursor, machine_id):
-            raise BookingError("This machine is held in a resident’s cart. Try again after the hold expires.", 409)
+            raise ApiError("This machine is held in a resident’s cart. Try again after the hold expires.", 409)
         cursor.execute("DELETE FROM machine WHERE machine_id = %s", (machine_id,))
     return {"machine_id": machine_id, "removed": True}
 
@@ -620,18 +580,18 @@ def remove_machine(machine_id):
 @machines.post("/manager/machines/<int:machine_id>/maintenance-windows")
 def schedule_maintenance(machine_id):
     account = require_manager()
-    data = json_object("Invalid maintenance window")
-    start = parse_start_at(data.get("start_at"))
-    end = parse_start_at(data.get("end_at"), "end_at")
+    data = read_json("Invalid maintenance window")
+    start = parse_timestamp(data.get("start_at"))
+    end = parse_timestamp(data.get("end_at"), "end_at")
     with manager_transaction() as cursor:
         machine = managed_machine(cursor, account["id"], machine_id)
         now = database_now(cursor)
         if start <= now or end <= start:
-            raise BookingError("Choose a future start and a later end", 400)
+            raise ApiError("Choose a future start and a later end", 400)
         settle_bookings(cursor, now, machine_ids=[machine_id])
         cursor.execute("SELECT 1 FROM maintenance_window WHERE machine_id=%s AND start_at < %s AND end_at > %s LIMIT 1", (machine_id, end, start))
         if cursor.fetchone():
-            raise BookingError("Maintenance windows overlap", 409)
+            raise ApiError("Maintenance windows overlap", 409)
         cursor.execute("INSERT INTO maintenance_window (machine_id,start_at,end_at) VALUES (%s,%s,%s)", (machine_id,start,end))
         # Same refund rules as an outage: cash actually paid is refunded and redeemed points are returned.
         result = cancel_machine_bookings(cursor, machine, "maintenance", window=(start, end))
@@ -642,13 +602,13 @@ def schedule_maintenance(machine_id):
 @buildings.post("/manager/announcements")
 def post_announcement():
     account = require_manager()
-    data = json_object("Invalid announcement")
+    data = read_json("Invalid announcement")
     building_id = data.get("building_id", account["building_id"])
     if type(building_id) is not int or not 1 <= building_id <= MYSQL_INT_MAX:
-        raise BookingError("building_id must be a positive MySQL INT", 400)
+        raise ApiError("building_id must be a positive MySQL INT", 400)
     message = data["message"].strip() if isinstance(data.get("message"), str) else ""
     if not 1 <= len(message) <= 500:
-        raise BookingError("Enter a message of 1–500 characters", 400)
+        raise ApiError("Enter a message of 1–500 characters", 400)
     with manager_transaction() as cursor:
         # Hold the active building and assignment stable if another tab switches buildings.
         cursor.execute(
@@ -662,9 +622,9 @@ def post_announcement():
         )
         manager = cursor.fetchone()
         if manager is None:
-            raise BookingError("Building access denied", 403)
+            raise ApiError("Building access denied", 403)
         if manager["building_id"] != building_id:
-            raise BookingError("The active building changed. Check the building and try again.", 409)
+            raise ApiError("The active building changed. Check the building and try again.", 409)
 
         # announcement.created_at stores whole seconds. Use exactly that time for the bell, too.
         created_at = database_now(cursor).replace(microsecond=0)
@@ -680,9 +640,9 @@ def post_announcement():
 def resident_announcements():
     account = current_account()
     if not account:
-        raise BookingError("Login required", 401)
+        raise ApiError("Login required", 401)
     if account["role"] != "tenant":
-        raise BookingError("Resident access required", 403)
+        raise ApiError("Resident access required", 403)
     with get_db().cursor(dictionary=True) as cursor:
         cursor.execute("SELECT announcement_id,message FROM announcement WHERE building_id=%s ORDER BY announcement_id DESC LIMIT 10", (account["building_id"],))
-        return {"announcements": cursor.fetchall()}, 200, NO_STORE_HEADERS
+        return {"announcements": cursor.fetchall()}

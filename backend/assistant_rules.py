@@ -11,10 +11,7 @@ friday between 6 and 9pm", "next available dryer", "what about thursday?".
 import re
 from datetime import timedelta
 
-if __package__:
-    from .assistant_intent import empty_intent, has_details
-else:
-    from assistant_intent import empty_intent, has_details
+from .assistant_intent import empty_intent, has_details
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 WEEKDAY_PATTERN = r"\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(?:day|nesday|sday|urday)?\b"

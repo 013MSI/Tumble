@@ -3,22 +3,16 @@
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from flask import Blueprint, request
+from flask import request
 
-if __package__:
-    from .auth import current_account
-    from .bookings import BookingError, booking_error, database_now, utc_iso
-    from .db import get_db
-else:
-    from auth import current_account
-    from bookings import BookingError, booking_error, database_now, utc_iso
-    from db import get_db
+from .auth import require_manager
+from .booking_rules import database_now
+from .db import get_db
+from .timeutil import utc_iso
+from .web import ApiError, api_blueprint
 
+reports = api_blueprint("reports", __name__, "/api/manager")
 
-reports = Blueprint("reports", __name__, url_prefix="/api/manager")
-reports.register_error_handler(BookingError, booking_error)
-
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 DEFAULT_DAYS = 7
 MAX_DAYS = 366
 # Building keeps 80% of gross retained list value; Tumble funds reward subsidies.
@@ -32,21 +26,6 @@ GROSS_FIELDS = ("gross_payments", "gross_refunds")
 COUNT_FIELDS = ("paid_bookings", "cancelled_bookings", "booked_minutes", "points_redeemed", "points_returned")
 
 
-@reports.after_request
-def prevent_report_caching(response):
-    response.headers.update(NO_STORE_HEADERS)
-    return response
-
-
-def require_manager():
-    account = current_account()
-    if not account:
-        raise BookingError("Login required", 401)
-    if account["role"] != "manager":
-        raise BookingError("Manager access required", 403)
-    return account
-
-
 def parse_date(field, default):
     value = request.args.get(field)
     if value is None or value == "":
@@ -54,16 +33,16 @@ def parse_date(field, default):
     try:
         return date.fromisoformat(value)
     except ValueError:
-        raise BookingError(f"{field} must be a date in YYYY-MM-DD format", 400) from None
+        raise ApiError(f"{field} must be a date in YYYY-MM-DD format", 400) from None
 
 
 def report_period(today):
     end_date = parse_date("end_date", today)
     start_date = parse_date("start_date", end_date - timedelta(days=DEFAULT_DAYS - 1))
     if start_date > end_date:
-        raise BookingError("start_date must be on or before end_date", 400)
+        raise ApiError("start_date must be on or before end_date", 400)
     if (end_date - start_date).days + 1 > MAX_DAYS:
-        raise BookingError(f"Choose a date range of at most {MAX_DAYS} days", 400)
+        raise ApiError(f"Choose a date range of at most {MAX_DAYS} days", 400)
     return start_date, end_date
 
 
@@ -72,7 +51,7 @@ def selected_building_id():
     if selected in ("", "all"):
         return None
     if not selected.isascii() or not selected.isdigit() or len(selected) > 10:
-        raise BookingError("building_id must be a building ID or all", 400)
+        raise ApiError("building_id must be a building ID or all", 400)
     return int(selected)
 
 
@@ -94,7 +73,7 @@ def report_buildings(cursor, manager_id):
         return buildings
     chosen = [building for building in buildings if building["building_id"] == selected]
     if not chosen:
-        raise BookingError("Building access denied", 403)
+        raise ApiError("Building access denied", 403)
     return chosen
 
 
