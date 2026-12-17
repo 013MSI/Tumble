@@ -229,12 +229,12 @@ Every pull request runs [GitHub Actions](.github/workflows/python-app.yml) with 
 
 Tumble was mainly designed and built by:
 
-- **[013MSI](https://github.com/013MSI):** set the database and ERD requirements and designed the app's features. Built sign-up, login and accounts; the design system; manager machine and building settings; usage and revenue reports with the 20% commission; booking hours and building time zones; the AI booking assistant; responsive navigation; booking history and cancellations; the developer dashboard; problem reports; and the CI workflow.
+- **Maryam Ilyas ([013MSI](https://github.com/013MSI)):** set the database and ERD requirements and designed the app's features. Built sign-up, login and accounts; the design system; manager machine and building settings; usage and revenue reports with the 20% commission; booking hours and building time zones; the AI booking assistant; responsive navigation; booking history and cancellations; the developer dashboard; problem reports; and the CI workflow.
 - **Fuad Rabbi ([Rabbi-1](https://github.com/Rabbi-1)):** the Flask backend and database connection; the machine, booking, checkout and cancellation APIs; resident booking, payments and history; Docker Compose packaging; the multi-machine cart and check-in; automatic refunds when a machine goes out of order; manager buildings, reports and CSV export; waitlist offers; the Tumble Points interface; announcements; test-card checkout; and the data model diagrams.
 
 With contributions from:
 
-- **[Hsaung23](https://github.com/Hsaung23):** the first schema and environment setup, database integration tests, and resident notifications and waitlists.
-- **Nadim ([nadim-sid](https://github.com/nadim-sid)):** the early resident and manager screens, time-based cancellation refunds, and pricing and Tumble Points.
+- **Hsaung Eindra Soe ([Hsaung23](https://github.com/Hsaung23)):** the first schema and environment setup, database integration tests, and resident notifications and waitlists.
+- **Nadim Siddique ([nadim-sid](https://github.com/nadim-sid)):** the early resident and manager screens, time-based cancellation refunds, and pricing and Tumble Points.
 - **Mohamed Ibrahim ([mohamedreda06](https://github.com/mohamedreda06)):** workflow designs, current bookings with check-in and timer, and reporting problems from a booking.
-- **[mobinboy12](https://github.com/mobinboy12):** the React app scaffold and API connection, multiple buildings per manager, and scheduled maintenance.
+- **Mobin Ahmed ([mobinboy12](https://github.com/mobinboy12)):** the React app scaffold and API connection, multiple buildings per manager, and scheduled maintenance.
