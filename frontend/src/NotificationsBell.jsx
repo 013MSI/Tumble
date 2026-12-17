@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { subscribeToBookingUpdates } from './bookingUpdates'
 import { buildingFormat } from './buildingTime'
 import ManagerIcon from './ManagerIcon'
 import { newestUnreadId, notificationLink } from './notificationLink'
@@ -63,8 +64,9 @@ export default function NotificationsBell({ load: getAlerts = getNotifications, 
   const ref = useRef(null)
   const button = useRef(null)
 
-  // Refresh when opened so a cancelled booking or expired offer disappears
-  // before the next scheduled poll. Ignore responses from a previous opening.
+  // Poll only while the tab is visible, and refresh at once when the resident
+  // returns, opens the bell or changes a booking in any tab. Ignore responses
+  // from a previous opening.
   useEffect(() => {
     let active = true
     let loading = false
@@ -102,10 +104,10 @@ export default function NotificationsBell({ load: getAlerts = getNotifications, 
       }
     }
     void load()
-    const timer = setInterval(load, POLL_MS)
+    const unsubscribe = subscribeToBookingUpdates(load, POLL_MS)
     return () => {
       active = false
-      clearInterval(timer)
+      unsubscribe()
     }
   }, [open, seenKey, getAlerts, markRead])
 
