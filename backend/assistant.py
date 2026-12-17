@@ -12,33 +12,22 @@ normal cart and checkout.
 
 from datetime import date, datetime, time, timedelta, timezone
 
-from flask import Blueprint, current_app
+from flask import current_app
 
-if __package__:
-    from .assistant_ai import ProviderError, configured_provider
-    from .assistant_intent import InvalidIntent, merge_intent, normalize_intent
-    from .assistant_rules import parse_request
-    from .bookings import (
-        BUILDING_TIMEZONE, BookingError, booking_end_at, booking_error, booking_input, booking_transaction,
-        database_now, format_hour, get_booking_tenant, machine_out_of_service, parse_uuid,
-        remaining_capacity, require_resident_id, utc_iso, within_machine_hours,
-    )
-    from .cart import MAX_MACHINES, read_holds
-    from .db import get_db
-else:
-    from assistant_ai import ProviderError, configured_provider
-    from assistant_intent import InvalidIntent, merge_intent, normalize_intent
-    from assistant_rules import parse_request
-    from bookings import (
-        BUILDING_TIMEZONE, BookingError, booking_end_at, booking_error, booking_input, booking_transaction,
-        database_now, format_hour, get_booking_tenant, machine_out_of_service, parse_uuid,
-        remaining_capacity, require_resident_id, utc_iso, within_machine_hours,
-    )
-    from cart import MAX_MACHINES, read_holds
-    from db import get_db
+from .assistant_ai import ProviderError, configured_provider
+from .assistant_intent import InvalidIntent, merge_intent, normalize_intent
+from .assistant_rules import parse_request
+from .auth import require_resident_id
+from .booking_rules import (
+    booking_end_at, booking_transaction, database_now, format_hour, get_booking_tenant,
+    machine_out_of_service, remaining_capacity, within_machine_hours,
+)
+from .cart import MAX_MACHINES, read_holds
+from .db import get_db
+from .timeutil import LOCAL_TIMEZONE, utc_iso
+from .web import ApiError, api_blueprint, parse_uuid, read_json
 
-assistant = Blueprint("assistant", __name__, url_prefix="/api/resident")
-assistant.register_error_handler(BookingError, booking_error)
+assistant = api_blueprint("assistant", __name__, "/api/resident")
 
 MAX_MESSAGE_LENGTH = 300
 MAX_PROPOSALS = 3
@@ -51,20 +40,14 @@ OTHER_REPLY = "I can only find times to book. To cancel or change a booking, go 
 CONFIRM_NOTE = "Pick one to add it to your cart. Nothing is booked until you pay."
 
 
-@assistant.after_request
-def prevent_assistant_response_caching(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
 def read_request():
-    data = booking_input()
+    data = read_json()
     message = data.get("message")
     if not isinstance(message, str) or not message.strip():
-        raise BookingError("Type a message for the assistant", 400)
+        raise ApiError("Type a message for the assistant", 400)
     message = " ".join(message.split())
     if len(message) > MAX_MESSAGE_LENGTH:
-        raise BookingError(f"Keep messages under {MAX_MESSAGE_LENGTH} characters", 400)
+        raise ApiError(f"Keep messages under {MAX_MESSAGE_LENGTH} characters", 400)
     previous = None
     if data.get("previous_intent") is not None:
         try:
@@ -116,7 +99,7 @@ def interpret(message, previous, today):
     provider = configured_provider()
     if provider is not None:
         context = {
-            "now": datetime.now(BUILDING_TIMEZONE).strftime("%A %Y-%m-%d %H:%M"),
+            "now": datetime.now(LOCAL_TIMEZONE).strftime("%A %Y-%m-%d %H:%M"),
             "dates": [
                 ((today + timedelta(days=offset)).isoformat(), day_name(today + timedelta(days=offset), today))
                 for offset in range(BOOKING_DAYS)
@@ -133,8 +116,8 @@ def interpret(message, previous, today):
 def local_start(day, hour):
     """A building-time hour as naive UTC, or None when daylight saving skips it."""
     local = datetime.combine(day, time()) + timedelta(hours=hour)
-    aware = local.replace(tzinfo=BUILDING_TIMEZONE)
-    round_trip = aware.astimezone(timezone.utc).astimezone(BUILDING_TIMEZONE).replace(tzinfo=None)
+    aware = local.replace(tzinfo=LOCAL_TIMEZONE)
+    round_trip = aware.astimezone(timezone.utc).astimezone(LOCAL_TIMEZONE).replace(tzinfo=None)
     if round_trip != local:
         return None
     return aware.astimezone(timezone.utc).replace(tzinfo=None)
@@ -259,7 +242,7 @@ def respond(reply, intent, source, proposals=()):
 def ask_assistant():
     tenant_id = require_resident_id()
     message, previous, cart_id = read_request()
-    today = datetime.now(BUILDING_TIMEZONE).date()
+    today = datetime.now(LOCAL_TIMEZONE).date()
     days = [today + timedelta(days=offset) for offset in range(BOOKING_DAYS)]
 
     intent, source = interpret(message, previous, today)

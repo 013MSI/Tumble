@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from backend.app import app
-from backend.bookings import BUILDING_TIMEZONE
+from backend.timeutil import LOCAL_TIMEZONE
 from backend.tests.test_bookings import (
     checkout_body, database, machine_manager, signed_in_client, test_database, utc_stamp,
 )
@@ -34,13 +34,13 @@ def waitlist_state(database, monkeypatch):
 
 @pytest.fixture
 def start():
-    return (datetime.now(BUILDING_TIMEZONE) + timedelta(days=2)).replace(
+    return (datetime.now(LOCAL_TIMEZONE) + timedelta(days=2)).replace(
         hour=12, minute=0, second=0, microsecond=0
     ).astimezone(timezone.utc)
 
 
 def target(start):
-    return {"machine_id": 1, "date": start.astimezone(BUILDING_TIMEZONE).date().isoformat()}
+    return {"machine_id": 1, "date": start.astimezone(LOCAL_TIMEZONE).date().isoformat()}
 
 
 def book(start):

@@ -3,7 +3,7 @@ import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask
+from flask import Flask, request
 from flask_cors import CORS
 from mysql.connector import Error as MySQLError
 
@@ -11,32 +11,19 @@ from mysql.connector import Error as MySQLError
 # environment win, so tests and Docker can still override them.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-if __package__:
-    from .assistant import assistant
-    from .auth import auth
-    from .bookings import bookings, checkout, resident
-    from .current_bookings import current_bookings
-    from .db import close_db
-    from .developer import developer
-    from .notifications import notifications
-    from .problems import problems
-    from .reports import reports
-    from .rewards import rewards
-    from .routes import buildings, health, machines
-    from .waitlist import waitlist
-else:
-    from assistant import assistant
-    from auth import auth
-    from bookings import bookings, checkout, resident
-    from current_bookings import current_bookings
-    from db import close_db
-    from developer import developer
-    from notifications import notifications
-    from problems import problems
-    from reports import reports
-    from rewards import rewards
-    from routes import buildings, health, machines
-    from waitlist import waitlist
+from .assistant import assistant
+from .auth import auth
+from .bookings import checkout, resident
+from .current_bookings import current_bookings
+from .db import close_db
+from .developer import developer
+from .history import history
+from .notifications import notifications
+from .problems import problems
+from .reports import reports
+from .rewards import rewards
+from .routes import buildings, health, machines
+from .waitlist import waitlist
 
 app = Flask(__name__)
 
@@ -51,7 +38,6 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("TUMBLE_SECURE_COOKIES") == "1",
-    TUMBLE_BOOKING_DEMO=os.environ.get("TUMBLE_BOOKING_DEMO") == "1",
     TUMBLE_UNLIMITED_BOOKINGS=os.environ.get("TUMBLE_UNLIMITED_BOOKINGS") == "1",
 )
 
@@ -62,9 +48,9 @@ app.register_blueprint(health)
 app.register_blueprint(machines)
 app.register_blueprint(buildings)
 app.register_blueprint(auth)
-app.register_blueprint(bookings)
 app.register_blueprint(checkout)
 app.register_blueprint(resident)
+app.register_blueprint(history)
 app.register_blueprint(current_bookings)
 app.register_blueprint(reports)
 app.register_blueprint(developer)
@@ -74,6 +60,14 @@ app.register_blueprint(notifications)
 app.register_blueprint(problems)
 app.register_blueprint(waitlist)
 app.teardown_appcontext(close_db)
+
+
+@app.after_request
+def prevent_api_caching(response):
+    # API answers change with every booking, so browsers and proxies must not reuse them.
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 @app.errorhandler(MySQLError)

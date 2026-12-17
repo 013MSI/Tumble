@@ -92,3 +92,19 @@ export function reservationTime(iso, now = new Date()) {
   const suffix = day.format(at) === day.format(now) ? '' : ' on ' + date.format(at)
   return time.format(at) + suffix
 }
+
+// What a machine is doing now or next, as one short line.
+export function machineSchedule(machine) {
+  if (machine.status === 'maintenance') return 'Offline for repairs'
+  if (machine.status === 'out_of_order') return 'Out of service'
+  if (machine.active_booking_until) return 'Until ' + reservationTime(machine.active_booking_until)
+  if (machine.next_booking_at) return 'Next at ' + reservationTime(machine.next_booking_at)
+  return 'No bookings'
+}
+
+// Problems the server would also reject, shown before saving.
+export function hoursProblem(open, close, cycle) {
+  if (close <= open) return 'Closing time must be after opening time.'
+  if (Number(cycle) > (close - open) * 60) return `A ${cycle}-minute cycle doesn’t fit in these hours.`
+  return ''
+}

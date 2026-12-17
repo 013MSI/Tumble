@@ -1,30 +1,6 @@
-// API helpers for resident notifications (#65) and the waitlist (#64).
-// Self-contained so it doesn't touch api.js. Same request conventions: same-origin
-// in dev via the Vite proxy, cookies included, JSON in and out.
-
-const API_URL = import.meta.env?.VITE_API_URL || ''
-
-async function request(path, { method = 'GET', body } = {}) {
-  let response
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      method,
-      credentials: 'include',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('Could not reach the server. Is the backend running?')
-  }
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const error = new Error(data.error || 'Request failed')
-    error.status = response.status
-    error.code = data.code
-    throw error
-  }
-  return data
-}
+// Resident notifications (#65) and the waitlist (#64). Kept apart from api.js so
+// waitlistState.test.js can load it in plain Node.
+import { request } from './http.js'
 
 // Notifications
 export function getNotifications() {

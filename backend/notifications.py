@@ -18,25 +18,16 @@ create_notification() is the shared primitive. Other modules (e.g. waitlist) imp
 to record an alert inside their own transaction.
 """
 
-from datetime import timedelta, timezone
+from datetime import timedelta
 
-from flask import Blueprint, g
-from mysql.connector import Error as MySQLError
+from flask import g
 
-if __package__:
-    from .bookings import (
-        BUILDING_TIMEZONE, CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
-        booking_transaction, database_now, get_booking_tenant, require_resident_id, utc_iso,
-    )
-else:
-    from bookings import (
-        BUILDING_TIMEZONE, CHECK_IN_WINDOW, MYSQL_INT_MAX, BookingError, booking_database_error, booking_error,
-        booking_transaction, database_now, get_booking_tenant, require_resident_id, utc_iso,
-    )
+from .auth import load_resident
+from .booking_rules import CHECK_IN_WINDOW, booking_transaction, database_now, get_booking_tenant
+from .timeutil import clock_label, utc_iso
+from .web import MYSQL_INT_MAX, ApiError, api_blueprint
 
-notifications = Blueprint("notifications", __name__, url_prefix="/api/resident/notifications")
-notifications.register_error_handler(BookingError, booking_error)
-notifications.register_error_handler(MySQLError, booking_database_error)
+notifications = api_blueprint("notifications", __name__, "/api/resident/notifications", database_errors=True)
 
 # How far ahead of each event the resident is told.
 STARTING_SOON_LEAD = timedelta(minutes=30)
@@ -50,15 +41,7 @@ VALID_KINDS = (
 )
 
 
-@notifications.after_request
-def prevent_response_caching(response):
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@notifications.before_request
-def identify_resident():
-    g.resident_id = require_resident_id()
+notifications.before_request(load_resident)
 
 
 def create_notification(cursor, tenant_id, kind, body, *, booking_id=None, offer_id=None, created_at=None):
@@ -107,11 +90,6 @@ def cancellation_message(machine_type, machine_id, refund, points, reason):
     outcome = " + ".join(amounts) + " refunded" if amounts else "No charge"
     event = "cancelled" if reason == "maintenance" else "is out of order. Booking cancelled"
     return f"{machine_label(machine_type).title()} {machine_id} {event} · {outcome}."
-
-
-def building_time(timestamp):
-    local = timestamp.replace(tzinfo=timezone.utc).astimezone(BUILDING_TIMEZONE)
-    return local.strftime("%I:%M %p").lstrip("0")
 
 
 def deliver_cancellations(cursor, tenant_id, lookback):
@@ -174,13 +152,13 @@ def due_notifications(cursor, tenant_id, now):
             if now < start_at <= now + STARTING_SOON_LEAD:
                 create_notification(
                     cursor, tenant_id, "booking_soon",
-                    f"{label} starts at {building_time(start_at)}.", booking_id=booking_id,
+                    f"{label} starts at {clock_label(start_at)}.", booking_id=booking_id,
                 )
             # The check-in window is open and about to close.
             if start_at <= now < checkin_closes_at and checkin_closes_at - now <= CHECKIN_CLOSING_LEAD:
                 create_notification(
                     cursor, tenant_id, "checkin_closing",
-                    f"{label} check-in closes at {building_time(checkin_closes_at)}.", booking_id=booking_id,
+                    f"{label} check-in closes at {clock_label(checkin_closes_at)}.", booking_id=booking_id,
                 )
 
         # The cycle has finished.
@@ -206,10 +184,7 @@ def notification_view(row):
 @notifications.get("")
 def list_notifications():
     # Waitlist creates alerts with create_notification from this module.
-    if __package__:
-        from .waitlist import refresh_waitlist
-    else:
-        from waitlist import refresh_waitlist
+    from .waitlist import refresh_waitlist
 
     tenant_id = g.resident_id
     with booking_transaction() as cursor:
@@ -262,7 +237,7 @@ def mark_all_read():
 @notifications.post("/<int:notification_id>/read")
 def mark_one_read(notification_id):
     if not 1 <= notification_id <= MYSQL_INT_MAX:
-        raise BookingError("notification_id must be a positive MySQL INT", 400)
+        raise ApiError("notification_id must be a positive MySQL INT", 400)
     tenant_id = g.resident_id
     with booking_transaction() as cursor:
         cursor.execute(
@@ -279,5 +254,5 @@ def mark_one_read(notification_id):
                 (notification_id, tenant_id),
             )
             if cursor.fetchone() is None:
-                raise BookingError("Notification not found", 404)
+                raise ApiError("Notification not found", 404)
     return {"notification_id": notification_id}

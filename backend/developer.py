@@ -7,52 +7,22 @@ pays for, and can be negative. Dates are UTC payment dates, like the manager rep
 
 from datetime import date, timedelta
 
-from flask import Blueprint
+from .auth import require_developer
+from .booking_rules import database_now
+from .db import get_db
+from .reports import (
+    COMMISSION_RATE, activity_rows, add_activity, add_totals, empty_totals, formatted, report_period,
+    split_revenue, sum_totals,
+)
+from .timeutil import optional_utc_iso, utc_iso
+from .web import ApiError, api_blueprint
 
-if __package__:
-    from .auth import current_account, current_developer
-    from .bookings import BookingError, booking_error, database_now, utc_iso
-    from .db import get_db
-    from .reports import (
-        COMMISSION_RATE, NO_STORE_HEADERS, activity_rows, add_activity, add_totals, empty_totals,
-        formatted, report_period, split_revenue, sum_totals,
-    )
-else:
-    from auth import current_account, current_developer
-    from bookings import BookingError, booking_error, database_now, utc_iso
-    from db import get_db
-    from reports import (
-        COMMISSION_RATE, NO_STORE_HEADERS, activity_rows, add_activity, add_totals, empty_totals,
-        formatted, report_period, split_revenue, sum_totals,
-    )
-
-
-developer = Blueprint("developer", __name__, url_prefix="/api/developer")
-developer.register_error_handler(BookingError, booking_error)
+developer = api_blueprint("developer", __name__, "/api/developer")
 
 GROWTH_MONTHS = 12
 MONTH_FORMAT = "%Y-%m"
 # A booking counts as "paid" the same way the manager report counts paid_bookings.
 PAID_BOOKING = "b.status <> 'cancelled' AND p.payment_status = 'paid'"
-
-
-@developer.after_request
-def prevent_caching(response):
-    response.headers.update(NO_STORE_HEADERS)
-    return response
-
-
-def require_developer():
-    account = current_developer()
-    if account is not None:
-        return account
-    if current_account() is not None:
-        raise BookingError("Developer access required", 403)
-    raise BookingError("Login required", 401)
-
-
-def optional_iso(value):
-    return utc_iso(value) if value is not None else None
 
 
 def placeholders(values):
@@ -239,12 +209,12 @@ def overview():
         "building_id": building["building_id"],
         "name": building["name"],
         "address": building["address"],
-        "created_at": optional_iso(building["created_at"]),
+        "created_at": optional_utc_iso(building["created_at"]),
         "machine_count": building["machine_count"],
         "resident_count": building["resident_count"],
         "manager_count": building["manager_count"],
         "active_residents": residents_by_building.get(building["building_id"], 0),
-        "last_paid_at": optional_iso(last_paid.get(building["building_id"])),
+        "last_paid_at": optional_utc_iso(last_paid.get(building["building_id"])),
         "totals": formatted(per_building[building["building_id"]]),
     } for building in buildings]
 
@@ -284,7 +254,7 @@ def building_detail(building_id):
         )
         building = cursor.fetchone()
         if building is None:
-            raise BookingError("Building not found", 404)
+            raise ApiError("Building not found", 404)
         cursor.execute(
             """
             SELECT m.manager_id, m.name, m.email, m.created_at
@@ -329,17 +299,17 @@ def building_detail(building_id):
             "building_id": building["building_id"],
             "name": building["name"],
             "address": building["address"],
-            "created_at": optional_iso(building["created_at"]),
+            "created_at": optional_utc_iso(building["created_at"]),
             "resident_count": building["resident_count"],
             "active_residents": residents_active,
-            "last_paid_at": optional_iso(last_paid),
+            "last_paid_at": optional_utc_iso(last_paid),
             "points_outstanding": points,
         },
         "managers": [{
             "manager_id": manager["manager_id"],
             "name": manager["name"],
             "email": manager["email"],
-            "created_at": optional_iso(manager["created_at"]),
+            "created_at": optional_utc_iso(manager["created_at"]),
         } for manager in managers],
         "machines": machine_rows,
         "totals": formatted(sum_totals(current)),
